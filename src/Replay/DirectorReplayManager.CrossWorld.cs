@@ -282,8 +282,10 @@ internal sealed partial class DirectorReplayManager
     /// Makes a replay recorded in another world playable in this one, or
     /// throws with a message that tells the player what is missing.
     /// </summary>
-    private void PrepareOtherWorldReplay(DirectorReplayDocument document, string replayPath)
+    /// <returns>True when the replay was flattened from a modded dimension into dimension 0.</returns>
+    private bool PrepareOtherWorldReplay(DirectorReplayDocument document, string replayPath)
     {
+        bool flattened = false;
         DirectorReplayWorldFile? sourceFile = null;
         DirectorReplayIdTable? table = document.Ids is { IsEmpty: false } embedded ? embedded : null;
         if (table is null || document.World is null)
@@ -350,6 +352,7 @@ internal sealed partial class DirectorReplayManager
         if (recordedDimension != 0)
         {
             DirectorReplayDimensionNormalizer.Apply(document, 0);
+            flattened = true;
             capi.Logger.Notification(
                 "VS Director: replay '{0}' was recorded in dimension {1}; showing it in dimension 0.",
                 document.Name,
@@ -393,6 +396,7 @@ internal sealed partial class DirectorReplayManager
         {
             MoveToRecordingSpot(flattenedAnchor);
         }
+        return flattened;
     }
 
     /// <summary>

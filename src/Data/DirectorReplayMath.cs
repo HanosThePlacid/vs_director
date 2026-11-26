@@ -413,7 +413,7 @@ public static class DirectorReplayMath
             position = PositionOf(left);
             return true;
         }
-        if (left.Dimension != right.Dimension || duration <= TimeEpsilon)
+        if (left.Dimension != right.Dimension || duration <= TimeEpsilon || IsTeleport(left, right))
         {
             position = PositionOf(
                 time - left.TimeSeconds <= right.TimeSeconds - time ? left : right);
@@ -483,7 +483,8 @@ public static class DirectorReplayMath
             return true;
         }
         if (left.Dimension != right.Dimension
-            || right.TimeSeconds - left.TimeSeconds <= TimeEpsilon)
+            || right.TimeSeconds - left.TimeSeconds <= TimeEpsilon
+            || IsTeleport(left, right))
         {
             CopySample(time - left.TimeSeconds <= right.TimeSeconds - time ? left : right, sample);
             return true;
@@ -2026,6 +2027,26 @@ public static class DirectorReplayMath
         }
         return code.Length <= 128 ? code : code[..128];
     }
+
+    /// <summary>
+    /// Two samples too far apart, too fast, to be movement: a teleport (arena entry,
+    /// /tp, respawn). Interpolating would slide the actor, camera anchor and chunk
+    /// requests across the map; snap instead. This also catches dimension changes once a
+    /// replay is flattened into one dimension for another world.
+    /// </summary>
+    public static bool IsTeleport(DirectorReplayActorSample left, DirectorReplayActorSample right)
+    {
+        double dx = right.X - left.X;
+        double dy = right.Y - left.Y;
+        double dz = right.Z - left.Z;
+        double distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared < TeleportMinimumBlocks * TeleportMinimumBlocks) return false;
+        double duration = Math.Max(TimeEpsilon, right.TimeSeconds - left.TimeSeconds);
+        return Math.Sqrt(distanceSquared) / duration > TeleportMinimumBlocksPerSecond;
+    }
+
+    private const double TeleportMinimumBlocks = 24d;
+    private const double TeleportMinimumBlocksPerSecond = 60d;
 
     private static double Lerp(double from, double to, double amount)
         => from + (to - from) * amount;

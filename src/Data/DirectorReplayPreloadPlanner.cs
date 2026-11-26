@@ -33,6 +33,20 @@ public sealed class DirectorReplayPreloadPlan
     public int RadiusChunks { get; }
 
     public bool Truncated { get; }
+
+    /// <summary>The same plan with every column moved to <paramref name="dimension"/>, used
+    /// when a replay from a modded dimension is flattened for another world.</summary>
+    public DirectorReplayPreloadPlan WithDimension(int dimension)
+    {
+        static IReadOnlyList<DirectorReplayPreloadColumn> Move(IReadOnlyList<DirectorReplayPreloadColumn> columns, int target)
+            => columns.Select(column => column with { Dimension = target }).Distinct().ToArray();
+        return new DirectorReplayPreloadPlan(
+            Move(SourceColumns, dimension),
+            Move(AutomaticColumns, dimension),
+            Move(ExpandedColumns, dimension),
+            RadiusChunks,
+            Truncated);
+    }
 }
 
 public static class DirectorReplayPreloadPlanner
@@ -42,6 +56,14 @@ public static class DirectorReplayPreloadPlanner
     public const int MaxOverrideColumns = 4096;
     public const int MaxExpandedColumns = 4096;
     private const int ChunkSize = 32;
+
+    /// <summary>More chunks between two consecutive samples than anyone walks: a teleport
+    /// (arena entry, respawn, or a dimension change flattened into one dimension). Do not
+    /// preload the straight line between the two places.</summary>
+    private const int MaxRouteStepColumns = 8;
+
+    private static bool IsJump(DirectorReplayPreloadColumn from, DirectorReplayPreloadColumn to)
+        => Math.Max(Math.Abs(from.X - to.X), Math.Abs(from.Z - to.Z)) > MaxRouteStepColumns;
 
     public static DirectorReplayPreloadPlan Build(
         DirectorReplayDocument document,
@@ -82,7 +104,7 @@ public static class DirectorReplayPreloadPlanner
                     (int)Math.Floor(sample.X / ChunkSize),
                     (int)Math.Floor(sample.Z / ChunkSize),
                     sample.Dimension);
-                if (previous is { } from && from.Dimension == current.Dimension)
+                if (previous is { } from && from.Dimension == current.Dimension && !IsJump(from, current))
                 {
                     foreach (DirectorReplayPreloadColumn column in Rasterize(from, current))
                     {
@@ -199,7 +221,7 @@ public static class DirectorReplayPreloadPlanner
                         (int)Math.Floor(sample.X / ChunkSize),
                         (int)Math.Floor(sample.Z / ChunkSize),
                         sample.Dimension);
-                    if (previous is { } prior && prior.Dimension == current.Dimension)
+                    if (previous is { } prior && prior.Dimension == current.Dimension && !IsJump(prior, current))
                     {
                         foreach (DirectorReplayPreloadColumn column in Rasterize(prior, current))
                         {

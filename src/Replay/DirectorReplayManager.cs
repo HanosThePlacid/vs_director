@@ -11120,8 +11120,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             var (document, preloadPlan) = task.GetAwaiter().GetResult();
             TrimWorldSnapshotToRange(document);
-            if (document.WorldId != capi.World.SavegameIdentifier)
-                PrepareOtherWorldReplay(document, loading.Info.Path);
+            // The route plan is built before a modded-dimension replay is flattened for
+            // this world; move its columns too, or startup waits for chunks in a dimension
+            // this world never sends.
+            if (document.WorldId != capi.World.SavegameIdentifier
+                && PrepareOtherWorldReplay(document, loading.Info.Path))
+                preloadPlan = preloadPlan.WithDimension(0);
             if (document.ServerReplay is { RequiredForCompletePlayback: true, Available: false })
                 throw new InvalidDataException("This coordinated replay requires its server companion data. Copy the matching server replay directory beside the client volume and try again.");
             document.Name = loading.Info.Name;
