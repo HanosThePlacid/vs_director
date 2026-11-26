@@ -5714,6 +5714,37 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
     }
 
+    /// <summary>A replay actor's hurt or death sound choices, from its entity type.
+    /// Called off the main thread; only reads the loaded entity types.</summary>
+    private IReadOnlyList<string>? ResolveReplayCombatSounds(DirectorReplayActorTrack actor, string kind)
+    {
+        bool player = actor.PlayerUid.Length > 0
+            || actor.EntityCode.Equals("game:player", StringComparison.OrdinalIgnoreCase)
+            || actor.EntityCode.Equals("player", StringComparison.OrdinalIgnoreCase);
+        if (player)
+        {
+            return kind == "hurt"
+                ? ["game:sounds/player/hurt1.ogg", "game:sounds/player/hurt2.ogg",
+                    "game:sounds/player/hurt3.ogg", "game:sounds/player/hurt4.ogg"]
+                : ["game:sounds/player/death1.ogg", "game:sounds/player/death2.ogg"];
+        }
+        if (actor.EntityCode.Length == 0) return null;
+        try
+        {
+            EntityProperties? type = capi.World.GetEntityType(new AssetLocation(actor.EntityCode));
+            if (type?.ResolvedSounds is { } resolved
+                && resolved.TryGetValue(kind, out AssetLocation[]? sounds)
+                && sounds is { Length: > 0 })
+            {
+                return sounds.Select(sound => sound.ToString()).ToArray();
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return null;
+    }
+
     private AssetLocation? ResolveHurtSound(Entity entity)
     {
         if (entity is EntityPlayer)
@@ -11100,6 +11131,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 new ReplayLoadProgress(loading), token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!loading.ProjectOwned) activeStore?.ApplyTimelineEdits(loading.Info.Path, document);
+            // Put back damage and death sounds the recording client never heard.
+            int combatSounds = DirectorReplayCombatSounds.Apply(document, ResolveReplayCombatSounds, token);
+            if (combatSounds > 0)
+                capi.Logger.Debug("VS Director: restored {0} damage/death sounds from recorded hurt and death animations.", combatSounds);
             var route = DirectorReplayPreloadPlanner.Build(document, playerUid,
                 DirectorReplayPlaybackPolicy.ShouldRebuildWorld(document, loading.QuickMode, snapshot),
                 cancellationToken: token);

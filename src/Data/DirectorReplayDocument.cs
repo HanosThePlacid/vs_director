@@ -783,6 +783,8 @@ public enum DirectorReplaySoundAction
 
 public sealed class DirectorReplaySoundEvent
 {
+    internal DirectorReplaySoundEvent ShallowCopy() => (DirectorReplaySoundEvent)MemberwiseClone();
+
     public double TimeSeconds { get; set; }
 
     public string Location { get; set; } = string.Empty;

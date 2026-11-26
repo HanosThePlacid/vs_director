@@ -15,6 +15,8 @@ namespace VSDirector.Data;
 /// </summary>
 public static class DirectorReplayDimensionNormalizer
 {
+    private const double DimensionSizeInBlocks = 32768d;
+
     public static void Apply(DirectorReplayDocument document, int dimension)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -63,6 +65,19 @@ public static class DirectorReplayDimensionNormalizer
             }
             DirectorReplayBlockEvent copy = change.ShallowCopy();
             copy.Dimension = dimension;
+            return copy;
+        });
+
+        // Sounds store the absolute (internal) Y, which carries the dimension:
+        // y = dimension * 32768 + local y. Move them with everything else, or sounds
+        // from the arena play 500 000 blocks above the flattened replay.
+        document.SoundEvents = (document.SoundEvents ?? new()).Project(sound =>
+        {
+            if (sound is null || !double.IsFinite(sound.Y)) return sound!;
+            int soundDimension = (int)Math.Floor(sound.Y / DimensionSizeInBlocks);
+            if (soundDimension == dimension || soundDimension < 0) return sound;
+            DirectorReplaySoundEvent copy = sound.ShallowCopy();
+            copy.Y = sound.Y + (dimension - soundDimension) * DimensionSizeInBlocks;
             return copy;
         });
 

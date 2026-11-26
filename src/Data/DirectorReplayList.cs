@@ -32,6 +32,49 @@ public sealed class DirectorReplayList<T> : IList<T>, IReadOnlyList<T>
         Func<int, T> inner = read!;
         return new DirectorReplayList<T>(count, index => map(inner(index)), searchTime);
     }
+    /// <summary>
+    /// This time-ordered list with <paramref name="extra"/> (also time-ordered) merged in,
+    /// each placed after recorded items of the same time. A paged list stays paged:
+    /// only the extra items are held in memory.
+    /// </summary>
+    internal DirectorReplayList<T> MergeSorted(IReadOnlyList<T> extra, Func<T, double> time)
+    {
+        ArgumentNullException.ThrowIfNull(extra);
+        ArgumentNullException.ThrowIfNull(time);
+        if (extra.Count == 0) return this;
+        int originalCount = Count;
+        int[] mergedIndex = new int[extra.Count];
+        for (int k = 0; k < extra.Count; k++)
+        {
+            double at = time(extra[k]);
+            int low = 0, high = originalCount;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (time(this[middle]) <= at) low = middle + 1; else high = middle;
+            }
+            mergedIndex[k] = low + k;
+        }
+        if (items is not null)
+        {
+            var merged = new List<T>(originalCount + extra.Count);
+            int next = 0;
+            for (int k = 0; k < extra.Count; k++)
+            {
+                while (merged.Count < mergedIndex[k]) merged.Add(items[next++]);
+                merged.Add(extra[k]);
+            }
+            while (next < originalCount) merged.Add(items[next++]);
+            return new DirectorReplayList<T>(merged);
+        }
+        Func<int, T> inner = read!;
+        return new DirectorReplayList<T>(originalCount + extra.Count, index =>
+        {
+            int k = Array.BinarySearch(mergedIndex, index);
+            return k >= 0 ? extra[k] : inner(index - ~k);
+        });
+    }
+
     public bool IsPaged => read is not null;
     public int Count => items?.Count ?? count;
     public bool IsReadOnly => IsPaged;

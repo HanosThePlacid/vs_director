@@ -275,6 +275,9 @@ internal sealed class DirectorTimelineWindow : DirectorImGuiDialog
             CancelPointer();
             escape();
         }
+        if (ImGui.IsWindowFocused() && !ImGui.GetIO().WantTextInput && !ImGui.GetIO().KeyCtrl
+            && ImGui.IsKeyPressed(ImGuiKey.Delete, false))
+            key(new KeyEvent { KeyCode = (int)GlKeys.Delete });
         if (ImGui.IsWindowFocused() && !ImGui.GetIO().WantTextInput && ImGui.GetIO().KeyCtrl)
         {
             if (ImGui.IsKeyPressed(ImGuiKey.Z, false))
@@ -419,6 +422,7 @@ internal sealed class DirectorTimelineWindow : DirectorImGuiDialog
 
     private static uint ShapeColor(string classes)
     {
+        if (classes.Contains("timeline-marquee", StringComparison.Ordinal)) return Color(0, 120, 215, 45);
         if (classes.Contains("timeline-ruler", StringComparison.Ordinal)) return DirectorImGuiTheme.Panel;
         if (classes.Contains("timeline-label-bg", StringComparison.Ordinal)) return DirectorImGuiTheme.Background;
         if (classes.Contains("timeline-row", StringComparison.Ordinal))

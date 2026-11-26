@@ -362,6 +362,7 @@ internal sealed partial class DirectorWorkspaceHud
     private void BuildImGuiReplayTimeline(double width, double height, double label)
     {
         timelineLabelsBottom = height;
+        replayTimelineHits.Clear();
         var timeline = CurrentReplayViewportTimeline();
         var tracks = timeline.VisibleTracks(expandedReplayPresetGroups).ToList();
         int duration = ReplayTimelineDurationTicks();
@@ -370,7 +371,8 @@ internal sealed partial class DirectorWorkspaceHud
         replayTimelineScrollTicks = Math.Clamp(replayTimelineScrollTicks, 0, Math.Max(0, duration - (width - label) / pixels));
         double X(double seconds) => label + (seconds * ReplayTimelineTicksPerSecond - replayTimelineScrollTicks) * pixels;
         double Time(DirectorReplayElementKeyframe frame) => replayAuxiliaryKeyframeDragKind == ReplayAuxiliaryKeyframeDragKind.Element
-            && frame.Id == replayAuxiliaryKeyframeDragId ? replayKeyframeDragTime : frame.TimeSeconds;
+            && frame.Id == replayAuxiliaryKeyframeDragId ? replayKeyframeDragTime : ReplayGroupDisplayTime(frame.Id, frame.TimeSeconds);
+        double ClipTime(DirectorReplayViewportClip clip) => ReplayGroupDisplayTime(clip.Id, clip.TimelineStartSeconds);
         ImGuiTimelineRuler(width, label, duration, replayTimelineScrollTicks, pixels, ReplayTimelineMinorTickStep, ReplayTimelineLabelTickStep);
         ImGuiTimelineTransport(true);
         var (start, end) = CurrentReplayExportRange();
@@ -405,16 +407,21 @@ internal sealed partial class DirectorWorkspaceHud
                 var children = timeline.TrackFamily(track.Id);
                 var frames = timeline.ElementKeyframes.Where(f => children.Contains(f.TrackId)).ToList();
                 var clips = timeline.Clips.Where(c => children.Contains(c.TrackId)).ToList();
-                var starts = frames.Select(f => f.TimeSeconds).Concat(clips.Select(c => c.TimelineStartSeconds)).ToList();
-                var ends = frames.Select(f => f.TimeSeconds + (f.TrackType == DirectorReplayElementTrackType.Title ? f.TitleDurationSeconds : f.HeadMotion?.Duration ?? 0))
-                    .Concat(clips.Select(c => c.TimelineStartSeconds + (c.SourceType == DirectorReplayViewportSourceType.StaticCamera ? 0 : c.DurationSeconds))).ToList();
+                var starts = frames.Select(f => Time(f)).Concat(clips.Select(c => ClipTime(c))).ToList();
+                var ends = frames.Select(f => Time(f) + (f.TrackType == DirectorReplayElementTrackType.Title ? f.TitleDurationSeconds : f.HeadMotion?.Duration ?? 0))
+                    .Concat(clips.Select(c => ClipTime(c) + (c.SourceType == DirectorReplayViewportSourceType.StaticCamera ? 0 : c.DurationSeconds))).ToList();
+                // A collapsed preset is box-selectable as a whole from its own row.
+                foreach (var f in frames) RecordReplayTimelineHit(f.Id, X(Time(f)), y, rowHeight);
+                foreach (var c in clips.Where(c => c.SourceType == DirectorReplayViewportSourceType.StaticCamera))
+                    RecordReplayTimelineHit(c.Id, X(ClipTime(c)), y, rowHeight);
+                bool groupSelected = frames.Any(f => replayMultiSelection.Contains(f.Id)) || clips.Any(c => replayMultiSelection.Contains(c.Id));
                 if (starts.Count > 0)
                 {
                     left = Math.Max(label, X(starts.Min()));
                     right = Math.Min(width, X(Math.Max(starts.Min() + 1 / ReplayTimelineTicksPerSecond, ends.Max())));
                     if (right > left)
                     {
-                        imGuiTimeline!.Shape("group-span-" + id, "timeline-interval", left, y + rowHeight / 2 - 10, right - left, 20);
+                        imGuiTimeline!.Shape("group-span-" + id, "timeline-interval" + (groupSelected ? " selected" : ""), left, y + rowHeight / 2 - 10, right - left, 20);
                         if (right - left > 80)
                             imGuiTimeline.Shape("group-count-" + id, "timeline-interval-label", left + 6, y + rowHeight / 2 - 10,
                                 right - left - 12, 20, Lang.Get("vsdirector:replay-preset-group-count", children.Count - 1));
@@ -425,7 +432,11 @@ internal sealed partial class DirectorWorkspaceHud
             if (track.TrackType == DirectorReplayElementTrackType.Camera)
             {
                 foreach (var clip in timeline.Clips.Where(c => c.TrackId == track.Id && c.SourceType == DirectorReplayViewportSourceType.StaticCamera))
-                    ImGuiTimelineKey(clip.Id.ToString("N"), clip.TimelineStartSeconds, y, label, width, replayTimelineScrollTicks, pixels, clip.Id == selectedReplayViewportClipId, rowHeight: rowHeight);
+                {
+                    RecordReplayTimelineHit(clip.Id, X(ClipTime(clip)), y, rowHeight);
+                    ImGuiTimelineKey(clip.Id.ToString("N"), ClipTime(clip), y, label, width, replayTimelineScrollTicks, pixels,
+                        clip.Id == selectedReplayViewportClipId || replayMultiSelection.Contains(clip.Id), rowHeight: rowHeight);
+                }
                 continue;
             }
             if (track.TrackType == DirectorReplayElementTrackType.Timelapse)
@@ -435,7 +446,8 @@ internal sealed partial class DirectorWorkspaceHud
                     right = Math.Min(width, Math.Max(X(Time(pair.Start)), X(Time(pair.End))));
                     if (right <= left) continue;
                     string pairId = pair.Start.Id.ToString("N");
-                    bool selected = pair.Start.Id == selectedReplayElementKeyframeId || pair.End.Id == selectedReplayElementKeyframeId;
+                    bool selected = pair.Start.Id == selectedReplayElementKeyframeId || pair.End.Id == selectedReplayElementKeyframeId
+                        || replayMultiSelection.Contains(pair.Start.Id) || replayMultiSelection.Contains(pair.End.Id);
                     imGuiTimeline!.Shape("interval-" + pairId, "timeline-interval" + (selected ? " selected" : ""), left, y + rowHeight / 2 - 12, right - left, 24);
                     double seconds = pair.Start.TimelapseDurationSeconds > 0 ? pair.Start.TimelapseDurationSeconds
                         : pair.End.TimelapseDurationSeconds > 0 ? pair.End.TimelapseDurationSeconds : track.TimelapseDurationSeconds;
@@ -447,10 +459,11 @@ internal sealed partial class DirectorWorkspaceHud
                 }
             foreach (var frame in timeline.ElementKeyframes.Where(f => f.TrackId == track.Id))
             {
+                RecordReplayTimelineHit(frame.Id, X(Time(frame)), y, rowHeight);
                 if (track.TrackType == DirectorReplayElementTrackType.HeadMotion && frame.HeadMotion is { Duration: > 0 } motion)
                 {
-                    double motionLeft = Math.Max(label, X(frame.TimeSeconds));
-                    double motionRight = Math.Min(width, X(frame.TimeSeconds + motion.Duration));
+                    double motionLeft = Math.Max(label, X(Time(frame)));
+                    double motionRight = Math.Min(width, X(Time(frame) + motion.Duration));
                     if (motionRight > motionLeft)
                         imGuiTimeline!.Shape("head-motion-" + frame.Id.ToString("N"), "timeline-interval", motionLeft,
                             y + rowHeight / 2 - 8, motionRight - motionLeft, 16);
@@ -464,7 +477,8 @@ internal sealed partial class DirectorWorkspaceHud
                 }
                 string role = track.TrackType == DirectorReplayElementTrackType.Timelapse ? frame.TimelapseRole.ToString().ToLowerInvariant()
                     : track.TrackType == DirectorReplayElementTrackType.FollowEntity ? frame.FollowEntityRole.ToString().ToLowerInvariant() : "";
-                ImGuiTimelineKey(frame.Id.ToString("N"), Time(frame), y, label, width, replayTimelineScrollTicks, pixels, frame.Id == selectedReplayElementKeyframeId, role,
+                ImGuiTimelineKey(frame.Id.ToString("N"), Time(frame), y, label, width, replayTimelineScrollTicks, pixels,
+                    frame.Id == selectedReplayElementKeyframeId || replayMultiSelection.Contains(frame.Id), role,
                     TimelineKeyIcon(frame.TrackType.ToString(), frame.Frozen, frame.TimelapseRole == DirectorReplayTimelapseKeyframeRole.End), rowHeight);
             }
             if (track.TrackType == DirectorReplayElementTrackType.VoiceAudio)
@@ -474,6 +488,7 @@ internal sealed partial class DirectorWorkspaceHud
             ImGuiTimelineReorder(replayElementTrackReordering ? replayElementTrackReorderIndex : replayTimelineFirstVisibleTrack,
                 replayTimelineFirstVisibleTrack, visible, width);
         imGuiTimeline!.PopClip();
+        DrawReplayTimelineMarquee();
         DrawTimelineFooter(width, height, label, true);
     }
 

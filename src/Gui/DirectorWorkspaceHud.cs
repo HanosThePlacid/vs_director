@@ -1146,6 +1146,11 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
                 args.Handled = true;
                 return;
             }
+            if (TryBeginReplayTimelineMultiSelect(args.X, args.Y))
+            {
+                args.Handled = true;
+                return;
+            }
             if (TryBeginReplayViewportDrag(args.X, args.Y))
             {
                 args.Handled = true;
@@ -1365,6 +1370,19 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             replayTimelineScrollTicks = replayTimelinePanStartTicks - deltaTicks;
             ScrollReplayTimeline(0d);
             ComposeTimeline();
+            args.Handled = true;
+            return;
+        }
+
+        if (ShouldHandleWorkspacePointerInteraction && replayMarqueeActive)
+        {
+            UpdateReplayTimelineMarquee(args.X, args.Y);
+            args.Handled = true;
+            return;
+        }
+        if (ShouldHandleWorkspacePointerInteraction && replayGroupDragActive)
+        {
+            UpdateReplayGroupDrag(args.X);
             args.Handled = true;
             return;
         }
@@ -1740,6 +1758,19 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             && args.Button == EnumMouseButton.Middle)
         {
             replayTimelinePanning = false;
+            args.Handled = true;
+            return;
+        }
+
+        if (replayMarqueeActive && args.Button == EnumMouseButton.Left)
+        {
+            FinishReplayTimelineMarquee();
+            args.Handled = true;
+            return;
+        }
+        if (replayGroupDragActive && args.Button == EnumMouseButton.Left)
+        {
+            FinishReplayGroupDrag();
             args.Handled = true;
             return;
         }
@@ -2135,6 +2166,13 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         }
 
         base.OnKeyDown(args);
+        if (!args.Handled && section == DirectorWorkspaceSection.Replay && !layout.NavigationMode
+            && args.KeyCode == (int)GlKeys.Delete && !args.CtrlPressed
+            && DeleteReplayTimelineMultiSelection())
+        {
+            args.Handled = true;
+            return;
+        }
         if (!args.Handled && section == DirectorWorkspaceSection.Replay && !layout.NavigationMode
             && args.CtrlPressed && args.KeyCode is (int)GlKeys.Z or (int)GlKeys.Y)
         {
@@ -8365,6 +8403,12 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         FinishCameraToolDrag(cancel: true);
         consumeCameraRelease = cameraContextRequested = false;
         resizingTimelineTrack = Guid.Empty;
+        // An interrupted box select or group drag ends without changing the timeline.
+        replayMarqueeActive = false;
+        replayMarqueeBaseSelection.Clear();
+        replayGroupDragActive = false;
+        replayGroupDragMoved = false;
+        replayGroupDragOffsetSeconds = 0d;
         consumeWorkflowContextMouseUp = false;
         selectingPreloadGrid = false;
         panningPreloadGrid = false;

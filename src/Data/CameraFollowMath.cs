@@ -122,9 +122,13 @@ public static class CameraFollowMath
     public static CameraFollowPose Interpolate(CameraFollowPose from, CameraFollowPose to, double amount)
     {
         double t = Math.Clamp(FiniteOr(amount, 0d), 0d, 1d);
-        if (from.Dimension != to.Dimension)
+        // The target changed dimension or teleported (arena entry, /tp, respawn, or a
+        // dimension change flattened for another world): cut to it. Smoothing never
+        // reaches t = 1, so waiting for it left the camera behind for good, and sliding
+        // would fly the camera across the map.
+        if (from.Dimension != to.Dimension || IsCut(from, to))
         {
-            return t < 1d ? from : to;
+            return t > 0d ? to : from;
         }
 
         return new CameraFollowPose(
@@ -136,6 +140,14 @@ public static class CameraFollowMath
             LerpAngle(from.PitchDegrees, to.PitchDegrees, t),
             LerpAngle(from.RollDegrees, to.RollDegrees, t),
             Lerp(from.Fov, to.Fov, t));
+    }
+
+    private const double CutDistanceBlocks = 64d;
+
+    private static bool IsCut(CameraFollowPose from, CameraFollowPose to)
+    {
+        double dx = to.X - from.X, dy = to.Y - from.Y, dz = to.Z - from.Z;
+        return dx * dx + dy * dy + dz * dz > CutDistanceBlocks * CutDistanceBlocks;
     }
 
     public static CameraFollowPose Smooth(
