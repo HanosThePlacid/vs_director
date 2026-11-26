@@ -1445,7 +1445,10 @@ public sealed partial class VSDirectorModSystem : ModSystem
         {
             if (standaloneFork)
             {
-                bool original = api.ModLoader.Mods.Any(mod => mod?.Info?.ModID == OriginalModId);
+                // Both ids must be present: a fork build packaged under the original id
+                // would otherwise find itself and switch off.
+                bool original = api.ModLoader.Mods.Any(mod => mod?.Info?.ModID == OriginalModId)
+                    && api.ModLoader.Mods.Any(mod => mod?.Info?.ModID == ForkModId);
                 if (original)
                 {
                     api.Logger.Warning(
@@ -1575,6 +1578,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
         harmony = new Harmony(HarmonyId);
         harmony.PatchAll(Assembly.GetExecutingAssembly());
+        Rendering.DirectorWorkspacePickingRayPatch.TryPatch(harmony, api);
         ReplayPlayerInventoryPatch.TryPatchPlayerBehaviorInventory(harmony, api.Logger);
         ReplayPlayerShapeRendererPatch.TryPatch(harmony, api.Logger);
         ReplayEntityTessellationRevisionPatch.TryPatch(harmony, api.Logger);
@@ -2017,7 +2021,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
         // The workspace is drawn with VSImGui. A server that restricts client
         // mods can leave it out, and its dialog base class then fails deep
         // inside its constructor; say what is wrong instead.
-        if (!capi.ModLoader.IsModEnabled("vsimgui"))
+        bool imGuiReady = EmbeddedImGuiNatives.State switch
+        {
+            EmbeddedImGuiNatives.LoadState.Loaded => true,
+            EmbeddedImGuiNatives.LoadState.Failed => false,
+            // Build without the merged VSImGui: the standalone mod provides it.
+            _ => capi.ModLoader.IsModEnabled("vsimgui"),
+        };
+        if (!imGuiReady)
         {
             if (!workspaceImGuiMissingLogged)
             {
@@ -2027,7 +2038,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
                     + "Recording still works through hotkeys and .director commands.");
             }
 
-            Show(Lang.Get("vsdirector:workspace-needs-vsimgui"));
+            Show(Lang.Get(EmbeddedImGuiNatives.State == EmbeddedImGuiNatives.LoadState.Failed
+                ? "vsdirector:workspace-imgui-natives-failed"
+                : "vsdirector:workspace-needs-vsimgui"));
             return false;
         }
 
@@ -14713,6 +14726,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             }
         }
 
+        // Follow targets report their feet; tracking and orbit targets are already at the subject.
+        DirectorReplayAudioListener.SetFocus(cameraGuideTarget, preserveReplayFollowState);
         bool hasFov = DirectorReplayElementTimeline.TrySample(
             viewportTimeline,
             DirectorReplayElementTrackType.Fov,

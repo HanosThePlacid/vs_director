@@ -14,7 +14,7 @@ public static class DirectorReplayDeferredChunks
                 if (!includeAir && solid[i] == 0 && fluid[i] == 0) continue;
                 yield return new()
                 {
-                    TimeSeconds = chunk.CapturedAtSeconds, Dimension = world.Dimension,
+                    TimeSeconds = chunk.CapturedAtSeconds, Dimension = chunk.Dimension,
                     X = chunk.ChunkX * 32 + i % 32, Y = chunk.ChunkY * 32 + i / 1024, Z = chunk.ChunkZ * 32 + i / 32 % 32,
                     SolidBlockId = solid[i], FluidBlockId = fluid[i]
                 };

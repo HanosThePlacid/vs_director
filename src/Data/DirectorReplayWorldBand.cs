@@ -38,6 +38,13 @@ public static class DirectorReplayWorldBand
         int chunkSize)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        // Terrain captured after a dimension change can be far from the single
+        // recorded spot. Trimming it to one square would delete the arena, so
+        // keep the whole snapshot once a second region has been captured.
+        if (snapshot.Chunks.Any(chunk => chunk is { PreserveOnTrim: true }))
+        {
+            return snapshot.Chunks.Count;
+        }
         int maxChunkY = 0;
         foreach (DirectorReplayChunkSnapshot chunk in snapshot.Chunks)
         {

@@ -954,7 +954,8 @@ internal sealed partial class DirectorWorkspaceHud
     /// The replay actor nearest to the player (or to the camera's look point): a creature
     /// when <paramref name="creatureOnly"/>, otherwise preferring other players.
     /// </summary>
-    private static DirectorReplayActorPathSource? NearestOtherActor(ReplayPresetContext c, bool creatureOnly)
+    private static DirectorReplayActorPathSource? NearestOtherActor(ReplayPresetContext c, bool creatureOnly,
+        bool playersFirst = true)
     {
         PresetPoint origin = c.Subject;
         DirectorReplayActorPathSource? best = null;
@@ -975,7 +976,7 @@ internal sealed partial class DirectorWorkspaceHud
                 + (entity.Pos.Y - origin.Y) * (entity.Pos.Y - origin.Y)
                 + (entity.Pos.Z - origin.Z) * (entity.Pos.Z - origin.Z));
             // Other players win over creatures for dialogue presets.
-            double score = distance + (!creatureOnly && !source.IsPlayer ? 64d : 0d);
+            double score = distance + (playersFirst && !creatureOnly && !source.IsPlayer ? 64d : 0d);
             if (distance < 96d && score < bestScore)
             {
                 bestScore = score;

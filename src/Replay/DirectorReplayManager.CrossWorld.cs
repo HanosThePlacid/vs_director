@@ -209,6 +209,76 @@ internal sealed partial class DirectorReplayManager
     }
 
     /// <summary>
+    /// Finds the modded dimension a replay was recorded in. The world snapshot is
+    /// captured once when recording starts, so a take that begins at spawn and
+    /// later teleports into an arena has a snapshot in dimension 0 while its
+    /// actors, voices and block events are in dimension 16. Checking only the
+    /// snapshot leaves those poses pointing at chunks the observer can never
+    /// load, which wedges replay startup forever. Sample each list instead.
+    /// </summary>
+    private static int RecordedDimension(DirectorReplayDocument document)
+    {
+        if ((document.WorldSnapshot?.Dimension ?? 0) is int snapshotDimension && snapshotDimension != 0)
+        {
+            return snapshotDimension;
+        }
+
+        foreach (DirectorReplayActorTrack actor in document.Actors ?? new())
+        {
+            if (actor?.Samples is not { } samples)
+            {
+                continue;
+            }
+            int step = Math.Max(1, samples.Count / 64);
+            for (int index = 0; index < samples.Count; index += step)
+            {
+                if (samples[index] is { Dimension: int sampleDimension } && sampleDimension != 0)
+                {
+                    return sampleDimension;
+                }
+            }
+        }
+
+        if (document.VoiceFrames is { } voices)
+        {
+            int step = Math.Max(1, voices.Count / 64);
+            for (int index = 0; index < voices.Count; index += step)
+            {
+                int voiceDimension = voices[index].Dimension;
+                if (voiceDimension != 0)
+                {
+                    return voiceDimension;
+                }
+            }
+        }
+
+        foreach (DirectorReplayBlockEvent change in document.BlockEvents ?? new())
+        {
+            if (change is { Dimension: int eventDimension } && eventDimension != 0)
+            {
+                return eventDimension;
+            }
+        }
+
+        foreach (DirectorReplayPreloadColumn column in document.IncludedPreloadColumns ?? new())
+        {
+            if (column.Dimension != 0)
+            {
+                return column.Dimension;
+            }
+        }
+        foreach (DirectorReplayPreloadColumn column in document.ExcludedPreloadColumns ?? new())
+        {
+            if (column.Dimension != 0)
+            {
+                return column.Dimension;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
     /// Makes a replay recorded in another world playable in this one, or
     /// throws with a message that tells the player what is missing.
     /// </summary>
@@ -276,7 +346,7 @@ internal sealed partial class DirectorReplayManager
         // teleport API cannot change it. Flatten it into the normal world so the
         // captured content is actually visible. All positions are local to the
         // dimension, so this changes no coordinates.
-        int recordedDimension = document.WorldSnapshot?.Dimension ?? 0;
+        int recordedDimension = RecordedDimension(document);
         if (recordedDimension != 0)
         {
             DirectorReplayDimensionNormalizer.Apply(document, 0);
@@ -313,9 +383,15 @@ internal sealed partial class DirectorReplayManager
             capi.ShowChatMessage(Lang.Get("vsdirector:replay-otherworld-opened", label));
         }
 
-        if (hasAnchor)
+        // The anchor was chosen before dimension translation. Re-select it so
+        // any teleport hint uses the flattened coordinates the replay now uses.
+        if (hasAnchor && DirectorReplayAnchorSelector.TrySelect(
+                document,
+                0d,
+                capi.World.Player?.PlayerUID ?? string.Empty,
+                out DirectorReplayAnchorPose flattenedAnchor))
         {
-            MoveToRecordingSpot(anchor);
+            MoveToRecordingSpot(flattenedAnchor);
         }
     }
 

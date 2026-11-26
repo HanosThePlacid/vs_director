@@ -415,19 +415,75 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
             return;
         }
         session = null;
-        active.Cancellation.Cancel();
+
+        if (active.Finalizing)
+        {
+            // Audio finalization is already under way; only abort that work.
+            active.Cancellation.Cancel();
+            if (!active.SinksClosed)
+            {
+                CloseTracks(active.Tracks);
+                active.SinksClosed = true;
+            }
+            active.Cancellation.Dispose();
+            RestoreCameraAfterExport(active);
+            SetStatus("stopped", string.Empty, active.OutputDirectory);
+            WriteManifest(active, "stopped");
+            return;
+        }
+
+        active.Finalizing = true;
         if (!active.SinksClosed)
         {
             CloseTracks(active.Tracks);
             active.SinksClosed = true;
         }
-        if (!active.Finalizing)
+        RestoreCameraAfterExport(active);
+
+        // A stopped export keeps the video frames already captured, so give it
+        // the audio for those frames too. Otherwise every cancelled take is
+        // silent, which looks exactly like "the audio never got recorded".
+        if (active.AudioPlan is not { HasPlayableEvents: true }
+            || active.Tracks.All(track => track.AudioFrames.Count == 0))
         {
             active.Cancellation.Dispose();
+            SetStatus("stopped", string.Empty, active.OutputDirectory);
+            WriteManifest(active, "stopped");
+            return;
         }
-        RestoreCameraAfterExport(active);
-        SetStatus("stopped", string.Empty, active.OutputDirectory);
-        WriteManifest(active, "stopped");
+
+        SetStatus("converting", string.Empty, active.OutputDirectory);
+        CancellationToken cancellationToken = active.Cancellation.Token;
+        _ = Task.Run(() =>
+        {
+            string audioError;
+            try
+            {
+                audioError = RenderAudio(active, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                audioError = "Replay audio export was canceled.";
+            }
+            catch (Exception exception)
+            {
+                audioError = exception.GetBaseException().Message;
+            }
+            capi.Event.EnqueueMainThreadTask(
+                () => CompleteStoppedAudioFinalization(active, audioError),
+                "vsdirector-replay-stopped-audio-finalized");
+        });
+    }
+
+    private void CompleteStoppedAudioFinalization(ExportSession active, string audioError)
+    {
+        active.Cancellation.Dispose();
+        WriteManifest(active, "stopped", audioError);
+        // A new export may have started while the stopped one was muxing.
+        if (session is null)
+        {
+            SetStatus("stopped", audioError, active.OutputDirectory);
+        }
     }
 
     public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
@@ -502,7 +558,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
             if (active.AudioPlan is not null)
                 track.AudioFrames.Add(new DirectorReplayAudioFrame(
                     active.CurrentReplaySeconds,
-                    controller.CurrentPose?.DeepClone() ?? new CameraPreset()));
+                    controller.CurrentPose is CameraPreset pose
+                        ? DirectorReplayAudioListener.Apply(pose).DeepClone()
+                        : new CameraPreset()));
             if (trackFrame % active.FramesPerSecond == 0)
             {
                 track.Timecodes.Flush();

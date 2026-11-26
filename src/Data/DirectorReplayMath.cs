@@ -1201,12 +1201,13 @@ public static class DirectorReplayMath
             RadiusChunks = Math.Clamp(source?.RadiusChunks ?? 0, 0, 64),
             MapSizeY = Math.Clamp(source?.MapSizeY ?? 0, 0, 16384)
         };
-        HashSet<(int X, int Y, int Z)> chunks = new();
+        HashSet<(int Dimension, int X, int Y, int Z)> chunks = new();
         if (source?.Chunks is not null)
         {
             foreach (DirectorReplayChunkSnapshot? chunk in WithCancellation(source.Chunks, cancellationToken))
             {
-                if (chunk is null || !chunks.Add((chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)))
+                int dimension = Math.Clamp(chunk?.Dimension ?? 0, -1024, 1024);
+                if (chunk is null || !chunks.Add((dimension, chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)))
                 {
                     continue;
                 }
@@ -1216,6 +1217,8 @@ public static class DirectorReplayMath
                     ChunkHash = chunk.ChunkHash ?? string.Empty,
                     ChunkVersion = Math.Max(0, chunk.ChunkVersion),
                     CapturedAtSeconds = Math.Max(0, NormalizeFinite(chunk.CapturedAtSeconds)),
+                    Dimension = dimension,
+                    PreserveOnTrim = chunk.PreserveOnTrim,
                     ChunkX = chunk.ChunkX,
                     ChunkY = Math.Clamp(chunk.ChunkY, 0, 1023),
                     ChunkZ = chunk.ChunkZ,

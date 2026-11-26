@@ -185,19 +185,17 @@ public static class DirectorServerReplayCompanion
                 continue;
             }
             if (record.Kind != DirectorServerReplayRecordKind.ChunkBaseline) continue;
-            if (document.WorldSnapshot.Chunks.Count > 0 && document.WorldSnapshot.Dimension != record.Dimension)
-                continue; // The native world snapshot represents one dimension.
             var key = (record.Dimension, record.ChunkX, record.ChunkY, record.ChunkZ);
             int[] solid = DirectorReplayChunkCodec.Decode(record.SolidRuns, 32768);
             int[] fluid = DirectorReplayChunkCodec.Decode(record.FluidRuns, 32768);
             var entities = record.BlockEntities.GroupBy(e => (e.X, e.Y, e.Z)).ToDictionary(g => g.Key, g => g.Last());
             if (!chunkStates.TryGetValue(key, out var previous))
             {
-                document.WorldSnapshot.Dimension = record.Dimension;
                 document.WorldSnapshot.MapSizeY = Math.Max(document.WorldSnapshot.MapSizeY, (record.ChunkY + 1) * 32);
                 var snapshot = new DirectorReplayChunkSnapshot { CapturedAtSeconds = record.TimeSeconds, ChunkX = record.ChunkX, ChunkY = record.ChunkY,
-                    ChunkZ = record.ChunkZ, SolidRuns = record.SolidRuns, FluidRuns = record.FluidRuns, ChunkHash = record.ChunkHash, ChunkVersion = record.ChunkVersion };
-                int index = document.WorldSnapshot.Chunks.FindIndex(c => c.ChunkX == record.ChunkX && c.ChunkY == record.ChunkY && c.ChunkZ == record.ChunkZ);
+                    ChunkZ = record.ChunkZ, Dimension = record.Dimension, PreserveOnTrim = true,
+                    SolidRuns = record.SolidRuns, FluidRuns = record.FluidRuns, ChunkHash = record.ChunkHash, ChunkVersion = record.ChunkVersion };
+                int index = document.WorldSnapshot.Chunks.FindIndex(c => c.Dimension == record.Dimension && c.ChunkX == record.ChunkX && c.ChunkY == record.ChunkY && c.ChunkZ == record.ChunkZ);
                 if (index >= 0) document.WorldSnapshot.Chunks[index] = snapshot; else document.WorldSnapshot.Chunks.Add(snapshot);
                 document.WorldSnapshot.BlockEntities.RemoveAll(e => e.Dimension == record.Dimension && e.X >> 5 == record.ChunkX && e.Y >> 5 == record.ChunkY && e.Z >> 5 == record.ChunkZ);
                 document.WorldSnapshot.BlockEntities.AddRange(entities.Values);

@@ -1313,12 +1313,17 @@ internal static class DirectorReplayAudioExporter
                 float directGain = frame.Volume * trackGain * 0.70710677f;
                 return (directGain, directGain);
             }
+            // Voice positions are recorded dimension-local, while the camera pose's
+            // Y is already made absolute for the listener. Convert the source the
+            // same way live playback does, otherwise every speaker in a modded
+            // dimension is ~32768 blocks away and the exported audio is silent.
+            double sourceY = DirectorChunkWindow.ToAbsoluteY(frame.Y, frame.Dimension);
             double listenerY = pose.Y + pose.Dimension * DirectorChunkWindow.DimensionHeight;
             double dx = frame.X - pose.X;
-            double dy = frame.Y - listenerY;
+            double dy = sourceY - listenerY;
             double dz = frame.Z - pose.Z;
             double distance = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-            if (!double.IsFinite(distance) || frame.Dimension != pose.Dimension)
+            if (!double.IsFinite(distance))
             {
                 return default;
             }

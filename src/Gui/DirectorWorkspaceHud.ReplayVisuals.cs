@@ -75,7 +75,8 @@ internal sealed partial class DirectorWorkspaceHud
             nameof(DirectorReplayAudioVisuals.Enabled),
             nameof(DirectorReplayAudioVisuals.MasterVolume),
             nameof(DirectorReplayAudioVisuals.PreservePitchWithReplaySpeed),
-            nameof(DirectorReplayAudioVisuals.SpatialAudio)
+            nameof(DirectorReplayAudioVisuals.SpatialAudio),
+            nameof(DirectorReplayAudioVisuals.ListenFromFocus)
         }),
         new("composition", nameof(DirectorReplayVisualSettings.Composition), new[]
         {

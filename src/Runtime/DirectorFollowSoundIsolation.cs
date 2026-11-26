@@ -5,6 +5,7 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.Client;
 using VSDirector.Data;
+using VSDirector.Replay;
 
 namespace VSDirector.Runtime;
 
@@ -53,6 +54,7 @@ internal static class DirectorFollowSoundIsolation
             return observer.SquareDistanceTo(x, y, z);
         }
 
+        camera = DirectorReplayAudioListener.Apply(camera);
         double dx = camera.X - x;
         double dy = DirectorChunkWindow.ToAbsoluteY(camera.Y, camera.Dimension) - y;
         double dz = camera.Z - z;

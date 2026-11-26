@@ -21,6 +21,7 @@ public sealed class DirectorReplayPages
     public long CacheHits { get; private set; }
     public bool PrefetchEnabled { get; set; } = true;
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
+    private int? voiceDimensionOverride;
 
     public sealed class Header
     {
@@ -65,8 +66,26 @@ public sealed class DirectorReplayPages
     }
     // Export uses its own cache so sequential PCM reads cannot evict the
     // current playback's actor working set.
+    /// <summary>Keeps freshly opened voice views in sync with a translated replay dimension.</summary>
+    internal void NormalizeVoiceDimension(int dimension) => voiceDimensionOverride = dimension;
+
     public DirectorReplayList<DirectorReplayVoiceFrame> OpenVoiceView()
-        => new DirectorReplayPages(path, header).List<DirectorReplayVoiceFrame>("voice");
+    {
+        DirectorReplayList<DirectorReplayVoiceFrame> view =
+            new DirectorReplayPages(path, header).List<DirectorReplayVoiceFrame>("voice");
+        return voiceDimensionOverride is int dimension
+            ? view.Project(frame =>
+            {
+                if (frame is null || frame.Dimension == dimension)
+                {
+                    return frame!;
+                }
+                DirectorReplayVoiceFrame copy = frame.ShallowCopy();
+                copy.Dimension = dimension;
+                return copy;
+            })
+            : view;
+    }
 
     public static DirectorReplayDocument? TryOpen(string sourcePath)
     {
@@ -294,7 +313,8 @@ public sealed class DirectorReplayPages
                     var chunk = document.WorldSnapshot.Chunks[i];
                     WriteList($"chunk/{i}/solid", chunk.SolidRuns); WriteList($"chunk/{i}/fluid", chunk.FluidRuns);
                     h.Document.WorldSnapshot.Chunks.Add(new() { ChunkX = chunk.ChunkX, ChunkY = chunk.ChunkY, ChunkZ = chunk.ChunkZ,
-                        ChunkHash = chunk.ChunkHash, ChunkVersion = chunk.ChunkVersion, CapturedAtSeconds = chunk.CapturedAtSeconds });
+                        ChunkHash = chunk.ChunkHash, ChunkVersion = chunk.ChunkVersion, CapturedAtSeconds = chunk.CapturedAtSeconds,
+                        Dimension = chunk.Dimension, PreserveOnTrim = chunk.PreserveOnTrim });
                 }
                 long headerOffset = file.Position;
                 using (var output = new GZipStream(file, CompressionLevel.Fastest, true)) JsonSerializer.Serialize(output, h, Options);

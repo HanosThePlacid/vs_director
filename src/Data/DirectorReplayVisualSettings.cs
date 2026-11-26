@@ -181,6 +181,11 @@ public sealed class DirectorReplayAudioVisuals
     public float MasterVolume { get; set; } = 1f;
     public bool PreservePitchWithReplaySpeed { get; set; } = true;
     public bool SpatialAudio { get; set; } = true;
+    /// <summary>
+    /// Hear the replay from the filmed actor (the active camera element's subject) instead of
+    /// the camera, so sound keeps the volume that actor heard however far the camera is.
+    /// </summary>
+    public bool ListenFromFocus { get; set; }
 
     public DirectorReplayAudioVisuals DeepClone() => (DirectorReplayAudioVisuals)MemberwiseClone();
     internal void Normalize()

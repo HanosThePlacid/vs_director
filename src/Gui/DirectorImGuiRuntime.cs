@@ -39,9 +39,17 @@ internal static class DirectorImGuiRuntime
     {
         // FontSettings rebuilds the shared atlas without calling LoadFonts.
         // Merge icons on both initial creation and subsequent texture uploads.
-        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("ImGuiController_OpenTK.ImGuiRenderer"), "RecreateFontDeviceTexture"),
+        harmony.Patch(AccessTools.Method(ImGuiType("ImGuiController_OpenTK.ImGuiRenderer"), "RecreateFontDeviceTexture"),
             prefix: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(PrepareFontTexture)));
     }
+
+    /// <summary>
+    /// Resolves a VSImGui/backend type, preferring the copy merged into this assembly.
+    /// The game never unloads mod assemblies, so after joining a world that loaded the
+    /// standalone vsimgui, AccessTools.TypeByName returns that copy's type instead.
+    /// </summary>
+    internal static Type ImGuiType(string fullName)
+        => typeof(DirectorImGuiRuntime).Assembly.GetType(fullName) ?? AccessTools.TypeByName(fullName);
 
     internal static void InstallBackendPatches(Harmony harmony)
     {
@@ -51,16 +59,16 @@ internal static class DirectorImGuiRuntime
         // Opening Replay constructs its timeline inside a draw callback. VSImGui
         // 1.2.7 enumerates the live dictionary; registration aborts Update before
         // ImGui.Render, then its swallowed exception leaves subsequent frames blank.
-        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("VSImGui.DrawCallbacksManager"), "Draw"),
+        harmony.Patch(AccessTools.Method(ImGuiType("VSImGui.DrawCallbacksManager"), "Draw"),
             transpiler: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(StableDrawCallbacks)));
         // The backend queues physical keys but only assigns legacy modifier fields.
         // NewFrame replaces those fields from Mod* events, losing Ctrl+A/C/V/X.
-        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("ImGuiController_OpenTK.ImGuiController"), "CollectKeysInputs"),
+        harmony.Patch(AccessTools.Method(ImGuiType("ImGuiController_OpenTK.ImGuiController"), "CollectKeysInputs"),
             postfix: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(QueueModifierEvents)));
         foreach (string method in new[] { "KeyboardCaptured", "MouseCaptured", "MouseMovesCaptured" })
-            harmony.Patch(AccessTools.Method(AccessTools.TypeByName("VSImGui.Controller"), method),
+            harmony.Patch(AccessTools.Method(ImGuiType("VSImGui.Controller"), method),
                 prefix: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(PerformanceInput)));
-        harmony.Patch(AccessTools.PropertyGetter(AccessTools.TypeByName("VSImGui.VSImGuiDialog"), "PrefersUngrabbedMouse"),
+        harmony.Patch(AccessTools.PropertyGetter(ImGuiType("VSImGui.VSImGuiDialog"), "PrefersUngrabbedMouse"),
             postfix: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(PerformanceMouseGrab)));
         // VSImGui 1.2.7 always adds the native window's desktop location, even
         // with ViewportsEnable off. Normalize the shared origin in input,
@@ -71,7 +79,7 @@ internal static class DirectorImGuiRuntime
             ("ImGuiController_OpenTK.ImGuiRenderer", "SetupOrthographicProjection"),
             ("ImGuiController_OpenTK.ImGuiRenderer", "SetupScissor")
         })
-            harmony.Patch(AccessTools.Method(AccessTools.TypeByName(type), method),
+            harmony.Patch(AccessTools.Method(ImGuiType(type), method),
                 transpiler: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(ClientCoordinates)));
     }
 

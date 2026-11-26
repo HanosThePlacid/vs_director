@@ -50,6 +50,8 @@ internal static class SmokeTests
         ("observation cardinal views, orbit, zoom, large coordinates and image orientation", RunSync(CameraObservationChecks.Run)),
         ("timeline row geometry and indexed voice waveforms preserve clipping, amplitude and cancellation", RunSync(TimelineMediaChecks.Run)),
         ("paged playback opens metadata only, seeks both ways and evicts payloads", RunSync(ReplayPagingChecks.Run)),
+        ("replays that teleport into a modded dimension flatten every voice, pose and preload view", RunSync(ReplayDimensionChecks.Run)),
+        ("terrain captured in a second dimension survives replay save, trim and normalization", RunSync(ReplayDimensionChecks.TerrainChecks)),
         ("replays from another world are translated to this world's blocks and items", RunSync(ReplayRetargetChecks.Run)),
         ("continuous voice preserves packets at low FPS and handles pause, seek and silence", RunSync(ReplayVoiceStreamChecks.Run)),
         ("server indexes seek checkpoints and resolve cross-segment shared chunks losslessly", RunSync(ServerIndexChecks.Run)),
@@ -118,6 +120,7 @@ internal static class SmokeTests
         ("replay visual settings normalize clone migrate and persist", RunSync(ReplayVisualSettingsWork)),
         ("replay curves preserve shape, local control, clock bounds and camera capture", RunSync(ReplayElementCurveChecks.Run)),
         ("replay presets: element end, time effects, follow blend, look-at, usage store", RunSync(ReplayPresetEngineChecks.Run)),
+        ("camera view angles: free-camera pitch stored in -90..90 form, presets and blending", RunSync(CameraViewAngleChecks.Run)),
         ("Replay elements normalize sample and persist", RunSync(ReplayElementsNormalizeSampleAndPersist)),
         ("replay entity follow intervals sample and normalize", RunSync(ReplayEntityFollowIntervalsWork)),
         ("replay camera orbit and entity tracking math", RunSync(ReplayCameraElementMathWorks)),
@@ -5583,8 +5586,9 @@ internal static class SmokeTests
         Check.True(custom.Audio.PreservePitchWithReplaySpeed);
         Check.False(custom.Camera.AvoidOcclusion);
         Check.False(custom.Composition.VerticalGuide);
+        Check.False(custom.Audio.ListenFromFocus);
         Check.Equal(
-            46,
+            47,
             typeof(DirectorReplayWorldVisuals).GetProperties().Length
             + typeof(DirectorReplaySkyVisuals).GetProperties().Length
             + typeof(DirectorReplayEnvironmentVisuals).GetProperties().Length

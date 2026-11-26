@@ -7,7 +7,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>VSDirectorFork</AssemblyName>
     <RootNamespace>VSDirector</RootNamespace>
-    <Version>1.0.4-pre.11</Version>
+    <Version>1.0.4-pre.19</Version>
+    <!-- Merge VSImGui, its ImGui.NET bindings and the cimgui native libraries into the single
+         VSDirectorFork.dll (tools/ImGuiMerge). false builds against a separate vsimgui mod. -->
+    <MergeVSImGui Condition="'$(MergeVSImGui)' == ''">true</MergeVSImGui>
     <Authors>HansJack (VSCN-Studio)</Authors>
     <Copyright>Copyright (c) 2026 HansJack (VSCN-Studio)</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -54,6 +57,10 @@
     </Reference>
   </ItemGroup>
 
+  <ItemGroup Condition="'$(MergeVSImGui)' == 'true'">
+    <PackageReference Include="ILRepack" Version="2.0.48" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+  </ItemGroup>
+
   <ItemGroup>
     <Compile Include="src\**\*.cs" />
     <Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
@@ -71,16 +78,43 @@
     <Error
       Condition="'$(VSImGuiPath)' == '' or !Exists('$(VSImGuiPath)\VSImGui.dll') or !Exists('$(VSImGuiPath)\ImGui.NET.dll')"
       Text="VS Director build failed: set VSIMGUI (or /p:VSImGuiPath) to the extracted VSImGui 1.2.7 directory." />
+    <Error
+      Condition="'$(MergeVSImGui)' == 'true' and (!Exists('$(VSImGuiPath)\native\win\cimgui.dll') or !Exists('$(VSImGuiPath)\assets\vsimgui'))"
+      Text="VS Director build failed: the merged build needs the full extracted vsimgui_1.2.7 zip (native\ and assets\ folders) at VSImGuiPath, or pass /p:MergeVSImGui=false." />
   </Target>
 
-  <Target Name="PackageMod" AfterTargets="Build" Condition="'$(PackMod)' != 'false' and '$(Configuration)' == 'Release'">
+  <Target Name="MergeImGuiAssembly" Condition="'$(MergeVSImGui)' == 'true'">
     <PropertyGroup>
+      <MergedAssemblyDirectory>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)imgui-merged</MergedAssemblyDirectory>
+      <MergedAssemblyPath>$(MergedAssemblyDirectory)/$(TargetFileName)</MergedAssemblyPath>
+      <ImGuiMergeProject>$(MSBuildProjectDirectory)/tools/ImGuiMerge/ImGuiMerge.csproj</ImGuiMergeProject>
+      <DotnetHost>$(DOTNET_HOST_PATH)</DotnetHost>
+      <DotnetHost Condition="'$(DotnetHost)' == ''">dotnet</DotnetHost>
+    </PropertyGroup>
+    <ItemGroup>
+      <ImGuiMergeInputs Include="$(VSImGuiPath)/VSImGui.dll;$(VSImGuiPath)/VSImGui_DebugTools.dll;$(VSImGuiPath)/ImGui.NET.dll;$(VSImGuiPath)/ImGuizmo.NET.dll;$(VSImGuiPath)/ImNodes.NET.dll;$(VSImGuiPath)/ImPlot.NET.dll;$(VSImGuiPath)/ImGuiController_OpenTK.dll" />
+    </ItemGroup>
+    <RemoveDir Directories="$(MergedAssemblyDirectory)" />
+    <MakeDir Directories="$(MergedAssemblyDirectory)" />
+    <Exec Command="&quot;$(DotnetHost)&quot; &quot;$(PkgILRepack)/tools/ILRepack.exe&quot; /out:&quot;$(MergedAssemblyPath)&quot; /ndebug /lib:&quot;$(VintageStoryPath)&quot; /lib:&quot;$(VintageStoryPath)/Lib&quot; /lib:&quot;$(VintageStoryPath)/Mods&quot; /lib:&quot;$(VSImGuiPath)&quot; &quot;$(TargetPath)&quot; @(ImGuiMergeInputs->'&quot;%(FullPath)&quot;', ' ')" />
+    <MSBuild Projects="$(ImGuiMergeProject)" Targets="Restore" Properties="Configuration=Release" />
+    <MSBuild Projects="$(ImGuiMergeProject)" Targets="Build" Properties="Configuration=Release">
+      <Output TaskParameter="TargetOutputs" PropertyName="ImGuiMergeTool" />
+    </MSBuild>
+    <Exec Command="&quot;$(DotnetHost)&quot; &quot;$(ImGuiMergeTool)&quot; &quot;$(MergedAssemblyPath)&quot; &quot;$(VSImGuiPath)/native&quot; &quot;$(VintageStoryPath)&quot; &quot;$(VintageStoryPath)/Lib&quot; &quot;$(VintageStoryPath)/Mods&quot;" />
+  </Target>
+
+  <Target Name="PackageMod" AfterTargets="Build" DependsOnTargets="MergeImGuiAssembly" Condition="'$(PackMod)' != 'false' and '$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <PackagedAssembly>$(TargetPath)</PackagedAssembly>
+      <PackagedAssembly Condition="'$(MergeVSImGui)' == 'true'">$(MergedAssemblyPath)</PackagedAssembly>
       <ModPackageDirectory>$(IntermediateOutputPath)vsdirector-package</ModPackageDirectory>
       <ObsSourcePackageDirectory>$(IntermediateOutputPath)vsdirector-obs-source-package</ObsSourcePackageDirectory>
     </PropertyGroup>
     <ItemGroup>
       <ModAssetFiles Include="$(MSBuildProjectDirectory)\assets\**\*" />
       <ModLicenseFiles Include="$(MSBuildProjectDirectory)\licenses\**\*" />
+      <VSImGuiAssetFiles Include="$(VSImGuiPath)/assets/**/*" Condition="'$(MergeVSImGui)' == 'true'" />
       <ObsRootFiles Include="$(MSBuildProjectDirectory)\obs-plugin\CMakeLists.txt;$(MSBuildProjectDirectory)\obs-plugin\README.md" />
       <ObsCodeFiles Include="$(MSBuildProjectDirectory)\obs-plugin\src\**\*" />
       <ObsDataFiles Include="$(MSBuildProjectDirectory)\obs-plugin\data\**\*" />
@@ -88,7 +122,7 @@
     <RemoveDir Directories="$(ModPackageDirectory)" />
     <MakeDir Directories="$(MSBuildProjectDirectory)\artifacts;$(ModPackageDirectory);$(ModPackageDirectory)\licenses" />
     <Copy
-      SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)\modinfo.json;$(MSBuildProjectDirectory)\modicon.png;$(MSBuildProjectDirectory)\LICENSE;$(MSBuildProjectDirectory)\COPYRIGHT.txt"
+      SourceFiles="$(PackagedAssembly);$(MSBuildProjectDirectory)\modinfo.json;$(MSBuildProjectDirectory)\modicon.png;$(MSBuildProjectDirectory)\LICENSE;$(MSBuildProjectDirectory)\COPYRIGHT.txt"
       DestinationFolder="$(ModPackageDirectory)" />
     <Copy
       SourceFiles="@(ModLicenseFiles)"
@@ -96,6 +130,9 @@
     <Copy
       SourceFiles="@(ModAssetFiles)"
       DestinationFiles="@(ModAssetFiles->'$(ModPackageDirectory)\assets\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy
+      SourceFiles="@(VSImGuiAssetFiles)"
+      DestinationFiles="@(VSImGuiAssetFiles->'$(ModPackageDirectory)\assets\%(RecursiveDir)%(Filename)%(Extension)')" />
     <ZipDirectory
       SourceDirectory="$(ModPackageDirectory)"
       DestinationFile="$(MSBuildProjectDirectory)\artifacts\vsdirectorfork_$(Version).zip"

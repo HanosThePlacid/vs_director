@@ -80,6 +80,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private const double ParticlePlaybackWorkBudgetMilliseconds = 2d;
     private const double MaxParticlePlaybackAgeSeconds = 0.25d;
     private const int PlaybackReadyRadiusChunks = 0;
+    // A replay recorded in a dimension that cannot be observed here waits for
+    // chunks that will never load. Never let that wedge the loading panel.
+    private const long PlaybackChunkWaitTimeoutMs = 30_000L;
     // A replay can describe thousands of route columns.  Startup only needs
     // the two areas the player can actually observe: the active camera and
     // the replay anchor at time zero.  Keeping this small also keeps the
@@ -173,6 +176,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private double recordingAccumulator;
     private double entityStateAccumulator;
     private bool recordingPaused;
+    // Terrain is captured once at recording start. Keep track of every other
+    // dimension the player visits so its blocks can be captured too.
+    private readonly HashSet<int> capturedWorldDimensions = new();
+    private int recordingDimension;
+    private double recordingDimensionChangedAt;
     private LiveActionCapture? liveActionCapture;
     private ActorBinding? actionPreviewBinding;
     private readonly Dictionary<string, ActorBinding> actionWorkflowPreviewBindings =
@@ -1881,6 +1889,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
         recordingAccumulator = 0d;
         entityStateAccumulator = 0d;
         recordingPaused = false;
+        capturedWorldDimensions.Clear();
+        capturedWorldDimensions.Add(document.WorldSnapshot.Dimension);
+        recordingDimension = document.WorldSnapshot.Dimension;
+        recordingDimensionChangedAt = 0d;
         lock (particleCaptureSync)
         {
             capturedParticles.Clear();
@@ -4363,6 +4375,83 @@ internal sealed partial class DirectorReplayManager : IDisposable
         replayThirdPersonIds.Clear();
     }
 
+    // Give the server time to stream chunks after a teleport before snapshotting.
+    private const double DimensionCaptureDelaySeconds = 1.5d;
+
+    private void TrackRecordingDimension(DirectorReplayDocument document)
+    {
+        if (!CaptureWorld)
+        {
+            return;
+        }
+
+        int dimension = capi.World.Player?.Entity?.Pos.Dimension ?? recordingDimension;
+        if (dimension != recordingDimension)
+        {
+            recordingDimension = dimension;
+            recordingDimensionChangedAt = recordingElapsedSeconds;
+        }
+        if (capturedWorldDimensions.Contains(dimension)
+            || recordingElapsedSeconds - recordingDimensionChangedAt < DimensionCaptureDelaySeconds)
+        {
+            return;
+        }
+        CaptureVisitedDimension(document, dimension);
+    }
+
+    private void CaptureVisitedDimension(DirectorReplayDocument document, int dimension)
+    {
+        capturedWorldDimensions.Add(dimension);
+        try
+        {
+            DirectorReplayWorldSnapshot captured = DirectorReplayWorldCapture.Capture(
+                capi,
+                game,
+                config.ReplaySnapshotRadiusChunks,
+                cameraCenter: null,
+                config.ReplayRangeBelowBlocks,
+                config.ReplayRangeAboveBlocks);
+            if (captured.Chunks.Count == 0)
+            {
+                capi.Logger.Warning(
+                    "VS Director: no chunks were loaded in dimension {0}; its terrain cannot be included in this replay.",
+                    dimension);
+                return;
+            }
+
+            DirectorReplayWorldSnapshot target = document.WorldSnapshot;
+            HashSet<(int, int, int, int)> known = new(target.Chunks
+                .Select(chunk => (chunk.Dimension, chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)));
+            int added = 0;
+            foreach (DirectorReplayChunkSnapshot chunk in captured.Chunks)
+            {
+                chunk.Dimension = dimension;
+                chunk.PreserveOnTrim = true;
+                if (!known.Add((chunk.Dimension, chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)))
+                {
+                    continue;
+                }
+                target.Chunks.Add(chunk);
+                added++;
+            }
+            foreach (DirectorReplayBlockEntitySnapshot entity in captured.BlockEntities)
+            {
+                target.BlockEntities.Add(entity);
+            }
+            capi.Logger.Notification(
+                "VS Director: captured {0} terrain chunks in dimension {1} for this replay.",
+                added,
+                dimension);
+        }
+        catch (Exception exception)
+        {
+            capi.Logger.Warning(
+                "VS Director: terrain capture failed in dimension {0}: {1}",
+                dimension,
+                exception.Message);
+        }
+    }
+
     public void OnGameTick(float deltaTime)
     {
         PollPendingSave();
@@ -4373,6 +4462,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             return;
         }
+
+        TrackRecordingDimension(active);
 
         ProcessPausedBlockResync(PendingBlockChangesPerTick);
         FlushPendingBlockChanges(PendingBlockChangesPerTick);
@@ -6806,7 +6897,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             DirectorReplayChunkSnapshot chunkSnapshot = capture.Chunks[capture.NextChunkIndex++];
             int internalChunkY = chunkSnapshot.ChunkY
-                + active.WorldSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
+                + chunkSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
             IWorldChunk? chunk = game.WorldMap.GetChunk(
                 chunkSnapshot.ChunkX,
                 internalChunkY,
@@ -6820,12 +6911,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 chunkSnapshot.ChunkX,
                 chunkSnapshot.ChunkY,
                 chunkSnapshot.ChunkZ,
-                active.WorldSnapshot.Dimension));
+                chunkSnapshot.Dimension));
 
             foreach (BlockEntity blockEntity in DirectorGameCompatibility.BlockEntities(chunk))
             {
                 BlockPos rawPosition = blockEntity.Pos;
-                BlockPos position = new(rawPosition.X, rawPosition.Y, rawPosition.Z, active.WorldSnapshot.Dimension);
+                BlockPos position = new(rawPosition.X, rawPosition.Y, rawPosition.Z, chunkSnapshot.Dimension);
                 BlockKey key = BlockKey.From(position);
                 capture.Seen.Add(key);
                 try
@@ -7002,23 +7093,36 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private bool WithinCapturedWorld(DirectorReplayDocument document, BlockPos position)
     {
         DirectorReplayWorldSnapshot snapshot = document.WorldSnapshot;
-        if (snapshot.Chunks.Count == 0 || position.dimension != snapshot.Dimension)
+        if (snapshot.Chunks.Count == 0)
         {
             return false;
         }
 
         int chunkX = (int)Math.Floor(position.X / (double)GlobalConstants.ChunkSize);
         int chunkZ = (int)Math.Floor(position.Z / (double)GlobalConstants.ChunkSize);
-        return Math.Abs(chunkX - snapshot.CenterChunkX) <= snapshot.RadiusChunks
-            && Math.Abs(chunkZ - snapshot.CenterChunkZ) <= snapshot.RadiusChunks;
+        if (position.dimension == snapshot.Dimension
+            && Math.Abs(chunkX - snapshot.CenterChunkX) <= snapshot.RadiusChunks
+            && Math.Abs(chunkZ - snapshot.CenterChunkZ) <= snapshot.RadiusChunks)
+        {
+            return true;
+        }
+
+        // Terrain from a dimension visited later in the take is stored beside
+        // the start snapshot; block changes there still belong to the replay.
+        int chunkY = position.Y / GlobalConstants.ChunkSize;
+        foreach (DirectorReplayChunkSnapshot chunk in snapshot.Chunks)
+        {
+            if (chunk.Dimension == position.dimension
+                && chunk.ChunkX == chunkX && chunk.ChunkY == chunkY && chunk.ChunkZ == chunkZ)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private bool WithinObservedCaptureWorld(DirectorReplayDocument document, BlockPos position)
     {
-        if (position.dimension != document.WorldSnapshot.Dimension)
-        {
-            return false;
-        }
         if (WithinCapturedWorld(document, position))
         {
             return true;
@@ -11080,7 +11184,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 // server chunk loads and trigger the host watchdog.
                 if (!IsPlaybackObservationAreaReady(starting.Document, 0d))
                 {
-                    return;
+                    // Poses in a dimension the observer cannot load ask for chunks at
+                    // Y+16384 forever. Start anyway after a grace period instead of
+                    // leaving the loading panel stuck with a dead Play button.
+                    if (Environment.TickCount64 - starting.ChunkWaitStartedMs < PlaybackChunkWaitTimeoutMs)
+                    {
+                        return;
+                    }
+                    capi.Logger.Warning(
+                        "VS Director: replay observation chunks are still not ready after {0} s; starting playback anyway.",
+                        PlaybackChunkWaitTimeoutMs / 1000L);
+                    capi.ShowChatMessage(Lang.Get("vsdirector:replay-chunk-wait-timeout"));
                 }
 
                 starting.ChunksReady = true;
@@ -11622,6 +11736,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         public int PreloadReadyColumns { get; set; }
 
         public long LastPreloadCheckMs { get; set; }
+
+        public long ChunkWaitStartedMs { get; } = Environment.TickCount64;
     }
 
     private sealed class ReplayLoadProgress : IProgress<double>

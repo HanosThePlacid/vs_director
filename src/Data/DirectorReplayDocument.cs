@@ -578,6 +578,13 @@ public sealed class DirectorReplayChunkSnapshot
     public long ChunkVersion { get; set; }
     /// <summary>Zero for legacy baselines; ServerRecording baselines become visible at their capture time.</summary>
     public double CapturedAtSeconds { get; set; }
+    /// <summary>Dimension this chunk's local Y belongs to. Replays that visit a
+    /// different dimension capture its terrain too, so a chunk must remember
+    /// where its blocks are written.</summary>
+    public int Dimension { get; set; }
+    /// <summary>Terrain captured away from the recording start is kept when the
+    /// snapshot is trimmed to the range sliders.</summary>
+    public bool PreserveOnTrim { get; set; }
 
     public int ChunkX { get; set; }
 
@@ -595,6 +602,8 @@ public sealed class DirectorReplayChunkSnapshot
             ChunkHash = ChunkHash,
             ChunkVersion = ChunkVersion,
             CapturedAtSeconds = CapturedAtSeconds,
+            Dimension = Dimension,
+            PreserveOnTrim = PreserveOnTrim,
             ChunkX = ChunkX,
             ChunkY = ChunkY,
             ChunkZ = ChunkZ,

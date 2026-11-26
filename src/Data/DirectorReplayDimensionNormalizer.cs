@@ -40,6 +40,19 @@ public static class DirectorReplayDimensionNormalizer
                     }
                 }
             }
+            // Chunk Y stays dimension-local, so only the owning dimension has to
+            // change. This puts terrain captured in an arena back beside the
+            // actors that are flattened to the same dimension.
+            if (world.Chunks is not null)
+            {
+                foreach (DirectorReplayChunkSnapshot chunk in world.Chunks)
+                {
+                    if (chunk is not null && chunk.Dimension != dimension)
+                    {
+                        chunk.Dimension = dimension;
+                    }
+                }
+            }
         }
 
         document.BlockEvents = (document.BlockEvents ?? new()).Project(change =>
@@ -89,8 +102,10 @@ public static class DirectorReplayDimensionNormalizer
             .Select(column => column.Dimension == dimension ? column : column with { Dimension = dimension })
             .ToList();
 
-        // The optional page cache indexes block events by (X, Y, Z, Dimension).
-        // Keep that index in sync with the translated events above.
+        // The optional page cache indexes block events by (X, Y, Z, Dimension)
+        // and hands out fresh voice views to playback and export. Keep both in
+        // sync with the translated data above.
         document.Pages?.NormalizeBlockIndexDimension(dimension);
+        document.Pages?.NormalizeVoiceDimension(dimension);
     }
 }

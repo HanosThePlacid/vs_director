@@ -53,7 +53,8 @@ internal static class DirectorEscapeStackPatch
                 return true;
             }
             if (dialog is DirectorWorkspaceHud workspace) return workspace.OnEscapePressed();
-            if (dialog.GetType().Assembly == typeof(DirectorToolWindows).Assembly)
+            // Namespace, not assembly: VSImGui is merged into the same DLL.
+            if (Rendering.DirectorWorkspaceViewportRuntime.IsDirectorType(dialog.GetType()))
                 return dialog.OnEscapePressed();
             // Do not close a workspace underneath an unrelated game's dialog.
             if (dialog.DialogType == EnumDialogType.Dialog) return false;

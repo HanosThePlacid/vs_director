@@ -18,11 +18,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private ReplayChunkKey? historyRefreshChunk;
     private int historyRefreshIndex;
     private int[]? historySolid, historyFluid;
+    private int historyRefreshDimension;
     public void ObserveServerRecordingChunkLoad(int x, int internalY, int z)
     {
         if (!document.HasHistoricalBaselines || !started) return;
-        int y = internalY - document.WorldSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
-        var key = new ReplayChunkKey(x, y, z);
+        var key = new ReplayChunkKey(x, internalY, z);
         if (baselineChunks.TryGetValue(key, out var chunk) && chunk.CapturedAtSeconds <= requestedTime)
         {
             if (historyRefreshChunk == key) historyRefreshIndex = 0;
@@ -124,7 +124,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         this.isApplyingState = isApplyingState;
         mainThreadId = Environment.CurrentManagedThreadId;
         baselineChunks = document.WorldSnapshot.Chunks
-            .GroupBy(chunk => new ReplayChunkKey(chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ))
+            .GroupBy(chunk => new ReplayChunkKey(chunk.ChunkX,
+                chunk.ChunkY + chunk.Dimension * GlobalConstants.DimensionSizeInChunks, chunk.ChunkZ))
             .ToDictionary(group => group.Key, group => group.Last());
         baselineBlockEntitySnapshots = document.WorldSnapshot.BlockEntities
             .GroupBy(snapshot => new BlockKey(snapshot.X, snapshot.Y, snapshot.Z, snapshot.Dimension))
@@ -338,7 +339,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             if (document.HasHistoricalBaselines && chunk.CapturedAtSeconds > baselineTime)
             {
                 // Preserve the live background where this clip has no historical baseline yet.
-                var originals = baselineOriginalKeys.GetValueOrDefault(new(chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)) ?? [];
+                var originals = baselineOriginalKeys.GetValueOrDefault(new(chunk.ChunkX,
+                    chunk.ChunkY + chunk.Dimension * GlobalConstants.DimensionSizeInChunks, chunk.ChunkZ)) ?? [];
                 while (budget > 0 && HasBaselineTime(stopwatch) && baselineBlockIndex < originals.Length)
                 {
                     var key = originals[baselineBlockIndex++];
@@ -486,7 +488,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             chunk.ChunkX * ChunkSize + localX,
             chunk.ChunkY * ChunkSize + localY,
             chunk.ChunkZ * ChunkSize + localZ,
-            document.WorldSnapshot.Dimension);
+            chunk.Dimension);
         return StageBlockPair(bulk, position, solid[index], fluid[index]);
     }
 
@@ -546,7 +548,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             if (document.HasHistoricalBaselines && chunkSnapshot.CapturedAtSeconds > baselineTime)
             { baselineExtraChunkIndex++; continue; }
             int internalChunkY = chunkSnapshot.ChunkY
-                + document.WorldSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
+                + chunkSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
             IWorldChunk? chunk = game.WorldMap.GetChunk(
                 chunkSnapshot.ChunkX,
                 internalChunkY,
@@ -558,7 +560,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                         entity.Pos.X,
                         entity.Pos.Y,
                         entity.Pos.Z,
-                        document.WorldSnapshot.Dimension))
+                        chunkSnapshot.Dimension))
                     .ToArray();
                 baselineExtraChunkPositionIndex = 0;
             }
@@ -637,7 +639,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         }
 
         int internalChunkY = snapshot.ChunkY
-            + document.WorldSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
+            + snapshot.Dimension * GlobalConstants.DimensionSizeInChunks;
         IWorldChunk? chunk = game.WorldMap.GetChunk(snapshot.ChunkX, internalChunkY, snapshot.ChunkZ);
         if (chunk is null || chunk.Disposed || (!chunk.Unpack_ReadOnly() && chunk.Data is null))
         {
@@ -849,9 +851,9 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         // The baseline is authoritative even where the block IDs did not change.
         // Captured block-entity events at this timestamp are applied after the chunk.
         historicalBlockEntities ??= DirectorGameCompatibility.BlockEntities(game.WorldMap.GetChunk(chunk.ChunkX,
-            chunk.ChunkY + document.WorldSnapshot.Dimension * GlobalConstants.DimensionSizeInChunks,
+            chunk.ChunkY + chunk.Dimension * GlobalConstants.DimensionSizeInChunks,
             chunk.ChunkZ)).Select(entity => new BlockPos(entity.Pos.X, entity.Pos.Y, entity.Pos.Z,
-                document.WorldSnapshot.Dimension)).ToArray();
+                chunk.Dimension)).ToArray();
         while (historicalBlockEntityIndex < historicalBlockEntities.Length
             && budget >= BlockEntityOperationCost && HasBaselineTime(stopwatch))
         {
@@ -965,11 +967,13 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                     if (!historyRefreshQueue.TryDequeue(out var next)) break;
                     historyRefreshChunk = next; historyRefreshIndex = 0;
                     var baseline = baselineChunks[next];
+                    historyRefreshDimension = baseline.Dimension;
                     historySolid = DirectorReplayChunkCodec.Decode(baseline.SolidRuns, ChunkBlockCount);
                     historyFluid = DirectorReplayChunkCodec.Decode(baseline.FluidRuns, ChunkBlockCount);
                 }
                 var chunk = historyRefreshChunk.Value; int index = historyRefreshIndex++;
-                var key = new BlockKey(chunk.X * 32 + index % 32, chunk.Y * 32 + index / 1024, chunk.Z * 32 + index / 32 % 32, document.WorldSnapshot.Dimension);
+                int chunkY = chunk.Y - historyRefreshDimension * GlobalConstants.DimensionSizeInChunks;
+                var key = new BlockKey(chunk.X * 32 + index % 32, chunkY * 32 + index / 1024, chunk.Z * 32 + index / 32 % 32, historyRefreshDimension);
                 var position = key.ToBlockPos(); int solid = historySolid![index], fluid = historyFluid![index];
                 if (blockEventsByPosition.TryGetValue(key, out var changes))
                 {
@@ -1508,10 +1512,12 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         BlockKey key = BlockKey.From(position);
         bool found = false;
         blocks = default;
-        if (position.dimension == document.WorldSnapshot.Dimension
-            && baselineChunks.TryGetValue(
-                new ReplayChunkKey(position.X >> 5, position.Y >> 5, position.Z >> 5),
-                out DirectorReplayChunkSnapshot? chunk))
+        if (baselineChunks.TryGetValue(
+                new ReplayChunkKey(position.X >> 5,
+                    (position.Y >> 5) + position.dimension * GlobalConstants.DimensionSizeInChunks,
+                    position.Z >> 5),
+                out DirectorReplayChunkSnapshot? chunk)
+            && position.dimension == chunk.Dimension)
         {
             if (document.HasHistoricalBaselines && chunk.CapturedAtSeconds > timeSeconds) return false;
             int index = (position.Y & (ChunkSize - 1)) * ChunkSize * ChunkSize
@@ -1543,9 +1549,12 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         out DirectorReplayBlockEntitySnapshot? snapshot)
     {
         BlockKey key = BlockKey.From(position);
-        bool found = position.dimension == document.WorldSnapshot.Dimension
-            && baselineChunks.ContainsKey(
-                new ReplayChunkKey(position.X >> 5, position.Y >> 5, position.Z >> 5));
+        bool found = baselineChunks.TryGetValue(
+                new ReplayChunkKey(position.X >> 5,
+                    (position.Y >> 5) + position.dimension * GlobalConstants.DimensionSizeInChunks,
+                    position.Z >> 5),
+                out DirectorReplayChunkSnapshot? baseline)
+            && position.dimension == baseline.Dimension;
         baselineBlockEntitySnapshots.TryGetValue(key, out snapshot);
 
         if (blockEventsByPosition.TryGetValue(key, out IReadOnlyList<DirectorReplayBlockEvent>? changes))

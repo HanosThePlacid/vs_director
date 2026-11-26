@@ -3,16 +3,15 @@
   "type": "code",
   "modid": "vsdirectorfork",
   "name": "VS Director Fork",
-  "description": "Fork of VS Director by HansJack (VSCN-Studio): director workspace with camera paths, replay timeline elements, follow cameras, video export through OBS or FFmpeg MP4, voice chat capture and a replay camera preset library.",
+  "description": "Fork of VS Director by HansJack (VSCN-Studio): director workspace with camera paths, replay timeline elements, follow cameras, video export through OBS or FFmpeg MP4, voice chat capture and a replay camera preset library. Dear ImGui (VSImGui by Maltiez) is built in; no separate vsimgui mod needed.",
   "authors": [
     "HansJack (VSCN-Studio)",
-    "HanosThePlacid"
+    "ThePrayinKnight_"
   ],
-  "version": "1.0.4-pre.11",
+  "version": "1.0.4-pre.19",
   "side": "universal",
   "requiredOnServer": false,
   "dependencies": {
-    "vsimgui": "1.2.7",
     "game": "1.22.3"
   }
 }

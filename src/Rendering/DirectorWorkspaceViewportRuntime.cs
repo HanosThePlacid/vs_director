@@ -91,6 +91,17 @@ internal static class DirectorWorkspaceViewportRuntime
         => type.Namespace is { } ns
             && (ns == "VSDirector" || ns.StartsWith("VSDirector.", StringComparison.Ordinal));
 
+    /// <summary>
+    /// VSImGui's own types, matched by namespace: in the single-DLL build they live in
+    /// VSDirectorFork.dll, so an assembly-name check misses them. Its OffWindowRenderer
+    /// advances every ImGui frame; filtering it out leaves the workspace blank.
+    /// </summary>
+    internal static bool IsImGuiType(Type type)
+        => type.Namespace is { } ns
+            && (ns == "VSImGui" || ns.StartsWith("VSImGui.", StringComparison.Ordinal)
+                || ns.StartsWith("ImGuiController_OpenTK", StringComparison.Ordinal)
+                || ns.StartsWith("ImGuiNET", StringComparison.Ordinal));
+
     private static readonly Dictionary<Type, bool> orthoRendererVisibility = new();
 
     private static readonly HashSet<string> gameAssemblies = new(StringComparer.OrdinalIgnoreCase)
@@ -112,6 +123,7 @@ internal static class DirectorWorkspaceViewportRuntime
         }
         string assembly = type.Assembly.GetName().Name ?? string.Empty;
         visible = IsDirectorType(type)
+            || IsImGuiType(type)
             || gameAssemblies.Contains(assembly)
             || assembly.StartsWith("VSImGui", StringComparison.OrdinalIgnoreCase)
             || assembly.StartsWith("ImGui", StringComparison.OrdinalIgnoreCase);
@@ -369,7 +381,7 @@ internal static class DirectorWorkspaceViewportRuntime
         ArgumentNullException.ThrowIfNull(dialog);
         ViewportState? current = state;
         if (current is null
-            || (dialog.GetType().Assembly != typeof(DirectorWorkspaceViewportRuntime).Assembly
+            || (!IsDirectorType(dialog.GetType())
                 && dialog.GetType().FullName != "VSImGui.VSImGuiDialog"))
         {
             return false;
@@ -390,14 +402,14 @@ internal static class DirectorWorkspaceViewportRuntime
     private static bool HasUnscaledInputDialog(ViewportState current)
         => current.ClientApi.Gui.OpenedGuis.Any(dialog =>
             !ReferenceEquals(dialog, current.Owner)
-            && dialog.GetType().Assembly == typeof(DirectorWorkspaceViewportRuntime).Assembly
+            && IsDirectorType(dialog.GetType())
             && dialog.ShouldReceiveMouseEvents());
 
     private static bool ShouldMapGameInput(ViewportState current)
         => current.MapGameInput
             || current.ClientApi.Gui.OpenedGuis.Any(dialog =>
                 !ReferenceEquals(dialog, current.Owner)
-                && dialog.GetType().Assembly != typeof(DirectorWorkspaceViewportRuntime).Assembly
+                && !IsDirectorType(dialog.GetType())
                 && dialog.DialogType == EnumDialogType.Dialog
                 && dialog.ShouldReceiveMouseEvents());
 
@@ -638,12 +650,43 @@ internal static class DirectorWorkspaceMouseButtonPatch
         => DirectorWorkspaceViewportRuntime.TryTransformGameInput(__result);
 }
 
-[HarmonyPatch(
-    typeof(PickingRayUtil),
-    nameof(PickingRayUtil.GetPickingRayByMouseCoordinates))]
+/// <summary>
+/// Maps world picking into the docked workspace viewport. Installed only in
+/// singleplayer: server anti-cheats (e.g. Aegis) kick any client that patches
+/// the picking ray, so on multiplayer servers picking stays vanilla and world
+/// clicks inside a docked viewport use raw screen coordinates.
+/// </summary>
 internal static class DirectorWorkspacePickingRayPatch
 {
     private readonly record struct MousePositionState(int X, int Y, bool Mapped);
+
+    internal static void TryPatch(Harmony harmony, ICoreClientAPI capi)
+    {
+        if (!capi.IsSinglePlayer)
+        {
+            capi.Logger.Notification(
+                "[VSDirector] Multiplayer server: picking-ray viewport mapping not installed.");
+            return;
+        }
+        try
+        {
+            System.Reflection.MethodInfo target = AccessTools.Method(
+                typeof(PickingRayUtil),
+                nameof(PickingRayUtil.GetPickingRayByMouseCoordinates))
+                ?? throw new MissingMethodException(
+                    typeof(PickingRayUtil).FullName,
+                    nameof(PickingRayUtil.GetPickingRayByMouseCoordinates));
+            harmony.Patch(
+                target,
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(DirectorWorkspacePickingRayPatch), nameof(Prefix))),
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(DirectorWorkspacePickingRayPatch), nameof(Postfix))),
+                finalizer: new HarmonyMethod(AccessTools.Method(typeof(DirectorWorkspacePickingRayPatch), nameof(Finalizer))));
+        }
+        catch (Exception exception)
+        {
+            capi.Logger.Warning("[VSDirector] Picking-ray viewport mapping failed: {0}", exception.Message);
+        }
+    }
 
     [HarmonyPrefix]
     private static void Prefix(ClientMain game, object[] __args, out MousePositionState __state)
@@ -708,7 +751,7 @@ internal static class DirectorWorkspaceDirectorDialogViewportPatch
     {
         yield return AccessTools.Method(typeof(GuiDialog), nameof(GuiDialog.OnRenderGUI));
         // VSImGui overrides the render method without calling the base method.
-        yield return AccessTools.Method(AccessTools.TypeByName("VSImGui.VSImGuiDialog"), nameof(GuiDialog.OnRenderGUI));
+        yield return AccessTools.Method(VSDirector.Gui.DirectorImGuiRuntime.ImGuiType("VSImGui.VSImGuiDialog"), nameof(GuiDialog.OnRenderGUI));
     }
 
     [HarmonyPrefix]

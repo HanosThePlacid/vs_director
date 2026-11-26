@@ -14,7 +14,8 @@ namespace VSDirector.Voice;
 
 /// <summary>
 /// Feeds Aegis Voice audio into the director voice bridge without any change to Aegis Voice.
-/// Remote speakers: a Harmony postfix on the backend's ReadVoiceAudio sees every decoded PCM
+/// Remote speakers: a Harmony postfix on each transport backend's ReadVoiceAudio (Discord
+/// bridge and, since 0.3.x, LiveKit; the server picks one per session) sees every decoded PCM
 /// block the local player is about to hear. Local speaker: the Discord SDK never exposes the
 /// captured microphone to managed code, so the director opens the microphone itself through
 /// OpenAL and keeps only the blocks recorded while Aegis Voice reports that the player transmits.
@@ -112,13 +113,22 @@ internal sealed class DirectorAegisVoiceCapture : IDisposable
             }
 
             Assembly assembly = system.GetType().Assembly;
-            Type? backendType = assembly.GetType("AegisVoice.NativeBridgeVoiceBackend");
             Type? clientType = assembly.GetType("AegisVoice.VoiceClient");
             Type? spatialType = assembly.GetType("AegisVoice.VoiceSpatialAudio");
-            MethodInfo? read = backendType is null
-                ? null
-                : AccessTools.Method(backendType, "ReadVoiceAudio");
-            if (backendType is null || clientType is null || spatialType is null || read is null)
+            // Aegis Voice wraps the transport in SwitchableVoiceBackend and the server decides per
+            // session whether audio comes through the Discord bridge or LiveKit. Patch every real
+            // transport (never the wrapper, so a block is seen once) by its own ReadVoiceAudio.
+            List<MethodInfo> reads = new();
+            foreach (string name in new[] { "AegisVoice.NativeBridgeVoiceBackend", "AegisVoice.LiveKitVoiceBackend" })
+            {
+                if (assembly.GetType(name) is Type backendType
+                    && AccessTools.DeclaredMethod(backendType, "ReadVoiceAudio") is MethodInfo read
+                    && IsReadVoiceAudioShape(read))
+                {
+                    reads.Add(read);
+                }
+            }
+            if (reads.Count == 0 || clientType is null || spatialType is null)
             {
                 Status = "unsupported Aegis Voice version (backend not found)";
                 return;
@@ -140,10 +150,15 @@ internal sealed class DirectorAegisVoiceCapture : IDisposable
 
             active = this;
             harmony = new Harmony(HarmonyId);
-            harmony.Patch(read, postfix: new HarmonyMethod(typeof(DirectorAegisVoiceCapture), nameof(AfterReadVoiceAudio)));
+            HarmonyMethod postfix = new(typeof(DirectorAegisVoiceCapture), nameof(AfterReadVoiceAudio));
+            foreach (MethodInfo read in reads)
+            {
+                harmony.Patch(read, postfix: postfix);
+            }
+            string backends = string.Join(", ", reads.Select(read => read.DeclaringType?.Name ?? "?"));
             Attached = true;
-            Status = "attached";
-            capi.Logger.Notification("VS Director: Aegis Voice capture attached.");
+            Status = "attached (" + backends + ")";
+            capi.Logger.Notification("VS Director: Aegis Voice capture attached to {0}.", backends);
         }
         catch (Exception exception)
         {
@@ -152,15 +167,27 @@ internal sealed class DirectorAegisVoiceCapture : IDisposable
         }
     }
 
+    // ReadVoiceAudio(string token, short[] samples, out int rate, out float level) -> samples read.
+    private static bool IsReadVoiceAudioShape(MethodInfo method)
+    {
+        ParameterInfo[] parameters = method.GetParameters();
+        return method.ReturnType == typeof(int)
+            && parameters.Length >= 3
+            && parameters[0].ParameterType == typeof(string)
+            && parameters[1].ParameterType == typeof(short[])
+            && parameters[2].ParameterType == typeof(int).MakeByRefType();
+    }
+
     // Runs on the thread that drives Aegis Voice playback (its renderer). Copy and defer.
-    private static void AfterReadVoiceAudio(int __result, string token, short[] samples, ref int sampleRate)
+    // Arguments are bound by position: the backends name the rate parameter differently.
+    private static void AfterReadVoiceAudio(int __result, string __0, short[] __1, ref int __2)
     {
         DirectorAegisVoiceCapture? capture = active;
-        if (capture is null || __result <= 0 || samples is null || sampleRate <= 0)
+        if (capture is null || __result <= 0 || __1 is null || __2 <= 0)
         {
             return;
         }
-        capture.EnqueueRemote(token, samples, Math.Min(__result, samples.Length), sampleRate);
+        capture.EnqueueRemote(__0, __1, Math.Min(__result, __1.Length), __2);
     }
 
     private void EnqueueRemote(string token, short[] samples, int count, int sampleRate)

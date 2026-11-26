@@ -1,3 +1,7 @@
+using Block = Vintagestory.API.Common.Block;
+using IBlockAccessor = Vintagestory.API.Common.IBlockAccessor;
+using BlockLayersAccess = Vintagestory.API.Common.BlockLayersAccess;
+using Vintagestory.API.MathTools;
 using VSDirector.Data;
 using VSDirector.Replay;
 
@@ -35,36 +39,8 @@ internal sealed partial class DirectorWorkspaceHud
                 return SmartCuts(c, "smart-speaker-cam", shots, "replay-preset-no-voice");
             });
         add("smart-conversation", PresetSmartGroup, "Smart: conversation",
-            "Reads voice chat and builds over-the-shoulder shots that switch to whoever is talking, from behind the nearest listener.",
-            c =>
-            {
-                List<SmartSegment> turns = VoiceTurns(c, c.Start, SmartEnd(c, 180d));
-                DirectorReplayElementTrack? track = null;
-                double lastEnd = c.Start;
-                foreach (SmartSegment turn in turns)
-                {
-                    if (SourceByKey(c, turn.ActorKey) is not DirectorReplayActorPathSource speaker
-                        || NearestPlayerAt(c, turn.ActorKey, turn.Start) is not DirectorReplayActorPathSource listener)
-                    {
-                        continue;
-                    }
-                    track ??= PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity, "smart-conversation");
-                    DirectorReplayElementKeyframe key = LookKey(PresetTime(c, turn.Start - c.Start), speaker,
-                        DirectorReplayTrackMode.OverShoulder, c.CameraPoint, IHold);
-                    key.SecondaryEntityActorKey = listener.ActorKey;
-                    key.SecondaryEntityId = listener.EntityId;
-                    key.TrackSmoothTimeSeconds = 0.2d;
-                    AddPresetKeyframe(c, track, key);
-                    lastEnd = turn.End;
-                }
-                if (track is null)
-                {
-                    c.Hud.capi.ShowChatMessage(PresetLang("vsdirector:replay-preset-no-voice"));
-                    return null;
-                }
-                EndPresetTrack(c, track, lastEnd - c.Start);
-                return track.Id;
-            });
+            "Reads voice chat for the next 3 minutes and cuts with the talk: a wide side-on shot of the whole group, then a side-on shot of whoever speaks, back to the wide shot now and then. Every camera stays on one side of the group, so all faces show in profile.",
+            ConversationPreset);
         add("smart-auto-director", PresetSmartGroup, "Smart: auto director",
             "Directs the next minute on its own: talking players get close-ups, fights get tight action angles, travel gets chase and wide shots.",
             c =>
@@ -131,9 +107,9 @@ internal sealed partial class DirectorWorkspaceHud
             "20 s fixed camera that keeps the player and their nearest enemy both in frame, zooming as they move apart or close in.",
             c =>
             {
-                if (NearestOtherActor(c, true) is not { } enemy)
+                if (CombatOpponent(c, c.Start, SmartEnd(c, 20d)) is not { } enemy)
                 {
-                    c.Hud.capi.ShowChatMessage(PresetLang("vsdirector:replay-preset-no-creature"));
+                    c.Hud.capi.ShowChatMessage(PresetLang("vsdirector:replay-preset-no-second-actor"));
                     return null;
                 }
                 return TripodPreset(c, "smart-combat-frame", 20d, k =>
@@ -329,6 +305,342 @@ internal sealed partial class DirectorWorkspaceHud
                 return OrbitPreset(c, "smart-build-cam", center,
                     new(first - c.Start, c.Pose.Yaw, -30, distance), new(last - c.Start, c.Pose.Yaw + 360, -30, distance));
             });
+    }
+
+    // ----- Conversation: side-on cuts ---------------------------------------------------------
+
+    private sealed class ConversationScene
+    {
+        public double Start;
+        public double End;
+        public double CenterX;
+        public double CenterZ;
+        public readonly HashSet<string> Members = new(StringComparer.Ordinal);
+        public readonly List<SmartSegment> Turns = new();
+    }
+
+    private readonly record struct ConversationMember(DirectorReplayActorPathSource Source, double X, double Y, double Z, float Yaw);
+
+    /// <summary>Where a scene is filmed from: the side of the group's line the cameras keep to.</summary>
+    private sealed record ConversationGeometry(
+        List<ConversationMember> Members,
+        ConversationMember First,
+        ConversationMember Last,
+        (double X, double Z) Axis,
+        (double X, double Z) Side,
+        PresetPoint Center,
+        double WideDistance);
+
+    /// <summary>Players within this many blocks of a speaker count as taking part.</summary>
+    private const double ConversationRadius = 8d;
+
+    /// <summary>Small swings round the profile line so consecutive shots do not look identical.</summary>
+    private static readonly double[] ConversationAngles = { 0d, 18d, -18d };
+
+    /// <summary>
+    /// Every camera stays on one side of the group's line, so everyone is seen side-on and
+    /// nobody jumps across the screen. Each scene opens on a wide shot of the whole group,
+    /// then cuts to a side-on medium shot of whoever talks, back to the wide shot every third
+    /// cut, and halfway through turns longer than 8 s. Shots alternate between two rows so a
+    /// cut snaps instead of panning.
+    /// </summary>
+    private static Guid? ConversationPreset(ReplayPresetContext c)
+    {
+        double end = SmartEnd(c, 180d);
+        List<SmartSegment> turns = VoiceTurns(c, c.Start, end);
+        if (turns.Count == 0 && c.Player is DirectorReplayActorPathSource player)
+        {
+            // No recorded voice (old replay or voice capture off): film the player's group for 20 s.
+            double until = SmartEnd(c, 20d);
+            for (double t = c.Start; t < until - 1d; t += 5d)
+            {
+                turns.Add(new SmartSegment(t, Math.Min(until, t + 5d), player.ActorKey));
+            }
+        }
+
+        var shots = new List<(double Start, DirectorReplayElementKeyframe Key)>();
+        (double X, double Z)? side = null;
+        int shotIndex = 0;
+        double lastEnd = c.Start;
+        foreach (ConversationScene scene in ConversationScenes(c, turns))
+        {
+            if (ConversationGeometryFor(c, scene, ref side) is not ConversationGeometry geometry) continue;
+            var pieces = new List<SmartSegment>();
+            foreach (SmartSegment turn in scene.Turns)
+            {
+                if (turn.End - turn.Start > 8d)
+                {
+                    double mid = (turn.Start + turn.End) / 2d;
+                    pieces.Add(turn with { End = mid });
+                    pieces.Add(turn with { Start = mid });
+                }
+                else
+                {
+                    pieces.Add(turn);
+                }
+            }
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                SmartSegment piece = pieces[i];
+                double angle = ConversationAngles[shotIndex % ConversationAngles.Length];
+                bool splitSecondHalf = i > 0 && pieces[i - 1].ActorKey == piece.ActorKey
+                    && Math.Abs(pieces[i - 1].End - piece.Start) < 0.01d;
+                bool wide = i == 0 || (geometry.Members.Count > 1 && (shotIndex % 3 == 2 || splitSecondHalf));
+                DirectorReplayElementKeyframe? key = wide
+                    ? null
+                    : ConversationSingleShot(c, geometry, piece, angle);
+                key ??= ConversationWideShot(c, geometry, piece.Start, angle);
+                shots.Add((piece.Start, key));
+                shotIndex++;
+                lastEnd = Math.Max(lastEnd, piece.End);
+            }
+        }
+        if (shots.Count == 0)
+        {
+            c.Hud.capi.ShowChatMessage(PresetLang("vsdirector:replay-preset-no-voice"));
+            return null;
+        }
+
+        DirectorReplayElementTrack a = PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity, "smart-conversation", "A");
+        DirectorReplayElementTrack? b = null;
+        for (int i = 0; i < shots.Count; i++)
+        {
+            // Each shot runs until the next one starts, so pauses do not drop to the free camera.
+            double shotEnd = i + 1 < shots.Count ? shots[i + 1].Start : lastEnd;
+            if (shotEnd - shots[i].Start < 0.2d) continue;
+            DirectorReplayElementTrack track = i % 2 == 0
+                ? a
+                : b ??= PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity, "smart-conversation", "B");
+            DirectorReplayElementKeyframe key = shots[i].Key;
+            AddPresetKeyframe(c, track, key);
+            DirectorReplayElementKeyframe stop = key.DeepClone();
+            stop.Id = Guid.NewGuid();
+            stop.TimeSeconds = PresetTime(c, shotEnd - c.Start);
+            stop.InterpolationToNext = IHold;
+            stop.EndsElement = true;
+            if (stop.TimeSeconds > key.TimeSeconds) AddPresetKeyframe(c, track, stop);
+        }
+        return a.Id;
+    }
+
+    /// <summary>
+    /// Groups voice turns into scenes: turns stay in one scene while the group stays within
+    /// 5 blocks of where the scene started and nobody pauses for more than 8 s.
+    /// </summary>
+    private static List<ConversationScene> ConversationScenes(ReplayPresetContext c, List<SmartSegment> turns)
+    {
+        var scenes = new List<ConversationScene>();
+        ConversationScene? current = null;
+        foreach (SmartSegment turn in turns)
+        {
+            double at = (turn.Start + turn.End) / 2d;
+            List<ConversationMember> group = ConversationGroupAt(c, turn.ActorKey, at);
+            if (group.Count == 0) continue;
+            double cx = group.Average(member => member.X);
+            double cz = group.Average(member => member.Z);
+            bool sameScene = current is not null
+                && turn.Start - current.End <= 8d
+                && Math.Sqrt((cx - current.CenterX) * (cx - current.CenterX) + (cz - current.CenterZ) * (cz - current.CenterZ)) <= 5d;
+            if (!sameScene)
+            {
+                current = new ConversationScene { Start = turn.Start, CenterX = cx, CenterZ = cz };
+                scenes.Add(current);
+            }
+            current!.End = turn.End;
+            current.Turns.Add(turn);
+            foreach (ConversationMember member in group) current.Members.Add(member.Source.ActorKey);
+        }
+        return scenes;
+    }
+
+    /// <summary>The speaker plus every recorded player within <see cref="ConversationRadius"/> of them.</summary>
+    private static List<ConversationMember> ConversationGroupAt(ReplayPresetContext c, string speakerKey, double time)
+    {
+        var group = new List<ConversationMember>();
+        if (c.Document is null
+            || ActorTrack(c.Document, speakerKey) is not DirectorReplayActorTrack speakerTrack
+            || SampleAt(speakerTrack, time) is not DirectorReplayActorSample speaker)
+        {
+            return group;
+        }
+        foreach (DirectorReplayActorPathSource source in c.Hud.owner.ReplayActorPathSources)
+        {
+            if (!source.IsPlayer
+                || ActorTrack(c.Document, source.ActorKey) is not DirectorReplayActorTrack track
+                || SampleAt(track, time) is not DirectorReplayActorSample at
+                || at.Dimension != speaker.Dimension)
+            {
+                continue;
+            }
+            double dx = at.X - speaker.X;
+            double dz = at.Z - speaker.Z;
+            if (source.ActorKey == speakerKey
+                || (Math.Sqrt(dx * dx + dz * dz) <= ConversationRadius && Math.Abs(at.Y - speaker.Y) <= 4d))
+            {
+                group.Add(new ConversationMember(source, at.X, at.Y, at.Z, at.Yaw));
+            }
+        }
+        return group;
+    }
+
+    /// <summary>
+    /// The line the group stands along (its main horizontal axis; with one person, the way
+    /// they face) and the side of it the cameras use. The side carries over from the
+    /// previous scene unless that side is walled off.
+    /// </summary>
+    private static ConversationGeometry? ConversationGeometryFor(ReplayPresetContext c, ConversationScene scene,
+        ref (double X, double Z)? previousSide)
+    {
+        if (c.Document is null) return null;
+        var members = new List<ConversationMember>();
+        int dimension = c.CameraPoint.Dimension;
+        foreach (string actorKey in scene.Members)
+        {
+            if (SourceByKey(c, actorKey) is not DirectorReplayActorPathSource source
+                || ActorTrack(c.Document, actorKey) is not DirectorReplayActorTrack track)
+            {
+                continue;
+            }
+            List<DirectorReplayActorSample> samples = new[] { scene.Start, (scene.Start + scene.End) / 2d, scene.End }
+                .Select(time => SampleAt(track, time))
+                .OfType<DirectorReplayActorSample>()
+                .ToList();
+            if (samples.Count == 0) continue;
+            dimension = samples[0].Dimension;
+            members.Add(new ConversationMember(source, samples.Average(item => item.X), samples.Average(item => item.Y),
+                samples.Average(item => item.Z), samples[samples.Count / 2].Yaw));
+        }
+        if (members.Count == 0) return null;
+
+        double cx = members.Average(item => item.X);
+        double cz = members.Average(item => item.Z);
+        double eyeY = members.Average(item => item.Y) + 1.55d;
+        (double X, double Z) axis;
+        ConversationMember first = members[0];
+        ConversationMember last = members[0];
+        double spread = 0d;
+        if (members.Count == 1)
+        {
+            // Square to where they face: entity yaw is radians, forward = (sin, cos) up to sign.
+            axis = (Math.Sin(first.Yaw), Math.Cos(first.Yaw));
+        }
+        else
+        {
+            double sxx = members.Sum(item => (item.X - cx) * (item.X - cx));
+            double szz = members.Sum(item => (item.Z - cz) * (item.Z - cz));
+            double sxz = members.Sum(item => (item.X - cx) * (item.Z - cz));
+            double angle = 0.5d * Math.Atan2(2d * sxz, sxx - szz);
+            axis = (Math.Cos(angle), Math.Sin(angle));
+            double Along(ConversationMember item) => (item.X - cx) * axis.X + (item.Z - cz) * axis.Z;
+            first = members.MinBy(Along);
+            last = members.MaxBy(Along);
+            spread = Along(last) - Along(first);
+        }
+
+        double distance = members.Count == 1 ? 4.5d : Math.Clamp(spread * 0.8d + 3.5d, 4.5d, 16d);
+        PresetPoint center = new(cx, eyeY, cz, dimension);
+        PresetPoint Camera((double X, double Z) side) => center.Offset(side.X * distance, 0.15d, side.Z * distance);
+        (double X, double Z) plus = (-axis.Z, axis.X);
+        (double X, double Z) minus = (axis.Z, -axis.X);
+        (double X, double Z) preferred;
+        if (previousSide is (double px, double pz))
+        {
+            preferred = plus.X * px + plus.Z * pz >= 0d ? plus : minus;
+        }
+        else
+        {
+            preferred = Distance(Camera(plus), c.CameraPoint) <= Distance(Camera(minus), c.CameraPoint) ? plus : minus;
+        }
+        (double X, double Z) other = preferred == plus ? minus : plus;
+        double preferredBlocked = ConversationBlocked(c, center, Camera(preferred));
+        double otherBlocked = ConversationBlocked(c, center, Camera(other));
+        (double X, double Z) chosen = preferredBlocked > 0.25d && otherBlocked < preferredBlocked - 0.2d ? other : preferred;
+        previousSide = chosen;
+        return new ConversationGeometry(members, first, last, axis, chosen, center, distance);
+    }
+
+    private static (double X, double Z) RotateHorizontal((double X, double Z) direction, double degrees)
+    {
+        double radians = degrees * Math.PI / 180d;
+        double cos = Math.Cos(radians);
+        double sin = Math.Sin(radians);
+        return (direction.X * cos - direction.Z * sin, direction.X * sin + direction.Z * cos);
+    }
+
+    /// <summary>Fixed camera on the scene's side, framing the two people at the ends of the line.</summary>
+    private static DirectorReplayElementKeyframe ConversationWideShot(ReplayPresetContext c, ConversationGeometry geometry,
+        double at, double angle)
+    {
+        (double X, double Z) side = RotateHorizontal(geometry.Side, angle);
+        PresetPoint camera = geometry.Center.Offset(side.X * geometry.WideDistance, 0.15d, side.Z * geometry.WideDistance);
+        DirectorReplayElementKeyframe key = LookKey(PresetTime(c, at - c.Start), geometry.First.Source,
+            DirectorReplayTrackMode.Tripod, camera, IHold);
+        key.TrackAutoFrame = true;
+        key.TrackSmoothTimeSeconds = 0.3d;
+        if (geometry.Members.Count > 1)
+        {
+            key.SecondaryEntityActorKey = geometry.Last.Source.ActorKey;
+            key.SecondaryEntityId = geometry.Last.Source.EntityId;
+            key.TargetBlend = 0.5d;
+            key.TrackFrameSize = 0.8d;
+        }
+        else
+        {
+            key.TrackFrameSize = 0.5d;
+        }
+        return key;
+    }
+
+    /// <summary>
+    /// Side-on medium shot of the speaker from the scene's side, nudged toward the middle of
+    /// the group so the frame leans into the conversation. Null when the speaker is not in
+    /// the scene or a wall is in the way.
+    /// </summary>
+    private static DirectorReplayElementKeyframe? ConversationSingleShot(ReplayPresetContext c, ConversationGeometry geometry,
+        SmartSegment piece, double angle)
+    {
+        int speakerIndex = geometry.Members.FindIndex(member => member.Source.ActorKey == piece.ActorKey);
+        if (c.Document is null
+            || speakerIndex < 0
+            || ActorTrack(c.Document, piece.ActorKey) is not DirectorReplayActorTrack track)
+        {
+            return null;
+        }
+        ConversationMember speaker = geometry.Members[speakerIndex];
+        DirectorReplayActorSample? sample = SampleAt(track, (piece.Start + piece.End) / 2d);
+        PresetPoint eye = new(sample?.X ?? speaker.X, (sample?.Y ?? speaker.Y) + 1.55d, sample?.Z ?? speaker.Z,
+            geometry.Center.Dimension);
+        double toward = (geometry.Center.X - eye.X) * geometry.Axis.X + (geometry.Center.Z - eye.Z) * geometry.Axis.Z;
+        double lean = geometry.Members.Count > 1 ? Math.Sign(toward) * 0.7d : 0d;
+        (double X, double Z) side = RotateHorizontal(geometry.Side, angle);
+        PresetPoint camera = eye.Offset(side.X * 3.2d + geometry.Axis.X * lean, 0.1d, side.Z * 3.2d + geometry.Axis.Z * lean);
+        if (ConversationBlocked(c, eye, camera) > 0.3d) return null;
+        DirectorReplayElementKeyframe key = LookKey(PresetTime(c, piece.Start - c.Start), speaker.Source,
+            DirectorReplayTrackMode.Tripod, camera, IHold);
+        key.TrackAutoFrame = true;
+        key.TrackFrameSize = 0.4d;
+        key.TrackSmoothTimeSeconds = 0.3d;
+        return key;
+    }
+
+    /// <summary>Share of the sight line (eye height, centre to camera) that runs through solid blocks.</summary>
+    private static double ConversationBlocked(ReplayPresetContext c, PresetPoint from, PresetPoint to)
+    {
+        IBlockAccessor blocks = c.Hud.capi.World.BlockAccessor;
+        double length = Distance(from, to);
+        int steps = Math.Max(2, (int)Math.Ceiling(length / 0.5d));
+        int solid = 0;
+        int counted = 0;
+        for (int i = 2; i <= steps; i++)
+        {
+            double t = i / (double)steps;
+            BlockPos position = new((int)Math.Floor(from.X + (to.X - from.X) * t), (int)Math.Floor(from.Y + (to.Y - from.Y) * t),
+                (int)Math.Floor(from.Z + (to.Z - from.Z) * t), from.Dimension);
+            Block block = blocks.GetBlock(position, BlockLayersAccess.Solid);
+            counted++;
+            if (block.Id != 0 && block.CollisionBoxes is { Length: > 0 }) solid++;
+        }
+        return counted == 0 ? 0d : solid / (double)counted;
     }
 
     // ----- Rigs shared by smart cuts ------------------------------------------------------
@@ -620,34 +932,107 @@ internal sealed partial class DirectorWorkspaceHud
     /// <summary>"hurt" sounds near the player (or anywhere when no player), 0.3 s apart.</summary>
     private static List<SmartEvent> HurtEvents(ReplayPresetContext c, double from, double to)
     {
-        var result = new List<SmartEvent>();
-        if (c.Document is null) return result;
-        IReadOnlyList<DirectorReplaySoundEvent> sounds = c.Document.SoundEvents;
+        var raw = new List<SmartEvent>();
+        if (c.Document is null) return raw;
         DirectorReplayActorTrack? player = c.Player is DirectorReplayActorPathSource source ? ActorTrack(c.Document, source.ActorKey) : null;
-        double lastTime = double.NegativeInfinity;
+        bool Near(double time, double x, double y, double z)
+        {
+            if (player is null || SampleAt(player, time) is not DirectorReplayActorSample at) return true;
+            return (x - at.X) * (x - at.X) + (y - at.Y) * (y - at.Y) + (z - at.Z) * (z - at.Z) <= 24d * 24d;
+        }
+
+        // Hit sounds: vanilla "hurt" sounds are server side and often not recorded, so melee
+        // strikes, slaps, shield blocks and projectile impacts count too.
+        IReadOnlyList<DirectorReplaySoundEvent> sounds = c.Document.SoundEvents;
         for (int index = FirstAtOrAfter(sounds, sound => sound.TimeSeconds, from); index < sounds.Count; index++)
         {
             DirectorReplaySoundEvent sound = sounds[index];
             if (sound.TimeSeconds >= to) break;
-            if (sound.Action != DirectorReplaySoundAction.Play
-                || sound.Location.IndexOf("hurt", StringComparison.OrdinalIgnoreCase) < 0
-                || sound.TimeSeconds - lastTime < 0.3d)
+            if (sound.Action != DirectorReplaySoundAction.Play || !IsHitSound(sound.Location)) continue;
+            if (!sound.RelativePosition && !Near(sound.TimeSeconds, sound.X, sound.Y, sound.Z)) continue;
+            raw.Add(new SmartEvent(sound.TimeSeconds, 3d, "hit", NearestActorKey(c, sound.TimeSeconds, sound.X, sound.Y, sound.Z)
+                ?? c.Player?.ActorKey ?? string.Empty));
+        }
+
+        // The "hurt" animation starting on any actor near the player (whoever got hit).
+        foreach (DirectorReplayActorTrack actor in c.Document.Actors)
+        {
+            IReadOnlyList<DirectorReplayActorSample> samples = actor.Samples;
+            int index = FirstAtOrAfter(samples, sample => sample.TimeSeconds, from);
+            bool wasHurt = index > 0 && IsHurt(samples[index - 1]);
+            for (; index < samples.Count; index++)
             {
-                continue;
+                DirectorReplayActorSample sample = samples[index];
+                if (sample.TimeSeconds >= to) break;
+                bool hurt = IsHurt(sample);
+                if (hurt && !wasHurt && Near(sample.TimeSeconds, sample.X, sample.Y, sample.Z))
+                {
+                    raw.Add(new SmartEvent(sample.TimeSeconds, 3d, "hit", actor.ActorKey));
+                }
+                wasHurt = hurt;
             }
-            if (player is not null && !sound.RelativePosition && SampleAt(player, sound.TimeSeconds) is DirectorReplayActorSample at)
-            {
-                double distance = Math.Sqrt((sound.X - at.X) * (sound.X - at.X) + (sound.Y - at.Y) * (sound.Y - at.Y)
-                    + (sound.Z - at.Z) * (sound.Z - at.Z));
-                if (distance > 24d) continue;
-            }
-            result.Add(new SmartEvent(sound.TimeSeconds, 3d, "hit", c.Player?.ActorKey ?? string.Empty));
-            lastTime = sound.TimeSeconds;
+        }
+
+        raw.Sort((left, right) => left.Time.CompareTo(right.Time));
+        var result = new List<SmartEvent>();
+        foreach (SmartEvent hit in raw)
+        {
+            if (result.Count > 0 && hit.Time - result[^1].Time < 0.3d) continue;
+            result.Add(hit);
         }
         return result;
     }
 
-    /// <summary>Moments an actor starts its "die" animation.</summary>
+    private static bool IsHitSound(string location)
+    {
+        foreach (string part in new[] { "hurt", "/strike", "/slap", "shieldblock", "arrow-impact", "projectilehit", "-hit", "/hit" })
+        {
+            if (location.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
+    }
+
+    private static bool IsHurt(DirectorReplayActorSample sample)
+        => sample.Animations.Any(animation => animation.Equals("hurt", StringComparison.OrdinalIgnoreCase));
+
+    private static string? NearestActorKey(ReplayPresetContext c, double time, double x, double y, double z)
+    {
+        if (c.Document is null) return null;
+        string? best = null;
+        double bestDistance = 6d * 6d;
+        foreach (DirectorReplayActorTrack actor in c.Document.Actors)
+        {
+            if (SampleAt(actor, time) is not DirectorReplayActorSample at) continue;
+            double distance = (at.X - x) * (at.X - x) + (at.Y - y) * (at.Y - y) + (at.Z - z) * (at.Z - z);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = actor.ActorKey;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Who the player fights in the window: the actor (player or creature) involved in the
+    /// most hits near the player, else the nearest other living actor.
+    /// </summary>
+    private static DirectorReplayActorPathSource? CombatOpponent(ReplayPresetContext c, double from, double to)
+    {
+        string? playerKey = c.Player?.ActorKey;
+        string? busiest = HurtEvents(c, from, to)
+            .Where(hit => hit.ActorKey.Length > 0 && hit.ActorKey != playerKey)
+            .GroupBy(hit => hit.ActorKey)
+            .OrderByDescending(group => group.Count())
+            .Select(group => group.Key)
+            .FirstOrDefault();
+        if (busiest is not null && SourceByKey(c, busiest) is DirectorReplayActorPathSource opponent)
+        {
+            return opponent;
+        }
+        return NearestOtherActor(c, false, playersFirst: false);
+    }
+
     private static List<SmartEvent> Deaths(ReplayPresetContext c, double from, double to)
     {
         var result = new List<SmartEvent>();
