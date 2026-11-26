@@ -300,6 +300,13 @@ internal sealed class DirectorCameraController : IDisposable
         return true;
     }
 
+    /// <summary>The player's field of view from the game settings, in degrees.</summary>
+    private float GameFovDegrees()
+    {
+        int fov = capi.Settings.Int["fieldOfView"];
+        return fov is >= 20 and <= 160 ? fov : 70f;
+    }
+
     public bool TryStartFreeCamera(out string error)
     {
         if (!canUseFreeCamera())
@@ -316,6 +323,9 @@ internal sealed class DirectorCameraController : IDisposable
 
         pose.Id = Guid.Empty;
         pose.Name = "Replay Free Camera";
+        // Free look is the player's own eye: drop any zoom a shot, FOV track or preset
+        // left on the camera and use the FOV from the game settings.
+        pose.Fov = GameFovDegrees();
 
         // Shooting cameras may cross the poles or roll upside down. Free look
         // uses the native upright pitch range, so keep the viewing direction
