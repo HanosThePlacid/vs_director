@@ -2339,6 +2339,7 @@
   "replay-otherworld-teleported": "VS 导演模式：已将你移动到录制地点（{0} {1} {2}），以便加载地形。",
   "replay-otherworld-dimension": "VS 导演模式：这个回放录制于维度 {0}；已在正常世界中显示，以便看到地形和演员。",
   "replay-chunk-wait-timeout": "VS 导演模式：回放地形加载超时；仍开始播放，画面可能不完整。",
+  "replay-terrain-unavailable": "VS 导演模式：此回放的部分地形在此处未加载（例如另一维度中的竞技场，或在没有 VS 导演模式的服务器上超出视距的区域）。将在没有该地形的情况下继续播放。",
   "creation-background-clip-timing": "时间跟随录制剪辑：",
   "creation-use-current-world": "使用当前世界",
   "creation-background-source": "背景来源",

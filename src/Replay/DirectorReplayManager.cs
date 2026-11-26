@@ -83,6 +83,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
     // A replay recorded in a dimension that cannot be observed here waits for
     // chunks that will never load. Never let that wedge the loading panel.
     private const long PlaybackChunkWaitTimeoutMs = 30_000L;
+    // During playback, stop waiting for a terrain area that has not arrived by then.
+    private const long PlaybackChunkWindowGiveUpMs = 15_000L;
+    private readonly HashSet<(int Dimension, int X, int Z)> unreachableChunkWindows = new();
+    private readonly Dictionary<(int Dimension, int X, int Z), long> chunkWindowWaitStartedMs = new();
+    private bool unreachableTerrainNoticeShown;
     // Add a small window when a detached camera moves beyond the planned route.
     private const int PlaybackPreloadWindowRadiusChunks = 1;
     // Keep integrated-server ticks responsive while a replay baseline is
@@ -4236,6 +4241,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public void StopPlayback()
     {
+        ResetUnreachableChunkWindows();
         lastRoute = lastStreamingPlan = null;
         lastObservationCenters = null;
         replayLoadOverlayVisible = false;
@@ -11385,7 +11391,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
         int chunkSize = game.WorldMap.ClientChunkSize;
         int centerChunkX = (int)Math.Floor(x / chunkSize);
         int centerChunkZ = (int)Math.Floor(z / chunkSize);
-        return DirectorChunkWindow.IsReady(
+        var window = (dimension, centerChunkX, centerChunkZ);
+        if (unreachableChunkWindows.Contains(window))
+        {
+            return true;
+        }
+        bool ready = DirectorChunkWindow.IsReady(
             centerChunkX,
             centerChunkZ,
             dimension,
@@ -11393,6 +11404,48 @@ internal sealed partial class DirectorReplayManager : IDisposable
             game.WorldMap.MapSizeY,
             chunkSize,
             (chunkX, chunkY, chunkZ) => game.WorldMap.GetChunk(chunkX, chunkY, chunkZ) is not null);
+        if (ready || playback is null)
+        {
+            chunkWindowWaitStartedMs.Remove(window);
+            return ready;
+        }
+
+        // Terrain the take did not record and the server will not send (an arena
+        // dimension the observer is not in, or land far outside view distance on a
+        // server without VS Director) never arrives. Play on without it instead of
+        // buffering forever.
+        int liveDimension = capi.World.Player?.Entity?.Pos.Dimension ?? 0;
+        bool otherDimension = dimension != liveDimension && CanPreloadRemoteTerrain?.Invoke() != true;
+        long now = Environment.TickCount64;
+        if (!chunkWindowWaitStartedMs.TryGetValue(window, out long started))
+        {
+            chunkWindowWaitStartedMs[window] = started = now;
+        }
+        if (!otherDimension && (game.IsPaused || now - started < PlaybackChunkWindowGiveUpMs))
+        {
+            return false;
+        }
+
+        unreachableChunkWindows.Add(window);
+        chunkWindowWaitStartedMs.Remove(window);
+        capi.Logger.Notification(
+            "VS Director: replay terrain at chunk {0},{1} (dimension {2}) did not load; playing without it.",
+            centerChunkX,
+            centerChunkZ,
+            dimension);
+        if (!unreachableTerrainNoticeShown)
+        {
+            unreachableTerrainNoticeShown = true;
+            capi.ShowChatMessage(Lang.Get("vsdirector:replay-terrain-unavailable"));
+        }
+        return true;
+    }
+
+    private void ResetUnreachableChunkWindows()
+    {
+        unreachableChunkWindows.Clear();
+        chunkWindowWaitStartedMs.Clear();
+        unreachableTerrainNoticeShown = false;
     }
 
     private void SetPlaybackChunkBuffering(bool buffering)

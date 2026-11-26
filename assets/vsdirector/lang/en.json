@@ -2345,6 +2345,7 @@
   "replay-otherworld-teleported": "VS Director: moved you to the recording spot ({0} {1} {2}) so its terrain can load.",
   "replay-otherworld-dimension": "VS Director: this replay was recorded in dimension {0}; showing it in the normal world so its terrain and actors can be seen.",
   "replay-chunk-wait-timeout": "VS Director: replay terrain never finished loading; starting playback anyway. The scene may be incomplete.",
+  "replay-terrain-unavailable": "VS Director: part of this replay's terrain is not loaded here (for example an arena in another dimension, or land outside view distance on a server without VS Director). Playing on without it.",
   "replay-element-group-elements": "Elements",
   "replay-element-help-camera": "Fixed camera shots. Fly the free camera to a spot, then press + on the row to save the current view as a keyframe. The replay camera moves between keyframes in order (set interpolation per keyframe).",
   "replay-element-help-camera-orbit": "Circles around a point. The keyframe stores the center, distance, yaw and pitch; add several keyframes and change yaw to make the camera orbit. Press + to seed it from the current view.",
