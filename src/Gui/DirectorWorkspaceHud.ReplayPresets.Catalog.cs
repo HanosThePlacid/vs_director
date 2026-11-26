@@ -963,7 +963,8 @@ internal sealed partial class DirectorWorkspaceHud
         double bestScore = double.MaxValue;
         foreach (DirectorReplayActorPathSource source in c.Hud.owner.ReplayActorPathSources)
         {
-            if (source.ActorKey == c.Player?.ActorKey || (creatureOnly && source.IsPlayer))
+            if (source.ActorKey == c.Player?.ActorKey || (creatureOnly && source.IsPlayer)
+                || source.EntityCode.Contains("corpse", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

@@ -120,7 +120,7 @@ internal sealed partial class DirectorWorkspaceHud
                 }, (0d, c.CameraPoint));
             }, PresetNeeds.Player);
         add("smart-kill-cam", PresetSmartGroup, "Smart: kill cam",
-            "Jumps to the next death after the playhead: slow motion into it, a frozen orbit round the body, then normal speed.",
+            "Jumps to the next death or knockdown after the playhead (vanilla deaths, Downed mod knockdowns and finishers, player corpses): slow motion into it, a frozen orbit round the body, then normal speed.",
             c =>
             {
                 List<SmartEvent> deaths = Deaths(c, c.Start, c.Duration);
@@ -141,7 +141,7 @@ internal sealed partial class DirectorWorkspaceHud
                 TimeEffectPreset(c, at + 0.2, at + 3, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
                 GradePreset(c, true, new GradeStep(at - 2d), new GradeStep(at, Sepia: 0.5f, Contrast: 0.2f, Vignette: 0.45f),
                     new GradeStep(at + 3, Sepia: 0.5f, Contrast: 0.2f, Vignette: 0.45f), new GradeStep(at + 4));
-                c.AddedMarkers.Add(new DirectorReplayMarker { Label = PresetLang("vsdirector:replay-preset-marker-death") + " · " + PrettyActorName(victim),
+                c.AddedMarkers.Add(new DirectorReplayMarker { Label = PresetLang("vsdirector:replay-preset-marker-" + deaths[0].Kind) + " · " + PrettyActorName(victim),
                     TimeSeconds = deaths[0].Time });
                 return track.Id;
             });
@@ -954,17 +954,21 @@ internal sealed partial class DirectorWorkspaceHud
                 ?? c.Player?.ActorKey ?? string.Empty));
         }
 
-        // The "hurt" animation starting on any actor near the player (whoever got hit).
+        // The "hurt" animation (vanilla, Aegis Combat) or a Downed knockdown starting on any
+        // actor near the player (whoever got hit).
         foreach (DirectorReplayActorTrack actor in c.Document.Actors)
         {
+            if (IsCorpseActor(actor)) continue;
             IReadOnlyList<DirectorReplayActorSample> samples = actor.Samples;
             int index = FirstAtOrAfter(samples, sample => sample.TimeSeconds, from);
-            bool wasHurt = index > 0 && IsHurt(samples[index - 1]);
+            // An actor first seen already hurt or downed was not hit at that moment.
+            bool wasHurt = index > 0 ? IsHurt(samples[index - 1]) || IsDowned(samples[index - 1])
+                : index < samples.Count && (IsHurt(samples[index]) || IsDowned(samples[index]));
             for (; index < samples.Count; index++)
             {
                 DirectorReplayActorSample sample = samples[index];
                 if (sample.TimeSeconds >= to) break;
-                bool hurt = IsHurt(sample);
+                bool hurt = IsHurt(sample) || IsDowned(sample);
                 if (hurt && !wasHurt && Near(sample.TimeSeconds, sample.X, sample.Y, sample.Z))
                 {
                     raw.Add(new SmartEvent(sample.TimeSeconds, 3d, "hit", actor.ActorKey));
@@ -983,9 +987,21 @@ internal sealed partial class DirectorWorkspaceHud
         return result;
     }
 
+    // ----- Combat and death vocabulary -------------------------------------------------------------
+    // Vanilla, Combat Overhaul, Aegis Combat and the Downed mod all play vanilla sounds and entity
+    // animations, which replays record. Hurt sounds themselves are server side and often missing.
+
+    /// <summary>Hit sounds: vanilla and Combat Overhaul strikes, slaps, blocks, projectile and
+    /// blunt ("thud") impacts, creature hurt sounds, and Downed's execution splatter.</summary>
+    private static readonly string[] HitSoundParts =
+    {
+        "hurt", "/strike", "/slap", "shieldblock", "arrow-impact", "projectilehit", "-hit", "/hit",
+        "sounds/thud", "downed:sounds/splatter"
+    };
+
     private static bool IsHitSound(string location)
     {
-        foreach (string part in new[] { "hurt", "/strike", "/slap", "shieldblock", "arrow-impact", "projectilehit", "-hit", "/hit" })
+        foreach (string part in HitSoundParts)
         {
             if (location.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) return true;
         }
@@ -994,6 +1010,39 @@ internal sealed partial class DirectorWorkspaceHud
 
     private static bool IsHurt(DirectorReplayActorSample sample)
         => sample.Animations.Any(animation => animation.Equals("hurt", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Downed mod: lying prone, crawling, or being dragged while down.</summary>
+    private static bool IsDowned(DirectorReplayActorSample sample)
+        => sample.Animations.Any(animation => animation.Equals("downedprone", StringComparison.OrdinalIgnoreCase)
+            || animation.StartsWith("pronecrawl", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("dragged", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A swing or thrust: Aegis Combat weapon attacks, vanilla held-item attacks, and
+    /// the Downed finisher.</summary>
+    private static bool IsAttacking(DirectorReplayActorSample sample)
+        => sample.Animations.Any(IsAttackAnimation);
+
+    private static bool IsAttackAnimation(string animation)
+    {
+        if (animation.StartsWith("aegiscombat-", StringComparison.OrdinalIgnoreCase))
+        {
+            return !animation.Contains("idle", StringComparison.OrdinalIgnoreCase)
+                && !animation.Contains("walk", StringComparison.OrdinalIgnoreCase)
+                && !animation.Contains("ready", StringComparison.OrdinalIgnoreCase);
+        }
+        return animation.Equals("spearhit", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("bowhit", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("attack", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("standattack", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("execute", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Player corpse entities (for example dead:playercorpse) are bodies, not actors.</summary>
+    private static bool IsCorpseActor(DirectorReplayActorTrack actor)
+        => actor.EntityCode.Contains("corpse", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCorpseSource(DirectorReplayActorPathSource source)
+        => source.EntityCode.Contains("corpse", StringComparison.OrdinalIgnoreCase);
 
     private static string? NearestActorKey(ReplayPresetContext c, double time, double x, double y, double z)
     {
@@ -1020,48 +1069,201 @@ internal sealed partial class DirectorWorkspaceHud
     private static DirectorReplayActorPathSource? CombatOpponent(ReplayPresetContext c, double from, double to)
     {
         string? playerKey = c.Player?.ActorKey;
-        string? busiest = HurtEvents(c, from, to)
-            .Where(hit => hit.ActorKey.Length > 0 && hit.ActorKey != playerKey)
-            .GroupBy(hit => hit.ActorKey)
-            .OrderByDescending(group => group.Count())
-            .Select(group => group.Key)
-            .FirstOrDefault();
-        if (busiest is not null && SourceByKey(c, busiest) is DirectorReplayActorPathSource opponent)
+        var involvement = new Dictionary<string, int>();
+        foreach (SmartEvent hit in HurtEvents(c, from, to))
         {
-            return opponent;
+            if (hit.ActorKey.Length > 0 && hit.ActorKey != playerKey)
+            {
+                involvement[hit.ActorKey] = involvement.GetValueOrDefault(hit.ActorKey) + 1;
+            }
+        }
+        // Whoever swings at the player (Aegis Combat, vanilla or Combat Overhaul weapons).
+        foreach (SmartEvent swing in AttacksNearPlayer(c, from, to, 5d))
+        {
+            involvement[swing.ActorKey] = involvement.GetValueOrDefault(swing.ActorKey) + 1;
+        }
+        foreach (string key in involvement.OrderByDescending(item => item.Value).Select(item => item.Key))
+        {
+            if (SourceByKey(c, key) is DirectorReplayActorPathSource opponent && !IsCorpseSource(opponent))
+            {
+                return opponent;
+            }
         }
         return NearestOtherActor(c, false, playersFirst: false);
     }
 
-    private static List<SmartEvent> Deaths(ReplayPresetContext c, double from, double to)
+    /// <summary>
+    /// Deaths and knockdowns, for kill cams and highlights:
+    /// "death": a vanilla "die" animation, the Downed mod's "deathprone", or a player corpse
+    /// (dead:playercorpse) appearing on a player when the animation was not recorded;
+    /// "downed": a Downed mod knockdown (prone);
+    /// "execute": a Downed finisher, credited to the downed victim.
+    /// Actors already dead or down when they are first recorded are skipped.
+    /// </summary>
+    private static List<SmartEvent> Deaths(ReplayPresetContext c, double from, double to, bool includeExecutions = false)
     {
         var result = new List<SmartEvent>();
         if (c.Document is null) return result;
         foreach (DirectorReplayActorTrack actor in c.Document.Actors)
         {
+            if (IsCorpseActor(actor)) continue;
+            bool isPlayer = actor.PlayerUid.Length > 0;
             IReadOnlyList<DirectorReplayActorSample> samples = actor.Samples;
             int index = FirstAtOrAfter(samples, sample => sample.TimeSeconds, from);
-            bool wasDying = index > 0 && IsDying(samples[index - 1]);
+            DirectorReplayActorSample? previous = index > 0 ? samples[index - 1]
+                : index < samples.Count ? samples[index] : null;
+            bool wasDying = previous is not null && IsDying(previous);
+            bool wasDowned = previous is not null && IsDowned(previous);
+            bool wasExecuting = previous is not null && IsExecuting(previous);
+            double lastDowned = double.NegativeInfinity;
             for (; index < samples.Count; index++)
             {
                 DirectorReplayActorSample sample = samples[index];
                 if (sample.TimeSeconds >= to) break;
                 bool dying = IsDying(sample);
+                bool downed = IsDowned(sample) && !dying;
+                bool executing = IsExecuting(sample);
                 if (dying && !wasDying)
                 {
-                    bool isPlayer = actor.PlayerUid.Length > 0;
+                    // Knocked down and killed in the same breath: one death, not two events.
+                    if (sample.TimeSeconds - lastDowned < 1d && result.Count > 0
+                        && result[^1].Kind == "downed" && result[^1].ActorKey == actor.ActorKey)
+                    {
+                        result.RemoveAt(result.Count - 1);
+                    }
                     result.Add(new SmartEvent(sample.TimeSeconds, isPlayer ? 10d : 5d, "death", actor.ActorKey));
                 }
+                else if (downed && !wasDowned && !wasDying)
+                {
+                    lastDowned = sample.TimeSeconds;
+                    result.Add(new SmartEvent(sample.TimeSeconds, isPlayer ? 9d : 4d, "downed", actor.ActorKey));
+                }
+                if (includeExecutions && executing && !wasExecuting)
+                {
+                    string victim = DownedActorNear(c.Document, actor, sample) ?? actor.ActorKey;
+                    result.Add(new SmartEvent(sample.TimeSeconds, 9.5d, "execute", victim));
+                }
                 wasDying = dying;
+                wasDowned = downed;
+                wasExecuting = executing;
             }
         }
+        AddCorpseDeaths(c.Document, from, to, result);
         result.Sort((left, right) => left.Time.CompareTo(right.Time));
         return result;
     }
 
     private static bool IsDying(DirectorReplayActorSample sample)
         => sample.Animations.Any(animation => animation.StartsWith("die", StringComparison.OrdinalIgnoreCase)
-            || animation.Equals("dead", StringComparison.OrdinalIgnoreCase));
+            || animation.Equals("dead", StringComparison.OrdinalIgnoreCase)
+            || animation.Equals("deathprone", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsExecuting(DirectorReplayActorSample sample)
+        => sample.Animations.Any(animation => animation.Equals("execute", StringComparison.OrdinalIgnoreCase));
+
+    private static double DistanceSquared(DirectorReplayActorSample left, DirectorReplayActorSample right)
+        => left.Dimension != right.Dimension ? double.MaxValue
+            : (left.X - right.X) * (left.X - right.X) + (left.Y - right.Y) * (left.Y - right.Y)
+                + (left.Z - right.Z) * (left.Z - right.Z);
+
+    /// <summary>The downed player the executor stands over (within 3 blocks).</summary>
+    private static string? DownedActorNear(DirectorReplayDocument document, DirectorReplayActorTrack executor,
+        DirectorReplayActorSample at)
+    {
+        string? best = null;
+        double bestDistance = 3d * 3d;
+        foreach (DirectorReplayActorTrack actor in document.Actors)
+        {
+            if (actor.ActorKey == executor.ActorKey || IsCorpseActor(actor)
+                || SampleAt(actor, at.TimeSeconds) is not DirectorReplayActorSample other
+                || !IsDowned(other))
+            {
+                continue;
+            }
+            double distance = DistanceSquared(other, at);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = actor.ActorKey;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// A player corpse that appears during the take, on top of a player, marks that player's
+    /// death when no death animation was recorded for them. Corpses already lying around show
+    /// up in batches when terrain loads (spawn, arena entry) and are ignored.
+    /// </summary>
+    private static void AddCorpseDeaths(DirectorReplayDocument document, double from, double to, List<SmartEvent> result)
+    {
+        var corpses = document.Actors
+            .Where(actor => IsCorpseActor(actor) && actor.Samples.Count > 0)
+            .Select(actor => actor.Samples[0])
+            .ToList();
+        if (corpses.Count == 0) return;
+        double recordingStart = document.Actors
+            .Where(actor => actor.Samples.Count > 0)
+            .Select(actor => actor.Samples[0].TimeSeconds)
+            .DefaultIfEmpty(0d)
+            .Min();
+        var players = document.Actors.Where(actor => actor.PlayerUid.Length > 0 && actor.Samples.Count > 0).ToList();
+        foreach (DirectorReplayActorSample corpse in corpses)
+        {
+            double time = corpse.TimeSeconds;
+            if (time < from || time >= to || time - recordingStart < 1d) continue;
+            if (corpses.Count(other => Math.Abs(other.TimeSeconds - time) < 0.5d) > 1) continue;
+            string? victim = null;
+            double bestDistance = 3d * 3d;
+            foreach (DirectorReplayActorTrack player in players)
+            {
+                if (SampleAt(player, time) is not DirectorReplayActorSample at) continue;
+                double distance = DistanceSquared(at, corpse);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    victim = player.ActorKey;
+                }
+            }
+            if (victim is null) continue;
+            if (result.Any(item => item.ActorKey == victim && item.Kind == "death" && Math.Abs(item.Time - time) < 5d))
+            {
+                continue;
+            }
+            result.Add(new SmartEvent(time, 10d, "death", victim));
+        }
+    }
+
+    /// <summary>Attack swings by other actors within <paramref name="range"/> blocks of the player.</summary>
+    private static List<SmartEvent> AttacksNearPlayer(ReplayPresetContext c, double from, double to, double range)
+    {
+        var result = new List<SmartEvent>();
+        if (c.Document is null || c.Player is not DirectorReplayActorPathSource source
+            || ActorTrack(c.Document, source.ActorKey) is not DirectorReplayActorTrack player)
+        {
+            return result;
+        }
+        foreach (DirectorReplayActorTrack actor in c.Document.Actors)
+        {
+            if (actor.ActorKey == player.ActorKey || IsCorpseActor(actor)) continue;
+            IReadOnlyList<DirectorReplayActorSample> samples = actor.Samples;
+            int index = FirstAtOrAfter(samples, sample => sample.TimeSeconds, from);
+            bool was = index > 0 && IsAttacking(samples[index - 1]);
+            for (; index < samples.Count; index++)
+            {
+                DirectorReplayActorSample sample = samples[index];
+                if (sample.TimeSeconds >= to) break;
+                bool attacking = IsAttacking(sample);
+                if (attacking && !was && SampleAt(player, sample.TimeSeconds) is DirectorReplayActorSample at
+                    && DistanceSquared(at, sample) <= range * range)
+                {
+                    result.Add(new SmartEvent(sample.TimeSeconds, 1d, "attack", actor.ActorKey));
+                }
+                was = attacking;
+            }
+        }
+        return result;
+    }
 
     private static List<DirectorReplayBlockEvent> BlockEdits(ReplayPresetContext c, double from, double to)
     {
@@ -1085,7 +1287,7 @@ internal sealed partial class DirectorWorkspaceHud
         bool includeBlocks = true)
     {
         var events = new List<SmartEvent>();
-        events.AddRange(Deaths(c, from, to));
+        events.AddRange(Deaths(c, from, to, includeExecutions: true));
         List<SmartEvent> hits = HurtEvents(c, from, to);
         // A fight is several hits close together; score by how many.
         for (int i = 0; i < hits.Count; i++)
