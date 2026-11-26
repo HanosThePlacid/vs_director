@@ -45,6 +45,12 @@ public static class DirectorReplayWorldBand
         {
             return snapshot.Chunks.Count;
         }
+        // Recordings that capture chunks as the player and camera move already hold
+        // only the range around where they went; trimming to the start would cut them.
+        if (snapshot.FollowCaptureArea)
+        {
+            return snapshot.Chunks.Count;
+        }
         int maxChunkY = 0;
         foreach (DirectorReplayChunkSnapshot chunk in snapshot.Chunks)
         {

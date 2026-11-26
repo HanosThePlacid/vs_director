@@ -123,7 +123,6 @@ internal sealed class DirectorSceneBrowser : IDisposable
             bool drawContents = ImGui.Begin($"{WindowTitle}###vsdirector-scene-browser", ref opened, Flags | ImGuiWindowFlags.AlwaysAutoResize);
             try
             {
-                ImGui.SetWindowFontScale(DirectorImGuiTheme.Scale);
                 if (drawContents) OnDraw();
             }
             finally
@@ -143,7 +142,6 @@ internal sealed class DirectorSceneBrowser : IDisposable
                 ImGuiWindowFlags.NoBringToFrontOnFocus);
             try
             {
-                ImGui.SetWindowFontScale(DirectorImGuiTheme.Scale);
                 if (drawContents) OnDraw();
             }
             finally { ImGui.End(); }
@@ -222,10 +220,10 @@ internal sealed class DirectorSceneBrowser : IDisposable
             }
             if (ImGui.IsItemHovered())
             {
-                ImGui.BeginTooltip();
+                DirectorImGuiTooltip.Begin();
                 ImGui.TextUnformatted(resource.Name);
                 if (!string.IsNullOrWhiteSpace(resource.Detail)) ImGui.TextDisabled(resource.Detail);
-                ImGui.EndTooltip();
+                DirectorImGuiTooltip.End();
             }
             ImGui.SameLine();
             if (ImGui.SmallButton($"{category.ActivateLabel}##activate"))

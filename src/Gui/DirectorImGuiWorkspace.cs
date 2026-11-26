@@ -39,6 +39,7 @@ internal sealed partial class DirectorImGuiWorkspace(ICoreClientAPI api) : ImGui
     private bool cameraPreviewTabWasVisible, cameraObservationWasVisible;
     private Vector2 previousPreviewDockSize;
     internal event Action<string, Vector2, Vector2>? BoundsChanged;
+    internal event Action? PanelsDrawn;
     internal void Add(Action draw) => panels.Add(draw);
     internal void Remove(Action draw) => panels.Remove(draw);
     internal void ResetLayout() { if (CreationMode) resetCreationLayout = true; else resetLayout = true; }
@@ -95,11 +96,9 @@ internal sealed partial class DirectorImGuiWorkspace(ICoreClientAPI api) : ImGui
                     SetNodePos(dockId, position);
                     SetNodeSize(dockId, size);
                     SplitNode(dockId, ImGuiDir.Down, .30f, out uint bottom, out uint top);
-                    // Keep settings, replay resources and scenes in a
-                    // dedicated left-side dock so they share one tab strip.
+                    // Replay resources and scenes share the left tab strip.
                     float leftRatio = Math.Clamp(320 * DirectorImGuiTheme.Scale / size.X, .16f, .32f);
                     SplitNode(top, ImGuiDir.Left, leftRatio, out uint left, out uint center);
-                    DockWindow("###vsdirector-settings", left);
                     DockWindow("###vsdirector-resource-browser", left);
                     DockWindow("###vsdirector-scene-browser", left);
                     LeftDockId = left;
@@ -135,6 +134,7 @@ internal sealed partial class DirectorImGuiWorkspace(ICoreClientAPI api) : ImGui
                 // Only the active workspace submits windows and viewport tools.
                 // Inactive windows retain their open state without consuming input.
                 foreach (var panel in panels.ToArray()) panel();
+                PanelsDrawn?.Invoke();
             }
         }
         finally { ImGui.End(); }

@@ -20,6 +20,68 @@ using VSDirector.Networking;
 using ProtoBuf;
 
 const string harmonyId = "vscn.vsdirector.patch-probe";
+if (args.Contains("--replay-audio-updates"))
+{
+    DirectorReplayAudioUpdateChecks.Run();
+    return 0;
+}
+if (args.Contains("--replay-render"))
+{
+    DirectorReplayRenderChecks.Run();
+    return 0;
+}
+if (Array.IndexOf(args, "--replay-isolation") is int isolation && isolation >= 0)
+{
+    DirectorReplayIsolationChecks.Run(args.ElementAtOrDefault(isolation + 1));
+    return 0;
+}
+if (args.Contains("--replay-world-capture"))
+{
+    DirectorReplayWorldCaptureChecks.Run();
+    return 0;
+}
+if (args.Contains("--replay-actions"))
+{
+    DirectorReplayActionChecks.Run();
+    return 0;
+}
+if (args.Contains("--head-motion"))
+{
+    DirectorHeadTrackingChecks.Run();
+    return 0;
+}
+if (args.Contains("--replay-tree"))
+{
+    int arg = Array.IndexOf(args, "--replay-tree");
+    DirectorReplayTreeChecks.Run(args.Length > arg + 1 ? args[arg + 1] : null);
+    return 0;
+}
+if (args.Contains("--preload"))
+{
+    DirectorOptionalServerChecks.Run();
+    DirectorPreloadChecks.Run(args.ElementAtOrDefault(Array.IndexOf(args, "--preload") + 1));
+    return 0;
+}
+if (args.Contains("--imgui-browsers"))
+{
+    DirectorImGuiProbe.RunBrowserChecks();
+    return 0;
+}
+if (args.Contains("--replay-editing"))
+{
+    DirectorImGuiProbe.RunReplayEditingChecks();
+    return 0;
+}
+if (args.Contains("--imgui-handles"))
+{
+    DirectorImGuiProbe.RunHandleChecks();
+    return 0;
+}
+if (args.Contains("--imgui-fonts"))
+{
+    DirectorImGuiProbe.RunFontChecks();
+    return 0;
+}
 DirectorBinaryCompatibilityChecks.Run(typeof(VSDirectorModSystem).Assembly);
 DirectorGameCompatibilityChecks.Run();
 DirectorClientCompatibilityChecks.Run();
@@ -1716,10 +1778,10 @@ try
         ?? throw new MissingMethodException(
             surfaceExtensionsType.FullName,
             "AddDirectorOpaqueWindowSurface");
-    MethodInfo composeRmlResources = workspaceType.GetMethod("ComposeRmlResources", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    MethodInfo composeImGuiResources = workspaceType.GetMethod("ComposeImGuiResources", BindingFlags.Instance | BindingFlags.NonPublic)!;
     Type workspaceMenusType = workspaceType.Assembly.GetType("VSDirector.Gui.DirectorWorkspaceMenus", throwOnError: true)!;
-    if (!CallsMethod(composeResources, composeRmlResources)
-        || !CallsMethod(composeRmlResources, workspaceMenusType.GetMethod("Browser", BindingFlags.Static | BindingFlags.NonPublic)!)
+    if (!CallsMethod(composeResources, composeImGuiResources)
+        || !CallsMethod(composeImGuiResources, workspaceMenusType.GetMethod("Browser", BindingFlags.Static | BindingFlags.NonPublic)!)
         || workspaceType.GetMethod("ComposeLiveOffscreenResources", BindingFlags.Instance | BindingFlags.NonPublic) is not null
         || workspaceType.GetField(
             "resourceMenuSection",
@@ -2562,7 +2624,7 @@ try
     object? emptyResolution = resolvePreloadReplay.Invoke(
         null,
         new object?[] { null, Guid.Empty, preloadReplays });
-    Type preloadWindowType = directorAssembly.GetType("VSDirector.Gui.DirectorPreloadRmlWindow", throwOnError: true)!;
+    Type preloadWindowType = directorAssembly.GetType("VSDirector.Gui.DirectorPreloadWindow", throwOnError: true)!;
     MethodInfo preloadOpen = preloadWindowType.GetMethod("Open", BindingFlags.Instance | BindingFlags.NonPublic)!;
     MethodInfo preloadRefresh = preloadWindowType.GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!;
     if (!CallsMethodReference(composePreloadCanvas, preloadOpen)
@@ -5511,12 +5573,12 @@ try
         "RecordBlockEvent",
         BindingFlags.Instance | BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("Observed block-entity event writer was not found.");
-    MethodInfo getObservedBlockEntityState = replayManagerType.GetMethod(
-        "TryGetObservedBlockEntityState",
+    MethodInfo captureRecordingChunk = replayManagerType.GetMethod(
+        "CaptureRecordingChunk",
         BindingFlags.Instance | BindingFlags.NonPublic)
-        ?? throw new InvalidOperationException("Observed block-entity baseline cache was not found.");
+        ?? throw new InvalidOperationException("Timed chunk capture was not found.");
     if (!CallsMethod(captureObservedBlockEntityState, recordObservedBlockEvent)
-        || !CallsMethod(captureObservedBlockEntityState, getObservedBlockEntityState))
+        || !CallsMethod(captureObservedBlockEntityState, captureRecordingChunk))
     {
         throw new InvalidOperationException(
             "Dynamic block-entity capture does not seed events from the pre-transition state.");

@@ -14,38 +14,12 @@ internal sealed partial class DirectorSettingsDialog
     private bool permissionsExpanded;
     private bool resetFieldsScroll;
 
-    protected override VSImGui.API.CallbackGUIStatus Draw(float deltaSeconds)
-    {
-        if (docked) return DrawStatus();
-        if (Opened)
-        {
-            DirectorImGuiLayout.WindowSize(new Vector2(780, 590), new Vector2(360, 260));
-        }
-        return base.Draw(deltaSeconds);
-    }
-
-    private void DrawDocked()
-    {
-        if (!Opened) return;
-        using var font = DirectorImGuiRuntime.UseFont(dialog: false);
-        DirectorImGuiLayout.WindowSize(new Vector2(780, 590), new Vector2(360, 260));
-        bool opened = Opened;
-        bool visible = ImGui.Begin($"{Lang.Get("vsdirector:settings-title")}###vsdirector-settings", ref opened,
-            ImGuiWindowFlags.NoBringToFrontOnFocus
-                | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-        try
-        {
-            ImGui.SetWindowFontScale(DirectorImGuiTheme.Scale);
-            if (visible) OnDraw();
-        }
-        finally { ImGui.End(); }
-        if (!opened) Close();
-    }
+    protected override void PrepareWindow() => DirectorImGuiBrowser.SettingsWindow();
 
     protected override bool OnDraw()
     {
+        using var spacing = DirectorImGuiBrowser.Use();
         NormalizePage();
-        ImGui.TextWrapped(Lang.Get("vsdirector:settings-scope"));
         DrawHeader();
         ImGui.Separator();
         float footerHeight = DirectorImGuiLayout.ButtonRowsHeight(
@@ -66,8 +40,11 @@ internal sealed partial class DirectorSettingsDialog
 
     private void DrawHeader()
     {
-        ImGui.SetNextItemWidth(-1);
+        ImGui.SetNextItemWidth(-ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         if (ImGui.InputTextWithHint("##settings-search", Lang.Get("vsdirector:settings-search"), ref categorySearch, 128)) resetFieldsScroll = true;
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered()) DirectorImGuiTooltip.Show(Lang.Get("vsdirector:settings-scope"));
     }
 
     private static string CategoryLabel(SettingsPage target)
@@ -86,24 +63,15 @@ internal sealed partial class DirectorSettingsDialog
     private void DrawCategoryNavigation()
     {
         var pages = Enum.GetValues<SettingsPage>().Where(IsPageAvailable).ToArray();
-        float scale = DirectorImGuiTheme.Scale;
-        if (ImGui.GetContentRegionAvail().X < 520 * scale)
-        {
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##settings-category", CategoryLabel(page)))
-            {
-                foreach (var target in pages)
-                    if (ImGui.Selectable(CategoryLabel(target), page == target)) SelectCategory(target);
-                ImGui.EndCombo();
-            }
-            return;
-        }
-        ImGui.BeginChild("settings-categories", new Vector2(170 * scale, 0), true);
-        foreach (var target in pages)
-            if (ImGui.Selectable(CategoryLabel(target), page == target)) SelectCategory(target);
-        ImGui.EndChild();
-        ImGui.SameLine();
+        DirectorImGuiBrowser.Categories(pages, page, CategoryLabel, CategoryIcon, SelectCategory);
     }
+
+    private static string CategoryIcon(SettingsPage target) => target switch
+    {
+        SettingsPage.Replay => "movie", SettingsPage.Offscreen or SettingsPage.Recording => "camera",
+        SettingsPage.Interface => "layout-grid", SettingsPage.Accessibility => "eye",
+        SettingsPage.Permissions => "users", _ => "adjustments"
+    };
 
     private void DrawCategories()
     {
@@ -133,7 +101,7 @@ internal sealed partial class DirectorSettingsDialog
             if (searching && fields.Length == 0) continue;
             visible++;
             ImGui.PushID((int)target);
-            ImGui.SeparatorText(label);
+            ImGui.TextUnformatted(label);
             foreach (var group in fields.GroupBy(f => SettingGroup(f.Property)))
             {
                 ImGui.SeparatorText(Lang.Get("vsdirector:settings-section-" + group.Key));
@@ -146,7 +114,9 @@ internal sealed partial class DirectorSettingsDialog
                 ImGui.EndDisabled();
                 if (ImGui.Button(Lang.Get("vsdirector:settings-download-ffmpeg"))) OpenFfmpegDownload();
             }
-            if (target == SettingsPage.Accessibility && draft.EnableModelOutlines && !searching) DrawOutlineEntities();
+            if (target == SettingsPage.Accessibility && draft.EnableModelOutlines && !searching
+                && owner.HasPermission(DirectorPermission.ModelOutlines)) DrawOutlineEntities();
+            if (target == SettingsPage.Interface && ImGui.Button(Lang.Get("vsdirector:head-settings"))) owner.OpenHeadTrackingSettings();
             ImGui.Spacing();
             ImGui.PopID();
         }
@@ -166,13 +136,13 @@ internal sealed partial class DirectorSettingsDialog
         void Set(object next) => property.SetValue(draft, next);
 
         ImGui.PushID(name);
-        bool numeric = type == typeof(int) || type == typeof(long) || type == typeof(short)
-            || type == typeof(float) || type == typeof(double);
-        bool numericTable = numeric && ImGui.BeginTable("setting", 2,
+        bool inlineValue = type != typeof(string) && ImGui.GetContentRegionAvail().X >= 300 * DirectorImGuiTheme.Scale;
+        float labelWidth = ImGui.GetContentRegionAvail().X * .44f;
+        bool valueTable = inlineValue && ImGui.BeginTable("setting", 2,
             ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.NoPadOuterX);
-        if (numericTable)
+        if (valueTable)
         {
-            ImGui.TableSetupColumn("label", ImGuiTableColumnFlags.WidthStretch, 1.2f);
+            ImGui.TableSetupColumn("label", ImGuiTableColumnFlags.WidthFixed, labelWidth);
             ImGui.TableSetupColumn("value", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
@@ -208,8 +178,11 @@ internal sealed partial class DirectorSettingsDialog
         {
             bool enabled = (bool)value!;
             bool changed = ImGui.Checkbox("##value", ref enabled);
-            ImGui.SameLine(); ImGui.TextWrapped(label);
-            if (ImGui.IsItemClicked()) { enabled = !enabled; changed = true; }
+            if (!valueTable)
+            {
+                ImGui.SameLine(); ImGui.TextWrapped(label);
+                if (ImGui.IsItemClicked()) { enabled = !enabled; changed = true; }
+            }
             if (changed) Set(enabled);
         }
         else if (type.IsEnum)
@@ -257,7 +230,7 @@ internal sealed partial class DirectorSettingsDialog
                 catch (OverflowException) { status = Lang.Get("vsdirector:invalid-number"); }
             }
         }
-        if (numericTable) ImGui.EndTable();
+        if (valueTable) ImGui.EndTable();
         ImGui.PopID();
     }
 
@@ -398,15 +371,23 @@ internal sealed partial class DirectorSettingsDialog
 
     private void DrawFooter()
     {
+        string[] actions = ["config-reload", "settings-defaults", "cancel", "settings-apply", "settings-ok"];
+        float ButtonWidth(string key) => ImGui.CalcTextSize(Lang.Get("vsdirector:" + key)).X + ImGui.GetStyle().FramePadding.X * 2;
+        float gap = ImGui.GetStyle().ItemSpacing.X;
+        float available = ImGui.GetContentRegionAvail().X - 16 * DirectorImGuiTheme.Scale;
+        bool oneRow = actions.Sum(ButtonWidth) + gap * 4 <= available;
+        float rightStart = ImGui.GetCursorPosX() + available - actions.Skip(2).Sum(ButtonWidth) - gap * 2;
         if (ImGui.Button(Lang.Get("vsdirector:config-reload"))) Reload();
         FooterSameLine("vsdirector:settings-defaults");
         if (ImGui.Button(Lang.Get("vsdirector:settings-defaults"))) ResetDefaults();
-        FooterSameLine("vsdirector:cancel");
+        if (oneRow) { ImGui.SameLine(); ImGui.SetCursorPosX(rightStart); }
+        else FooterSameLine("vsdirector:cancel");
         if (ImGui.Button(Lang.Get("vsdirector:cancel"))) { draft = Clone(owner.Config); TryClose(); return; }
         FooterSameLine("vsdirector:settings-apply");
         if (ImGui.Button(Lang.Get("vsdirector:settings-apply"))) Save();
         FooterSameLine("vsdirector:settings-ok");
-        if (ImGui.Button(Lang.Get("vsdirector:settings-ok")) && Save()) TryClose();
+        using (DirectorImGuiTheme.Button("primary"))
+            if (ImGui.Button(Lang.Get("vsdirector:settings-ok")) && Save()) TryClose();
     }
 
     private static void FooterSameLine(string key)
@@ -455,7 +436,9 @@ internal sealed partial class DirectorSettingsDialog
         {
             "OffscreenEncoder" or "OffscreenVideoQuality" or "OffscreenVideoBitrateKbps" or "FfmpegVideoPreset" => ffmpeg,
             "OffscreenCaptureDirectorAudio" or "OffscreenMuteOtherObsAudio" => !ffmpeg,
-            "ModelOutlineColor" or "ModelOutlineThickness" or "ModelOutlineThroughObstacles" => draft.EnableModelOutlines,
+            "EnableModelOutlines" => owner.HasPermission(DirectorPermission.ModelOutlines),
+            "ModelOutlineColor" or "ModelOutlineThickness" => draft.EnableModelOutlines && owner.HasPermission(DirectorPermission.ModelOutlines),
+            "ModelOutlineThroughObstacles" => draft.EnableModelOutlines && owner.HasPermission(DirectorPermission.ModelOutlines | DirectorPermission.ThroughWallOutlines),
             "EnableGreenScreenSky" => draft.EnableGreenScreenSupport,
             "GreenScreenSkyHideClouds" => draft.EnableGreenScreenSupport && draft.EnableGreenScreenSky,
             _ => true
@@ -477,7 +460,7 @@ internal sealed partial class DirectorSettingsDialog
         new(SettingsPage.Recording, "RecordingFrameRate", "record-fps"), new(SettingsPage.Recording, "RecordingOutputDirectory", "record-output"), new(SettingsPage.Recording, "LockInputWhileRecording", "record-lock-input"), new(SettingsPage.Recording, "RecordReplayWithVideo", "record-take-replay"), new(SettingsPage.Recording, "ObsWebSocketUrl", "record-obs-url"), new(SettingsPage.Recording, "ObsWebSocketPassword", "record-obs-password"), new(SettingsPage.Recording, "FfmpegPath", "record-ffmpeg"),
         new(SettingsPage.Replay, "AutoRecordReplay", "settings-auto-replay"), new(SettingsPage.Replay, "ReplayQuickMode", "settings-quick-mode"), new(SettingsPage.Replay, "ReplaySampleRate", "settings-replay-rate"), new(SettingsPage.Replay, "ReplayMaxActors", "settings-max-actors"), new(SettingsPage.Replay, "ReplayCaptureWorld", "settings-capture-world"), new(SettingsPage.Replay, "ReplayIncludeNonCreatures", "settings-noncreatures"), new(SettingsPage.Replay, "ReplayPauseWorld", "settings-pause-world"), new(SettingsPage.Replay, "ReplaySnapshotRadiusChunks", "settings-snapshot-radius"), new(SettingsPage.Replay, "ReplayCompression", "settings-replay-compression"), new(SettingsPage.Replay, "ReplayCaptureParticles", "settings-particles"), new(SettingsPage.Replay, "ReplayCaptureSounds", "settings-sounds"), new(SettingsPage.Replay, "ReplayCaptureVoiceModAudio", "settings-voice-replay"), new(SettingsPage.Replay, "ReplayEntityStateRate", "settings-state-rate"), new(SettingsPage.Replay, "ReplayMaxWorldEvents", "settings-max-events"), new(SettingsPage.Replay, "ReplayApplyWorldSnapshot", "settings-apply-snapshot"), new(SettingsPage.Replay, "ReplaySpawnGhostActors", "settings-ghosts"), new(SettingsPage.Replay, "ReplayWorldOperationsPerFrame", "settings-world-ops"), new(SettingsPage.Replay, "ReplayExportWarmupFrames", "settings-warmup"), new(SettingsPage.Replay, "ReplayFreeCameraSpeed", "settings-free-speed"), new(SettingsPage.Replay, "ReplayFreeCameraMouseSensitivity", "settings-mouse-sensitivity"), new(SettingsPage.Replay, "LockInputDuringReplay", "settings-lock-replay"),
         new(SettingsPage.Interface, "HideHudOnCamera", "settings-hide-hud"), new(SettingsPage.Interface, "LockPlayerInput", "settings-lock-camera"), new(SettingsPage.Interface, "ShowSwitchNotifications", "settings-notifications"),
-        new(SettingsPage.Offscreen, "LiveOffscreenBackend", "offscreen-recording-backend"), new(SettingsPage.Offscreen, "OffscreenOutputDirectory", "offscreen-output-directory"), new(SettingsPage.Offscreen, "OffscreenWidth", "rml-output-width"), new(SettingsPage.Offscreen, "OffscreenHeight", "rml-output-height"), new(SettingsPage.Offscreen, "OffscreenFrameRate", "record-fps"), new(SettingsPage.Offscreen, "ObsWebSocketUrl", "record-obs-url"), new(SettingsPage.Offscreen, "ObsWebSocketPassword", "record-obs-password"), new(SettingsPage.Offscreen, "FfmpegPath", "record-ffmpeg"), new(SettingsPage.Offscreen, "OffscreenEncoder", "offscreen-encoder"), new(SettingsPage.Offscreen, "OffscreenVideoQuality", "offscreen-quality"), new(SettingsPage.Offscreen, "OffscreenVideoBitrateKbps", "offscreen-bitrate"), new(SettingsPage.Offscreen, "FfmpegVideoPreset", "settings-preset"), new(SettingsPage.Offscreen, "OffscreenCaptureDirectorAudio", "offscreen-director-audio"), new(SettingsPage.Offscreen, "OffscreenMuteOtherObsAudio", "offscreen-mute-other-audio"), new(SettingsPage.Offscreen, "OffscreenCaptureVoiceModAudio", "settings-voice-offscreen"), new(SettingsPage.Offscreen, "OffscreenUseIndependentPlayerRenderer", "offscreen-independent-player-renderer"),
+        new(SettingsPage.Offscreen, "LiveOffscreenBackend", "offscreen-recording-backend"), new(SettingsPage.Offscreen, "OffscreenOutputDirectory", "offscreen-output-directory"), new(SettingsPage.Offscreen, "OffscreenWidth", "offscreen-output-width"), new(SettingsPage.Offscreen, "OffscreenHeight", "offscreen-output-height"), new(SettingsPage.Offscreen, "OffscreenFrameRate", "record-fps"), new(SettingsPage.Offscreen, "ObsWebSocketUrl", "record-obs-url"), new(SettingsPage.Offscreen, "ObsWebSocketPassword", "record-obs-password"), new(SettingsPage.Offscreen, "FfmpegPath", "record-ffmpeg"), new(SettingsPage.Offscreen, "OffscreenEncoder", "offscreen-encoder"), new(SettingsPage.Offscreen, "OffscreenVideoQuality", "offscreen-quality"), new(SettingsPage.Offscreen, "OffscreenVideoBitrateKbps", "offscreen-bitrate"), new(SettingsPage.Offscreen, "FfmpegVideoPreset", "settings-preset"), new(SettingsPage.Offscreen, "OffscreenCaptureDirectorAudio", "offscreen-director-audio"), new(SettingsPage.Offscreen, "OffscreenMuteOtherObsAudio", "offscreen-mute-other-audio"), new(SettingsPage.Offscreen, "OffscreenCaptureVoiceModAudio", "settings-voice-offscreen"), new(SettingsPage.Offscreen, "OffscreenUseIndependentPlayerRenderer", "offscreen-independent-player-renderer"),
         new(SettingsPage.Accessibility, "EnableModelOutlines", "settings-model-outlines"), new(SettingsPage.Accessibility, "ModelOutlineColor", "settings-outline-color"), new(SettingsPage.Accessibility, "ModelOutlineThickness", "settings-outline-thickness"), new(SettingsPage.Accessibility, "ModelOutlineThroughObstacles", "settings-outline-through-obstacles"), new(SettingsPage.Accessibility, "EnableGreenScreenSupport", "settings-green-screen-support"), new(SettingsPage.Accessibility, "EnableGreenScreenSky", "settings-green-screen-sky"), new(SettingsPage.Accessibility, "GreenScreenSkyHideClouds", "settings-green-screen-hide-clouds"), new(SettingsPage.Experimental, "ReplayUseDedicatedRenderer", "settings-dedicated-replay-renderer")
     ];
 }

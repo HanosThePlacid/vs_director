@@ -185,7 +185,8 @@ internal sealed partial class DirectorWorkspaceHud
                 DirectorReplayElementTrack track = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, "follow-whip-in", PlayerLabel(player));
                 void Close(DirectorReplayElementKeyframe k)
                 {
-                    k.FollowDistance = 3d; k.FollowHeight = 0.5d; k.FollowSmoothTimeSeconds = 0.05d; k.FollowFov = 60f;
+                    k.FollowMotionMode = CameraFollowMotionMode.Immediate;
+                    k.FollowDistance = 3d; k.FollowHeight = 0.5d; k.FollowFov = 60f;
                 }
                 AddFollowInterval(c, track, player, 0d, 2.5d, k =>
                 {
@@ -658,15 +659,15 @@ internal sealed partial class DirectorWorkspaceHud
             "Green sky for compositing and a camera locked at the current view for 10 s.",
             c =>
             {
-                c.Timeline.Visuals.Sky.Mode = DirectorReplaySkyMode.GreenScreen;
+                VisualPreset(c, DirectorReplayElementTrackType.Sky, 10d, v => v.Sky.Mode = DirectorReplaySkyMode.GreenScreen);
                 return PosePreset(c, "sky-green-screen", 10d, (0d, c.Pose, CameraPathInterpolation.Step));
             });
         Add("weather-storm-mood", PresetWorldGroup, "Weather: storm mood",
             "Storm weather, late-evening light and a 12 s distant rumble.",
             c =>
             {
-                c.Timeline.Visuals.Environment.Weather = DirectorReplayWeatherMode.Storm;
-                c.Timeline.Visuals.Environment.Precipitation = 1f;
+                VisualPreset(c, DirectorReplayElementTrackType.Weather, 12d, v =>
+                { v.Environment.Weather = DirectorReplayWeatherMode.Storm; v.Environment.Precipitation = 1f; });
                 TimeOfDayPreset(c, (0, 20500, IHold));
                 return ShakePreset(c, 2.5f, 0.25f, 3.1f, 0.35f, 0f, new(0, 0, IEase), new(3, 1), new(9, 1, IEase), new(12, 0));
             });
@@ -853,7 +854,7 @@ internal sealed partial class DirectorWorkspaceHud
             "Squares the camera to the nearest 90°, levels it, turns on the centre guide and trucks sideways for 8 s.",
             c =>
             {
-                c.Timeline.Visuals.Composition.CenterGuide = true;
+                VisualPreset(c, DirectorReplayElementTrackType.Composition, 8.5d, v => v.Composition.CenterGuide = true);
                 CameraPreset square = c.Pose.DeepClone();
                 square.Yaw = (float)(Math.Round(c.Pose.Yaw / 90d) * 90d);
                 square.Pitch = 0f;
@@ -869,7 +870,7 @@ internal sealed partial class DirectorWorkspaceHud
             "Dutch angle, night, rain and a high-contrast monochrome grade for 12 s.",
             c =>
             {
-                c.Timeline.Visuals.Environment.Weather = DirectorReplayWeatherMode.Rain;
+                VisualPreset(c, DirectorReplayElementTrackType.Weather, 12.5d, v => v.Environment.Weather = DirectorReplayWeatherMode.Rain);
                 TimeOfDayPreset(c, (0, 22000, IHold));
                 Guid? id = MovePreset(c, "style-noir", 0.5d, new MoveStep(0, Roll: 10f), new MoveStep(12, Roll: 10f, Forward: 1.5));
                 GradePreset(c, true, new GradeStep(0, Sepia: 1f, Contrast: 0.35f, Vignette: 0.45f, Interpolation: IHold),

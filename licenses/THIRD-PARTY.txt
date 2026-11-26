@@ -7,7 +7,22 @@ Source: https://github.com/tabler/tabler-icons/tree/v3.34.1
 Distributed resources: assets/vsdirector/fonts/tabler/tabler-icons.ttf and
 assets/vsdirector/textures/icons/tabler/*.svg.
 SVG resources include outline and filled variants. Icon glyphs are merged
-into the game's current default ImGui font; no text font is bundled.
+into the game's current default ImGui font.
+
+FontSettings (神麤詭末 / scgm0)
+Copyright (c) 2024 神麤詭末
+Source: https://github.com/scgm0/FontSettings
+Reference revision: d411c7dca871f0ea78c4b47be5b93ac73d4f1ee5
+License: MIT; full text: FontSettings-MIT.txt.
+DirectorImGuiTextFont.cs adapts the ImGui font synchronization workflow from
+FontSettings/ImGuiCompat.cs: preserve locale glyph coverage and restore fonts
+when the renderer uploads a rebuilt atlas. Director merges missing glyphs
+into the live default without clearing the shared atlas or FontManager cache.
+FontSettings retains font selection and rebuild ownership when installed.
+Missing characters are supplied by locally installed system fonts. No system
+font files or CJK font resources are redistributed in the mod package.
+Its settings UI, system-font collection and other compatibility patches are
+not included; FontSettings is optional and its assembly is not bundled.
 
 InGameDevTools (Alodh and contributors)
 Source: https://github.com/Alodh1/InGameDevTools
@@ -95,7 +110,10 @@ The included MIT notice records this authorization; it is not represented as
 a copy of an upstream LICENSE file. Direct selection, visible transform tools
 and viewport manipulation are informed by view_toolbar_draw.gml and the
 Mine-imator editor workflow, independently implemented with Director's shared
-handles. No Mine-imator runtime, GameMaker components or Minecraft assets
+handles. Distance-scaled controls and the move/rotation size ratio also reference
+view_control_move.gml, view_control_rotate.gml and view_control_scale.gml;
+Director additionally compensates for FOV/DPI and keeps close-up handles pickable.
+No Mine-imator runtime, GameMaker components or Minecraft assets
 are bundled; the authorization does not license third-party game resources.
 
 Fieldwright (Jeffrey Lueken / Venah), via Buildwright
@@ -125,3 +143,21 @@ OBS and FFmpeg are separately installed tools and are not bundled here.
 See OBS-THIRD-PARTY.txt for the companion OBS source plugin's dependency.
 
 The above third-party licenses apply to their respective components only.
+
+VS-6DOF / VSDOF Head Tracking
+Author credited by upstream modinfo.json: DF.
+Upstream: https://github.com/bjfishman/VS-6DOF
+Adapted fork: https://github.com/TGU-HansJack/VS-6DOF
+License: CC0 1.0 Universal; full text: VS-6DOF-CC0.txt.
+FreeTrack shared-memory layout, tracking settings, crouch/lean-to-zoom behavior,
+first-person mesh visibility and squint shader are adapted in src/HeadTracking/.
+VS Director adds camera integration, capture, deterministic timeline clips,
+connection recovery, localized native settings and compatibility ownership.
+OpenTrack and optional Zoom Button / VS-6DOF mods are not bundled.
+
+The About window uses Markdig by Alexandre Mutel under the BSD 2-Clause license.
+See Markdig-BSD-2-Clause.txt.
+
+Video thumbnails in the About window
+The linked videos and their cover images belong to their respective rights holders.
+The About window retrieves thumbnails from the video platforms at runtime.

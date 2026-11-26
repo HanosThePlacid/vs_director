@@ -23,9 +23,14 @@ public sealed class DirectorReplayPages
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
     private int? voiceDimensionOverride;
 
+    // The header embeds the replay document, and a reader trusts it without normalizing.
+    // 4: written with replay schema 23. Readers expecting 3 ignore the cache and load the
+    // native replay, which they reject, instead of opening tracks they would drop on save.
+    internal const int CurrentVersion = 4;
+
     public sealed class Header
     {
-        public int Version { get; set; } = 3;
+        public int Version { get; set; } = CurrentVersion;
         public long SourceBytes { get; set; }
         public long SourceTicks { get; set; }
         public string CompanionStamp { get; set; } = "";
@@ -100,7 +105,9 @@ public sealed class DirectorReplayPages
         using var stream = new GZipStream(file, CompressionMode.Decompress, true);
         Header h = JsonSerializer.Deserialize<Header>(stream, Options) ?? throw new InvalidDataException("Empty replay page header.");
         var source = new FileInfo(sourcePath);
-        if (h.Version != 3 || h.SourceBytes != source.Length || h.SourceTicks != source.LastWriteTimeUtc.Ticks) return null;
+        if (h.Version != CurrentVersion
+            || h.Document.SchemaVersion > DirectorReplayDocument.CurrentSchemaVersion
+            || h.SourceBytes != source.Length || h.SourceTicks != source.LastWriteTimeUtc.Ticks) return null;
         if (h.CompanionStamp.Length > 0 && h.Document.ServerReplay is { } link)
         {
             string? manifest = DirectorServerReplayCompanion.FindManifest(Path.GetDirectoryName(Path.GetFullPath(sourcePath))!, link);
@@ -258,7 +265,8 @@ public sealed class DirectorReplayPages
             SessionMerge = document.SessionMerge, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
             ParticleCaptureVersion = document.ParticleCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
             ViewportTimeline = document.ViewportTimeline, IncludedPreloadColumns = document.IncludedPreloadColumns, ExcludedPreloadColumns = document.ExcludedPreloadColumns,
-            WorldSnapshot = new() { Dimension = document.WorldSnapshot.Dimension, MapSizeY = document.WorldSnapshot.MapSizeY,
+            WorldSnapshot = new() { FollowCaptureArea = document.WorldSnapshot.FollowCaptureArea,
+                Dimension = document.WorldSnapshot.Dimension, MapSizeY = document.WorldSnapshot.MapSizeY,
                 CenterChunkX = document.WorldSnapshot.CenterChunkX, CenterChunkZ = document.WorldSnapshot.CenterChunkZ,
                 RadiusChunks = document.WorldSnapshot.RadiusChunks }
         };

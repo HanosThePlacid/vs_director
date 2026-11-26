@@ -158,6 +158,10 @@ public static class DirectorReplayMath
         {
             DirectorReplayViewportTimeline.MigrateLegacyTwentyTickTimebase(sourceViewportTimeline);
         }
+        if (sourceSchemaVersion < 23)
+        {
+            DirectorReplayViewportTimeline.MigrateLegacyElementRoll(sourceViewportTimeline);
+        }
         result.ViewportTimeline = DirectorReplayViewportTimeline.Normalize(
             sourceViewportTimeline,
             result.DurationSeconds);
@@ -1195,6 +1199,7 @@ public static class DirectorReplayMath
     {
         DirectorReplayWorldSnapshot result = new()
         {
+            FollowCaptureArea = source?.FollowCaptureArea ?? false,
             Dimension = source?.Dimension ?? 0,
             CenterChunkX = source?.CenterChunkX ?? 0,
             CenterChunkZ = source?.CenterChunkZ ?? 0,
@@ -1207,6 +1212,8 @@ public static class DirectorReplayMath
             foreach (DirectorReplayChunkSnapshot? chunk in WithCancellation(source.Chunks, cancellationToken))
             {
                 int dimension = Math.Clamp(chunk?.Dimension ?? 0, -1024, 1024);
+                // Chunks captured before they stored a dimension belong to the snapshot's.
+                if (chunk is { Dimension: 0, PreserveOnTrim: false }) dimension = result.Dimension;
                 if (chunk is null || !chunks.Add((dimension, chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ)))
                 {
                     continue;

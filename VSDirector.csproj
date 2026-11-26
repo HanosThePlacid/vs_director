@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>VSDirectorFork</AssemblyName>
     <RootNamespace>VSDirector</RootNamespace>
-    <Version>1.0.4-pre.19</Version>
+    <Version>1.0.4-pre.20</Version>
     <!-- Merge VSImGui, its ImGui.NET bindings and the cimgui native libraries into the single
          VSDirectorFork.dll (tools/ImGuiMerge). false builds against a separate vsimgui mod. -->
     <MergeVSImGui Condition="'$(MergeVSImGui)' == ''">true</MergeVSImGui>
@@ -15,6 +15,7 @@
     <Copyright>Copyright (c) 2026 HansJack (VSCN-Studio)</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- Prefer the declared SDK over stale DLLs in test/build output folders. -->
     <AssemblySearchPaths>{HintPathFromItem};$(AssemblySearchPaths)</AssemblySearchPaths>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -63,6 +64,10 @@
 
   <ItemGroup>
     <Compile Include="src\**\*.cs" />
+    <PackageReference Include="Markdig" Version="1.4.1" />
+    <EmbeddedResource Include="README.md;README.en.md" LogicalName="VSDirector.About.%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="about/videos.json" LogicalName="VSDirector.About.videos.json" />
+    <EmbeddedResource Include="COPYRIGHT.txt;LICENSE" LogicalName="VSDirector.About.%(Filename)%(Extension)" />
     <Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="modicon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
@@ -92,7 +97,7 @@
       <DotnetHost Condition="'$(DotnetHost)' == ''">dotnet</DotnetHost>
     </PropertyGroup>
     <ItemGroup>
-      <ImGuiMergeInputs Include="$(VSImGuiPath)/VSImGui.dll;$(VSImGuiPath)/VSImGui_DebugTools.dll;$(VSImGuiPath)/ImGui.NET.dll;$(VSImGuiPath)/ImGuizmo.NET.dll;$(VSImGuiPath)/ImNodes.NET.dll;$(VSImGuiPath)/ImPlot.NET.dll;$(VSImGuiPath)/ImGuiController_OpenTK.dll" />
+      <ImGuiMergeInputs Include="$(VSImGuiPath)/VSImGui.dll;$(VSImGuiPath)/VSImGui_DebugTools.dll;$(VSImGuiPath)/ImGui.NET.dll;$(VSImGuiPath)/ImGuizmo.NET.dll;$(VSImGuiPath)/ImNodes.NET.dll;$(VSImGuiPath)/ImPlot.NET.dll;$(VSImGuiPath)/ImGuiController_OpenTK.dll;$(TargetDir)Markdig.dll" />
     </ItemGroup>
     <RemoveDir Directories="$(MergedAssemblyDirectory)" />
     <MakeDir Directories="$(MergedAssemblyDirectory)" />
@@ -121,6 +126,10 @@
     </ItemGroup>
     <RemoveDir Directories="$(ModPackageDirectory)" />
     <MakeDir Directories="$(MSBuildProjectDirectory)\artifacts;$(ModPackageDirectory);$(ModPackageDirectory)\licenses" />
+    <Copy
+      SourceFiles="$(TargetDir)Markdig.dll"
+      DestinationFolder="$(ModPackageDirectory)"
+      Condition="'$(MergeVSImGui)' != 'true'" />
     <Copy
       SourceFiles="$(PackagedAssembly);$(MSBuildProjectDirectory)\modinfo.json;$(MSBuildProjectDirectory)\modicon.png;$(MSBuildProjectDirectory)\LICENSE;$(MSBuildProjectDirectory)\COPYRIGHT.txt"
       DestinationFolder="$(ModPackageDirectory)" />
@@ -157,6 +166,7 @@
     <Copy SourceFiles="$(MSBuildProjectDirectory)\modinfo.json" DestinationFolder="$(ObsSourcePackageDirectory)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\.github\workflows\build-obs-plugin.yml" DestinationFolder="$(ObsSourcePackageDirectory)\.github\workflows" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\tools\StageObsCompliance.ps1" DestinationFolder="$(ObsSourcePackageDirectory)\tools" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\tools\CheckObsPackage.py" DestinationFolder="$(ObsSourcePackageDirectory)\tools" />
     <ZipDirectory
       SourceDirectory="$(ObsSourcePackageDirectory)"
       DestinationFile="$(MSBuildProjectDirectory)\artifacts\vsdirectorfork_obs_source_$(Version).zip"

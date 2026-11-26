@@ -6,56 +6,58 @@ namespace VSDirector.Gui;
 
 internal sealed partial class DirectorWorkspaceHud
 {
-    private DirectorTimelineWindow? rmlTimeline;
-    private bool rmlTimelineDirty;
+    private const double TimelineFooterHeight = 36;
+    private DirectorTimelineWindow? imGuiTimeline;
+    private bool imGuiTimelineDirty;
+    private double timelineLabelsBottom;
 
-    private void MoveRmlTimelinePointer(MouseEvent args)
+    private void MoveImGuiTimelinePointer(MouseEvent args)
     {
         if (resizingTimelineTrack != Guid.Empty)
         {
             double scale = Math.Max(.001, GuiElement.scaled(1));
             double next = DirectorTimelineRows.NormalizeHeight(rowResizeHeight + args.Y / scale - rowResizeY);
             layout.TimelineRowHeights[resizingTimelineTrack] = next;
-            rmlTimelineDirty = true;
+            imGuiTimelineDirty = true;
             return;
         }
         OnMouseMove(args);
-        rmlTimelineDirty = true;
+        imGuiTimelineDirty = true;
     }
 
-    private void UpdateRmlTimelineFrame()
+    private void UpdateImGuiTimelineFrame()
     {
         PollWaveforms();
-        if (rmlTimelineDirty && rmlTimeline is not null && section is DirectorWorkspaceSection.Paths or DirectorWorkspaceSection.Replay)
-            ComposeRmlTimeline();
-        else UpdateRmlTimelinePlayhead();
+        if (imGuiTimelineDirty && imGuiTimeline is not null && section is DirectorWorkspaceSection.Paths or DirectorWorkspaceSection.Replay)
+            ComposeImGuiTimeline();
+        else UpdateImGuiTimelinePlayhead();
     }
 
-    private void ComposeRmlTimeline()
+    private void ComposeImGuiTimeline()
     {
-        rmlTimelineDirty = false;
+        imGuiTimelineDirty = false;
         var panel = layout.Panel("timeline");
-        double height = Math.Max(1, panel.Height - 14);
+        double height = Math.Max(1, panel.Height - 4);
         var bounds = ElementBounds.Fixed(0, 0, panel.Width, height);
         PanelRoot(panel).WithParent(ElementBounds.Empty).WithChildren(bounds).CalcWorldBounds();
         bool replay = section == DirectorWorkspaceSection.Replay;
         replayTimelineBounds = replay ? bounds : null;
         pathTimelineBounds = section == DirectorWorkspaceSection.Paths ? bounds : null;
-        rmlTimeline ??= new DirectorTimelineWindow(capi, RmlTimelineMouseDown, MoveRmlTimelinePointer, FinishTimelinePointer,
-            RmlTimelineWheel, OnKeyDown, ResetWorkspacePointerInteraction, () => OnEscapePressed(), imGuiWorkspace);
-        rmlTimeline.Begin(panel.X, panel.Y, panel.Width, panel.Height);
+        imGuiTimeline ??= new DirectorTimelineWindow(capi, ImGuiTimelineMouseDown, MoveImGuiTimelinePointer, FinishTimelinePointer,
+            ImGuiTimelineWheel, OnKeyDown, ResetWorkspacePointerInteraction, () => OnEscapePressed(), imGuiWorkspace);
+        imGuiTimeline.Begin(panel.X, panel.Y, panel.Width, panel.Height);
         var preview = layout.Panel("preview");
-        rmlTimeline.SetResizeCorner(preview.X + preview.Width - panel.X);
+        imGuiTimeline.SetResizeCorner(preview.X + preview.Width - panel.X);
         double label = ReplayTimelineLabelColumnWidth(panel.Width);
-        if (replay) BuildRmlReplayTimeline(panel.Width, height, label);
-        else if (section == DirectorWorkspaceSection.Paths) BuildRmlPathTimeline(panel.Width, height, label);
-        rmlTimeline.End();
-        rmlTimeline.SetInputEnabled(!layout.NavigationMode);
-        UpdateRmlTimelinePlayhead();
-        if (IsOpened()) rmlTimeline.OpenTimeline();
+        if (replay) BuildImGuiReplayTimeline(panel.Width, height - TimelineFooterHeight, label);
+        else if (section == DirectorWorkspaceSection.Paths) BuildImGuiPathTimeline(panel.Width, height - TimelineFooterHeight, label);
+        imGuiTimeline.End();
+        imGuiTimeline.SetInputEnabled(!layout.NavigationMode);
+        UpdateImGuiTimelinePlayhead();
+        if (IsOpened()) imGuiTimeline.OpenTimeline();
     }
 
-    private void RmlTimelineWheel(int x, int y, float delta, bool ctrl)
+    private void ImGuiTimelineWheel(int x, int y, float delta, bool ctrl)
     {
         if (delta == 0 || layout.NavigationMode) return;
         int direction = Math.Sign(delta);
@@ -81,17 +83,17 @@ internal sealed partial class DirectorWorkspaceHud
                 else ScrollReplayTimeline(-direction * ReplayTimelineLabelTickStep * 2d);
             }
         }
-        ComposeRmlTimeline();
+        ComposeImGuiTimeline();
     }
 
-    private void RmlTimelineMouseDown(MouseEvent args)
+    private void ImGuiTimelineMouseDown(MouseEvent args)
     {
         if (TryResizeTimelineRow(args)) return;
-        if (args.Button == Vintagestory.API.Common.EnumMouseButton.Left && TryOpenRmlTimelapseInterval(args.X, args.Y)) return;
+        if (args.Button == Vintagestory.API.Common.EnumMouseButton.Left && TryOpenImGuiTimelapseInterval(args.X, args.Y)) return;
         OnMouseDown(args);
     }
 
-    private bool TryOpenRmlTimelapseInterval(int x, int y)
+    private bool TryOpenImGuiTimelapseInterval(int x, int y)
     {
         if (section != DirectorWorkspaceSection.Replay || !ReplayTimelineInteractionContains(x, y)
             || ReplayTimelineElementTrackAt(y) is not { TrackType: DirectorReplayElementTrackType.Timelapse } track) return false;
@@ -113,9 +115,9 @@ internal sealed partial class DirectorWorkspaceHud
         return false;
     }
 
-    private void UpdateRmlTimelinePlayhead()
+    private void UpdateImGuiTimelinePlayhead()
     {
-        if (rmlTimeline is null || section is not (DirectorWorkspaceSection.Paths or DirectorWorkspaceSection.Replay)) return;
+        if (imGuiTimeline is null || section is not (DirectorWorkspaceSection.Paths or DirectorWorkspaceSection.Replay)) return;
         var panel = layout.Panel("timeline");
         bool replay = section == DirectorWorkspaceSection.Replay;
         double time = replay ? (scrubbingReplay ? previewReplayTime : owner.ReplayTimeSeconds)
@@ -123,7 +125,7 @@ internal sealed partial class DirectorWorkspaceHud
         double label = ReplayTimelineLabelColumnWidth(panel.Width);
         double X(double seconds) => label + (seconds * ReplayTimelineTicksPerSecond - (replay ? replayTimelineScrollTicks : pathTimelineScrollTicks))
             * (replay ? ReplayTimelinePixelsPerTick : PathTimelinePixelsPerTick);
-        rmlTimeline.Playhead(X(time), label, panel.Width, panel.Height - 14);
+        imGuiTimeline.Playhead(X(time), label, panel.Width, panel.Height - 4);
         double target = replay ? replayKeyframeDragTime : pathTimelineDragTime;
         double original = double.NaN;
         if (replay && double.IsFinite(target))
@@ -153,15 +155,15 @@ internal sealed partial class DirectorWorkspaceHud
             else if (pathTimelineDragKind == PathTimelineDragKind.Element)
                 original = before.ElementKeyframes.FirstOrDefault(k => k.Id == pathTimelineElementDragId)?.TimeSeconds ?? double.NaN;
         }
-        string text = ReplayTimelineTickAt(double.IsFinite(target) ? target : time) + " " + Lang.Get("vsdirector:creation-unit-frames");
-        rmlTimeline.CursorFeedback(text, double.IsFinite(target) ? X(target) : double.NaN,
+        string text = DirectorTimelineCursor.TimeLabel(double.IsFinite(target) ? target : time, (int)ReplayTimelineTicksPerSecond);
+        imGuiTimeline.CursorFeedback(text, double.IsFinite(target) ? X(target) : double.NaN,
             double.IsFinite(original) ? X(original) : double.NaN);
     }
 
-    private void RmlTimelineRuler(double width, double label, int duration, double scroll,
+    private void ImGuiTimelineRuler(double width, double label, int duration, double scroll,
         double pixels, int minor, int major)
     {
-        var view = rmlTimeline!;
+        var view = imGuiTimeline!;
         view.Shape("ruler", "timeline-ruler", label, 0, width - label, ReplayTimelineRulerHeight);
         view.Shape("labels", "timeline-label-bg", 0, 0, label, ReplayTimelineRulerHeight);
         view.Shape("ruler-baseline", "timeline-tick major", label, 35, width - label, 1);
@@ -177,9 +179,9 @@ internal sealed partial class DirectorWorkspaceHud
         }
     }
 
-    private void RmlTimelineTransport(bool replay)
+    private void ImGuiTimelineTransport(bool replay)
     {
-        var view = rmlTimeline!;
+        var view = imGuiTimeline!;
         void Button(string id, int index, string caption, string icon, Func<bool> click, bool enabled, string tone = "")
             => view.Button(id, 10 + index * 30, 3, 28,
                 Lang.Get("vsdirector:" + caption, FormatReplayTransportSpeed(owner.ReplayBasePlaybackSpeed)), icon, () => click(), enabled, tone);
@@ -211,34 +213,40 @@ internal sealed partial class DirectorWorkspaceHud
         }
     }
 
-    private void RmlTimelineRow(string id, int index, double y, double width, double label, double rowHeight, string name,
-        string icon, bool selected, bool visible, Func<bool> options, Func<bool> toggle, Func<bool> add)
+    private void ImGuiTimelineRow(string id, int index, double y, double width, double label, double rowHeight, string name,
+        string icon, bool selected, bool visible, Func<bool> options, Func<bool> toggle, Func<bool> add, bool? expanded = null)
     {
-        var view = rmlTimeline!;
+        var view = imGuiTimeline!;
         view.Shape("row-" + id, "timeline-row" + (selected ? " selected" : index % 2 == 1 ? " alternate" : ""),
             0, y, width, rowHeight);
+        view.PushClip(0, 0, label, timelineLabelsBottom);
         // The grip remains on the input surface so the existing reorder gesture owns pointer capture.
         double center = Math.Max(20, rowHeight * .5);
         view.Shape("grip-" + id, "timeline-track-icon", 12, y + center - 13, 24, 26, icon: "grip-vertical");
-        view.Shape("icon-" + id, "timeline-track-icon", 36, y + center - 13, 24, 26, icon: icon);
+        if (expanded.HasValue)
+            view.Button("expand-" + id, 36, y + center - 14, 24, Lang.Get("vsdirector:replay-preset-group-expand"),
+                expanded.Value ? "chevron-down" : "chevron-right", () => add());
+        else view.Shape("icon-" + id, "timeline-track-icon", 36, y + center - 13, 24, 26, icon: icon);
         double addX = Math.Max(190, label - ReplayTimelineLabelColumnExpansion - 30);
         view.Shape("name-" + id, "timeline-track-name", 60, y + center - 13, Math.Max(26, addX - 120), 26, name);
         view.Button("options-" + id, addX - 56, y + center - 14, 28, Lang.Get("vsdirector:replay-element-track-options"), "menu-2", () => options());
         view.Button("visible-" + id, addX - 28, y + center - 14, 28, Lang.Get(visible ? "vsdirector:replay-viewport-hide" : "vsdirector:replay-viewport-show"),
             visible ? "eye" : "eye-off", () => toggle());
-        view.Button("add-" + id, addX, y + center - 14, 28, Lang.Get("vsdirector:replay-element-keyframe-add"), "plus", () => add());
+        view.Button("add-" + id, addX, y + center - 14, 28, Lang.Get(expanded.HasValue ? "vsdirector:replay-preset-group-expand" : "vsdirector:replay-element-keyframe-add"),
+            expanded.HasValue ? (expanded.Value ? "chevron-up" : "chevron-down") : "plus", () => add());
+        view.PopClip();
     }
 
-    private void RmlTimelineKey(string id, double time, double rowY, double label, double width,
+    private void ImGuiTimelineKey(string id, double time, double rowY, double label, double width,
         double scroll, double pixels, bool selected, string role = "", string icon = "square-rotated-filled", double rowHeight = 40)
     {
         double x = label + (time * ReplayTimelineTicksPerSecond - scroll) * pixels;
         if (x < label || x > width) return;
-        rmlTimeline!.Shape("key-" + id, "timeline-key " + role + (icon == "square-rotated-filled" ? " dot" : "")
+        imGuiTimeline!.Shape("key-" + id, "timeline-key " + role + (icon == "square-rotated-filled" ? " dot" : "")
             + (selected ? " selected" : ""), x - 12, rowY + rowHeight / 2 - 12, 24, 24, icon: icon);
     }
 
-    private void RmlTimelineReorder(int index, int first, int visible, double width)
+    private void ImGuiTimelineReorder(int index, int first, int visible, double width)
     {
         bool replay = section == DirectorWorkspaceSection.Replay;
         var rows = replay ? ReplayRows() : PathRows();
@@ -250,7 +258,7 @@ internal sealed partial class DirectorWorkspaceHud
         }
         double y = (replay ? ReplayTimelineHeaderHeight : PathTimelineHeaderHeight) + rows.Top(index) - rows.Top(first);
         if (index >= first && y < layout.Panel("timeline").Height - 14)
-            rmlTimeline!.Shape("reorder", "timeline-reorder", 0, y - 1, width, 2);
+            imGuiTimeline!.Shape("reorder", "timeline-reorder", 0, y - 1, width, 2);
         if (resizingTimelineTrack != Guid.Empty)
         {
             bool resizingVisibleRow = replay
@@ -259,104 +267,165 @@ internal sealed partial class DirectorWorkspaceHud
                 : pathEdit is not null && index >= 0 && index < pathEdit.ElementTracks.Count
                     && pathEdit.ElementTracks[index].Id == resizingTimelineTrack;
             if (resizingVisibleRow)
-                rmlTimeline!.Shape("row-resize-line", "timeline-reorder", 0, y + rows.Height(index) - 1, width, 2,
+                imGuiTimeline!.Shape("row-resize-line", "timeline-reorder", 0, y + rows.Height(index) - 1, width, 2,
                     title: Lang.Get("vsdirector:timeline-resize-row"));
         }
     }
 
-    private void BuildRmlPathTimeline(double width, double height, double label)
+    private void DrawTimelineFooter(double width, double y, double label, bool replay)
     {
+        var view = imGuiTimeline!;
+        view.Shape("footer", "timeline-label-bg", 0, y, label, TimelineFooterHeight);
+        view.BlockInput(0, y, label, TimelineFooterHeight + 4);
+        if (!replay)
+        {
+            view.Button("pathAddElement", 8, y + 4, 120, Lang.Get("vsdirector:replay-element-add"), "", () => OpenPathElementMenu());
+            return;
+        }
+        view.Button("replayAddElement", 8, y + 4, 120, Lang.Get("vsdirector:replay-element-add"), "", () => OpenReplayElementMenu(), owner.IsReplayPlaying);
+        var timeline = CurrentReplayViewportTimeline();
+        var options = new List<(string, string)> {
+            ("scene-command-new", Lang.Get("vsdirector:replay-scene-new")),
+            ("scene-command-rename", Lang.Get("vsdirector:replay-scene-rename")),
+            ("scene-command-delete", Lang.Get("vsdirector:replay-scene-delete")) };
+        options.AddRange(timeline.Scenes.Select(s => (s.Id.ToString("D"), s.Name)));
+        view.Select("replaySceneSelector", 136, y + 4, Math.Max(34, label - 144), timeline.ActiveSceneId.ToString("D"), options,
+            value => OnReplaySceneMenuChanged(value, true));
+    }
+
+    private void BuildImGuiPathTimeline(double width, double height, double label)
+    {
+        timelineLabelsBottom = height;
         int duration = PathTimelineDurationTicks();
         double pixels = PathTimelinePixelsPerTick;
         pathTimelineScrollTicks = Math.Clamp(pathTimelineScrollTicks, 0, Math.Max(0, duration - (width - label) / pixels));
-        RmlTimelineRuler(width, label, duration, pathTimelineScrollTicks, pixels, PathTimelineMinorTickStep, PathTimelineLabelTickStep);
-        RmlTimelineTransport(false);
+        ImGuiTimelineRuler(width, label, duration, pathTimelineScrollTicks, pixels, PathTimelineMinorTickStep, PathTimelineLabelTickStep);
+        ImGuiTimelineTransport(false);
         if (pathEdit is null) return;
         DirectorPathElementTimeline.Normalize(pathEdit);
         var tracks = pathEdit.ElementTracks;
-        var rows = new DirectorTimelineRows(tracks.Select(t => TrackHeight(t.Id)).Append(40));
+        var rows = new DirectorTimelineRows(tracks.Select(t => TrackHeight(t.Id)));
         int visible = rows.Count;
         pathTimelineFirstVisibleTrack = Math.Clamp(pathTimelineFirstVisibleTrack, 0, rows.MaxFirst(height - PathTimelineHeaderHeight));
+        imGuiTimeline!.PushClip(0, PathTimelineHeaderHeight, width, Math.Max(0, height + TimelineFooterHeight - PathTimelineHeaderHeight));
         for (int row = 0; row < visible; row++)
         {
             int index = pathTimelineFirstVisibleTrack + row;
             double y = PathTimelineHeaderHeight + rows.Top(index) - rows.Top(pathTimelineFirstVisibleTrack);
-            if (y >= height) break;
-            if (index > tracks.Count) break;
-            if (index == tracks.Count)
-            {
-                rmlTimeline!.Button("pathAddElement", 8, y + 1, 88, Lang.Get("vsdirector:replay-element-add"), "", () => OpenPathElementMenu());
-                break;
-            }
+            if (y >= height + TimelineFooterHeight) break;
+            if (index >= tracks.Count) break;
             var track = tracks[index]; string id = track.Id.ToString("N");
-            RmlTimelineRow(id, index, y, width, label, TrackHeight(track.Id), track.Name.Length == 0 ? PathElementTrackName(track.TrackType) : track.Name,
+            ImGuiTimelineRow(id, index, y, width, label, TrackHeight(track.Id), track.Name.Length == 0 ? PathElementTrackName(track.TrackType) : track.Name,
                 TimelineTrackIcon(track.TrackType.ToString()), track.Id == selectedPathElementTrackId, PathTrackVisible(track),
                 () => OpenPathTrackEditor(track.Id), () => TogglePathElementTrack(track.Id), () => AddPathKeyframeForTrack(track.Id));
             if (track.TrackType == DirectorPathElementTrackType.CameraPath)
             {
                 for (int i = 0; i < pathEdit.Keyframes.Count; i++)
-                    RmlTimelineKey(id + "-" + i, pathTimelineDragKind == PathTimelineDragKind.Camera && i == pathTimelineCameraDragIndex
+                    ImGuiTimelineKey(id + "-" + i, pathTimelineDragKind == PathTimelineDragKind.Camera && i == pathTimelineCameraDragIndex
                         ? pathTimelineDragTime : pathEdit.Keyframes[i].TimeSeconds, y, label, width, pathTimelineScrollTicks, pixels, selectedPathKeyframes.Contains(i), rowHeight: TrackHeight(track.Id));
             }
             else foreach (var frame in pathEdit.ElementKeyframes.Where(f => f.TrackId == track.Id))
-                RmlTimelineKey(frame.Id.ToString("N"), pathTimelineDragKind == PathTimelineDragKind.Element && frame.Id == pathTimelineElementDragId
+                ImGuiTimelineKey(frame.Id.ToString("N"), pathTimelineDragKind == PathTimelineDragKind.Element && frame.Id == pathTimelineElementDragId
                     ? pathTimelineDragTime : frame.TimeSeconds, y, label, width, pathTimelineScrollTicks, pixels, frame.Id == selectedPathElementKeyframeId,
                     icon: TimelineKeyIcon(frame.TrackType.ToString()), rowHeight: TrackHeight(track.Id));
         }
         if (pathElementTrackReordering || resizingTimelineTrack != Guid.Empty)
-            RmlTimelineReorder(pathElementTrackReordering ? pathElementTrackReorderIndex : pathTimelineFirstVisibleTrack,
+            ImGuiTimelineReorder(pathElementTrackReordering ? pathElementTrackReorderIndex : pathTimelineFirstVisibleTrack,
                 pathTimelineFirstVisibleTrack, visible, width);
+        imGuiTimeline!.PopClip();
+        DrawTimelineFooter(width, height, label, false);
     }
 
-    private void BuildRmlReplayTimeline(double width, double height, double label)
+    /// <summary>
+    /// When a replay is opened and does not fit at the current zoom, start with the whole
+    /// recording in view. Runs once per opened replay, so later zooming is kept.
+    /// </summary>
+    private void AutoFitOpenedReplay(double contentWidth, int durationTicks)
     {
+        Guid replayId = owner.ActiveReplayId;
+        if (replayId == replayTimelineAutoFitReplayId
+            || replayId == Guid.Empty
+            || !owner.IsReplayPlaying
+            || owner.ReplayDurationSeconds <= 0d
+            || contentWidth <= 1d)
+        {
+            return;
+        }
+        replayTimelineAutoFitReplayId = replayId;
+        if (durationTicks * ReplayTimelinePixelsPerTick > contentWidth)
+        {
+            replayTimelineFitPixelsPerTick = contentWidth / Math.Max(1, durationTicks);
+            replayTimelineScrollTicks = 0d;
+        }
+    }
+
+    private void BuildImGuiReplayTimeline(double width, double height, double label)
+    {
+        timelineLabelsBottom = height;
         var timeline = CurrentReplayViewportTimeline();
-        var tracks = timeline.Tracks.Where(t => t.TrackType != DirectorReplayElementTrackType.Marker).ToList();
-        double pixels = ReplayTimelinePixelsPerTick;
+        var tracks = timeline.VisibleTracks(expandedReplayPresetGroups).ToList();
         int duration = ReplayTimelineDurationTicks();
+        AutoFitOpenedReplay(width - label, duration);
+        double pixels = ReplayTimelinePixelsPerTick;
         replayTimelineScrollTicks = Math.Clamp(replayTimelineScrollTicks, 0, Math.Max(0, duration - (width - label) / pixels));
         double X(double seconds) => label + (seconds * ReplayTimelineTicksPerSecond - replayTimelineScrollTicks) * pixels;
         double Time(DirectorReplayElementKeyframe frame) => replayAuxiliaryKeyframeDragKind == ReplayAuxiliaryKeyframeDragKind.Element
             && frame.Id == replayAuxiliaryKeyframeDragId ? replayKeyframeDragTime : frame.TimeSeconds;
-        RmlTimelineRuler(width, label, duration, replayTimelineScrollTicks, pixels, ReplayTimelineMinorTickStep, ReplayTimelineLabelTickStep);
-        RmlTimelineTransport(true);
+        ImGuiTimelineRuler(width, label, duration, replayTimelineScrollTicks, pixels, ReplayTimelineMinorTickStep, ReplayTimelineLabelTickStep);
+        ImGuiTimelineTransport(true);
         var (start, end) = CurrentReplayExportRange();
         double left = Math.Clamp(X(start), label, width), right = Math.Clamp(X(end), label, width);
-        if (right > left) rmlTimeline!.Shape("export-range", "timeline-export", left, 0, right - left, ReplayTimelineRulerHeight - 1);
-        var rows = new DirectorTimelineRows(tracks.Select(t => TrackHeight(t.Id)).Append(ReplayTimelineTrackHeight));
+        if (right > left) imGuiTimeline!.Shape("export-range", "timeline-export", left, 0, right - left, ReplayTimelineRulerHeight - 1);
+        var rows = new DirectorTimelineRows(tracks.Select(t => TrackHeight(t.Id)));
         int visible = rows.Count;
         replayTimelineFirstVisibleTrack = Math.Clamp(replayTimelineFirstVisibleTrack, 0, rows.MaxFirst(height - ReplayTimelineHeaderHeight));
         RequestWaveforms(timeline, tracks.Skip(replayTimelineFirstVisibleTrack)
                 .TakeWhile(t => rows.Top(tracks.IndexOf(t)) - rows.Top(replayTimelineFirstVisibleTrack) < height - ReplayTimelineHeaderHeight),
             replayTimelineScrollTicks / ReplayTimelineTicksPerSecond,
             (replayTimelineScrollTicks + (width - label) / pixels) / ReplayTimelineTicksPerSecond, width - label);
+        imGuiTimeline!.PushClip(0, ReplayTimelineHeaderHeight, width, Math.Max(0, height + TimelineFooterHeight - ReplayTimelineHeaderHeight));
         for (int row = 0; row < visible; row++)
         {
             int index = replayTimelineFirstVisibleTrack + row;
             double y = ReplayTimelineHeaderHeight + rows.Top(index) - rows.Top(replayTimelineFirstVisibleTrack);
             double rowHeight = rows.Height(index);
-            if (y >= height) break;
-            if (index > tracks.Count) break;
-            if (index == tracks.Count)
-            {
-                rmlTimeline!.Button("replayAddElement", 8, y + 1, 88, Lang.Get("vsdirector:replay-element-add"), "", () => OpenReplayElementMenu(), owner.IsReplayPlaying);
-                var options = new List<(string, string)> {
-                    ("scene-command-new", Lang.Get("vsdirector:replay-scene-new")),
-                    ("scene-command-rename", Lang.Get("vsdirector:replay-scene-rename")),
-                    ("scene-command-delete", Lang.Get("vsdirector:replay-scene-delete")) };
-                options.AddRange(timeline.Scenes.Select(s => (s.Id.ToString("D"), s.Name)));
-                rmlTimeline.Select("replaySceneSelector", 102, y + 1, Math.Max(34, label - 110), timeline.ActiveSceneId.ToString("D"), options,
-                    value => OnReplaySceneMenuChanged(value, true));
-                break;
-            }
+            if (y >= height + TimelineFooterHeight) break;
+            if (index >= tracks.Count) break;
             var track = tracks[index]; string id = track.Id.ToString("N");
-            RmlTimelineRow(id, index, y, width, label, rowHeight, track.Name.Length == 0 ? ReplayTimelineElementTrackName(ReplayTimelineElementKindFor(track.TrackType)) : track.Name,
-                TimelineTrackIcon(track.TrackType.ToString()), IsReplayTimelineElementTrackSelected(track), track.Enabled,
-                () => OpenReplayTrackEditor(track.Id), () => ToggleReplayElementTrack(track.Id), () => AddReplayKeyframeForTrack(track.Id));
+            bool headGroup = track.TrackType == DirectorReplayElementTrackType.PresetGroup
+                && timeline.Tracks.Any(t => t.ParentGroupId == track.Id && t.TrackType == DirectorReplayElementTrackType.HeadMotion);
+            string trackName = track.Name.Length > 0 ? track.Name : ReplayTimelineElementTrackName(
+                headGroup ? ReplayTimelineElementKind.HeadMotion : ReplayTimelineElementKindFor(track.TrackType));
+            ImGuiTimelineRow(id, index, y, width, label, rowHeight, (track.ParentGroupId == Guid.Empty ? "" : "    ") + trackName,
+                TimelineTrackIcon(track.TrackType.ToString()), IsReplayTimelineElementTrackSelected(track), timeline.IsTrackEnabled(track),
+                () => OpenReplayTrackEditor(track.Id), () => ToggleReplayElementTrack(track.Id), () => AddReplayKeyframeForTrack(track.Id),
+                track.TrackType == DirectorReplayElementTrackType.PresetGroup ? expandedReplayPresetGroups.Contains(track.Id) : null);
+            if (track.TrackType == DirectorReplayElementTrackType.PresetGroup)
+            {
+                var children = timeline.TrackFamily(track.Id);
+                var frames = timeline.ElementKeyframes.Where(f => children.Contains(f.TrackId)).ToList();
+                var clips = timeline.Clips.Where(c => children.Contains(c.TrackId)).ToList();
+                var starts = frames.Select(f => f.TimeSeconds).Concat(clips.Select(c => c.TimelineStartSeconds)).ToList();
+                var ends = frames.Select(f => f.TimeSeconds + (f.TrackType == DirectorReplayElementTrackType.Title ? f.TitleDurationSeconds : f.HeadMotion?.Duration ?? 0))
+                    .Concat(clips.Select(c => c.TimelineStartSeconds + (c.SourceType == DirectorReplayViewportSourceType.StaticCamera ? 0 : c.DurationSeconds))).ToList();
+                if (starts.Count > 0)
+                {
+                    left = Math.Max(label, X(starts.Min()));
+                    right = Math.Min(width, X(Math.Max(starts.Min() + 1 / ReplayTimelineTicksPerSecond, ends.Max())));
+                    if (right > left)
+                    {
+                        imGuiTimeline!.Shape("group-span-" + id, "timeline-interval", left, y + rowHeight / 2 - 10, right - left, 20);
+                        if (right - left > 80)
+                            imGuiTimeline.Shape("group-count-" + id, "timeline-interval-label", left + 6, y + rowHeight / 2 - 10,
+                                right - left - 12, 20, Lang.Get("vsdirector:replay-preset-group-count", children.Count - 1));
+                    }
+                }
+                continue;
+            }
             if (track.TrackType == DirectorReplayElementTrackType.Camera)
             {
                 foreach (var clip in timeline.Clips.Where(c => c.TrackId == track.Id && c.SourceType == DirectorReplayViewportSourceType.StaticCamera))
-                    RmlTimelineKey(clip.Id.ToString("N"), clip.TimelineStartSeconds, y, label, width, replayTimelineScrollTicks, pixels, clip.Id == selectedReplayViewportClipId, rowHeight: rowHeight);
+                    ImGuiTimelineKey(clip.Id.ToString("N"), clip.TimelineStartSeconds, y, label, width, replayTimelineScrollTicks, pixels, clip.Id == selectedReplayViewportClipId, rowHeight: rowHeight);
                 continue;
             }
             if (track.TrackType == DirectorReplayElementTrackType.Timelapse)
@@ -367,42 +436,53 @@ internal sealed partial class DirectorWorkspaceHud
                     if (right <= left) continue;
                     string pairId = pair.Start.Id.ToString("N");
                     bool selected = pair.Start.Id == selectedReplayElementKeyframeId || pair.End.Id == selectedReplayElementKeyframeId;
-                    rmlTimeline!.Shape("interval-" + pairId, "timeline-interval" + (selected ? " selected" : ""), left, y + rowHeight / 2 - 12, right - left, 24);
+                    imGuiTimeline!.Shape("interval-" + pairId, "timeline-interval" + (selected ? " selected" : ""), left, y + rowHeight / 2 - 12, right - left, 24);
                     double seconds = pair.Start.TimelapseDurationSeconds > 0 ? pair.Start.TimelapseDurationSeconds
                         : pair.End.TimelapseDurationSeconds > 0 ? pair.End.TimelapseDurationSeconds : track.TimelapseDurationSeconds;
                     if (seconds <= 0) seconds = pair.End.TimelapseTick > pair.Start.TimelapseTick
                         ? (pair.End.TimelapseTick - pair.Start.TimelapseTick) / ReplayTimelineTicksPerSecond : Math.Max(0, pair.End.TimeSeconds - pair.Start.TimeSeconds);
                     if (right - left >= 64)
-                        rmlTimeline.Shape("interval-label-" + pairId, "timeline-interval-label", left + 10, y + rowHeight / 2 - 10, right - left - 20, 20,
+                        imGuiTimeline.Shape("interval-label-" + pairId, "timeline-interval-label", left + 10, y + rowHeight / 2 - 10, right - left - 20, 20,
                             seconds.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "s");
                 }
             foreach (var frame in timeline.ElementKeyframes.Where(f => f.TrackId == track.Id))
             {
+                if (track.TrackType == DirectorReplayElementTrackType.HeadMotion && frame.HeadMotion is { Duration: > 0 } motion)
+                {
+                    double motionLeft = Math.Max(label, X(frame.TimeSeconds));
+                    double motionRight = Math.Min(width, X(frame.TimeSeconds + motion.Duration));
+                    if (motionRight > motionLeft)
+                        imGuiTimeline!.Shape("head-motion-" + frame.Id.ToString("N"), "timeline-interval", motionLeft,
+                            y + rowHeight / 2 - 8, motionRight - motionLeft, 16);
+                }
                 if (track.TrackType == DirectorReplayElementTrackType.Timelapse)
                 {
                     double edgeX = X(Time(frame));
                     if (edgeX >= label && edgeX <= width)
-                        rmlTimeline!.Shape("interval-edge-" + frame.Id.ToString("N"), "timeline-interval-edge", edgeX - 1.5, y + rowHeight / 2 - 12, 3, 24);
+                        imGuiTimeline!.Shape("interval-edge-" + frame.Id.ToString("N"), "timeline-interval-edge", edgeX - 1.5, y + rowHeight / 2 - 12, 3, 24);
                     continue;
                 }
                 string role = track.TrackType == DirectorReplayElementTrackType.Timelapse ? frame.TimelapseRole.ToString().ToLowerInvariant()
                     : track.TrackType == DirectorReplayElementTrackType.FollowEntity ? frame.FollowEntityRole.ToString().ToLowerInvariant() : "";
-                RmlTimelineKey(frame.Id.ToString("N"), Time(frame), y, label, width, replayTimelineScrollTicks, pixels, frame.Id == selectedReplayElementKeyframeId, role,
+                ImGuiTimelineKey(frame.Id.ToString("N"), Time(frame), y, label, width, replayTimelineScrollTicks, pixels, frame.Id == selectedReplayElementKeyframeId, role,
                     TimelineKeyIcon(frame.TrackType.ToString(), frame.Frozen, frame.TimelapseRole == DirectorReplayTimelapseKeyframeRole.End), rowHeight);
             }
             if (track.TrackType == DirectorReplayElementTrackType.VoiceAudio)
                 DrawVoiceWaveform(timeline, track, y, rowHeight, label, width);
         }
         if (replayElementTrackReordering || resizingTimelineTrack != Guid.Empty)
-            RmlTimelineReorder(replayElementTrackReordering ? replayElementTrackReorderIndex : replayTimelineFirstVisibleTrack,
+            ImGuiTimelineReorder(replayElementTrackReordering ? replayElementTrackReorderIndex : replayTimelineFirstVisibleTrack,
                 replayTimelineFirstVisibleTrack, visible, width);
+        imGuiTimeline!.PopClip();
+        DrawTimelineFooter(width, height, label, true);
     }
 
     private static string TimelineTrackIcon(string type) => type switch
     {
         "Camera" or "CameraPath" => "camera", "Marker" => "bookmark", "Speed" => "gauge", "CameraOrbit" => "rotate-360",
-        "TrackEntity" or "LookAt" => "focus-2", "FollowEntity" => "walk", "CameraShake" => "camera-rotate", "Fov" => "eye",
+        "TrackEntity" or "LookAt" => "focus-2", "FollowEntity" => "walk", "CameraShake" => "camera-rotate", "HeadMotion" => "eye", "Fov" => "eye",
         "Timelapse" => "hourglass", "TimeOfDay" => "clock", "Freeze" => "snowflake", "BlockOverride" => "cube",
+        "Weather" => "cloud", "Sky" => "cloud", "Composition" => "layout-grid", "PresetGroup" => "folder",
         "VoiceAudio" or "Audio" => "volume", "Roll" => "rotate", "ColorGrade" => "palette", "Title" => "typography", _ => "menu-2"
     };
 

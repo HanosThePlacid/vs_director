@@ -9,8 +9,8 @@ namespace VSDirector.Gui;
 
 /// <summary>
 /// One-click replay element presets. A preset writes ordinary element tracks, keyframes,
-/// camera keyframes, markers or scene visuals at the playhead, so everything it creates
-/// stays editable afterwards. The catalog lives in ReplayPresets.Catalog.cs, the
+/// camera keyframes, markers and visual elements in a single group at the playhead.
+/// Everything it creates stays editable afterwards. The catalog lives in ReplayPresets.Catalog.cs, the
 /// recording-analysis presets in ReplayPresets.Smart.cs and the browser in
 /// ReplayPresetBrowser.cs.
 /// </summary>
@@ -71,6 +71,8 @@ internal sealed partial class DirectorWorkspaceHud
         double PlayerYaw,
         DirectorReplayDocument? Document)
     {
+        internal Guid GroupId { get; set; }
+        internal List<DirectorReplayMarker> AddedMarkers { get; } = new();
         /// <summary>Horizontal forward of the current camera.</summary>
         internal (double X, double Z) Forward
             => (-Math.Sin(Pose.Yaw * Math.PI / 180d), -Math.Cos(Pose.Yaw * Math.PI / 180d));
@@ -165,7 +167,7 @@ internal sealed partial class DirectorWorkspaceHud
         Guid? select;
         try
         {
-            select = preset.Apply(context);
+            select = ApplyPresetElements(preset, context);
         }
         catch (Exception exception)
         {
@@ -173,11 +175,11 @@ internal sealed partial class DirectorWorkspaceHud
             capi.ShowChatMessage(Lang.Get("vsdirector:replay-preset-failed", preset.Name));
             return true;
         }
-        presetUsage.RecordUse(preset.Id);
         if (!CommitReplayViewportTimeline(timeline))
         {
             return true;
         }
+        presetUsage.RecordUse(preset.Id);
         if (select is Guid trackId && trackId != Guid.Empty)
         {
             return SelectReplayTimelineElementTrack(trackId);
@@ -185,6 +187,48 @@ internal sealed partial class DirectorWorkspaceHud
         ComposeInspector();
         ComposeTimeline();
         return true;
+    }
+
+    private static Guid? ApplyPresetElements(ReplayPreset preset, ReplayPresetContext context)
+    {
+        var group = new DirectorReplayElementTrack
+        {
+            TrackType = DirectorReplayElementTrackType.PresetGroup,
+            Name = PresetText(preset.Id, string.Empty, preset.Name)
+        };
+        context.GroupId = group.Id;
+        context.Timeline.Tracks.Add(group);
+        preset.Apply(context);
+        if (context.AddedMarkers.Count > 0)
+        {
+            var markers = PresetSharedTrack(context, DirectorReplayElementTrackType.Marker);
+            foreach (var marker in context.AddedMarkers)
+                AddPresetKeyframe(context, markers, new DirectorReplayElementKeyframe
+                {
+                    TimeSeconds = marker.TimeSeconds, Text = marker.Label, InterpolationToNext = IHold
+                });
+            context.AddedMarkers.Clear();
+        }
+        if (!context.Timeline.Tracks.Any(track => track.ParentGroupId == group.Id))
+        {
+            context.Timeline.Tracks.Remove(group);
+            return null;
+        }
+        return group.Id;
+    }
+
+    private static void VisualPreset(ReplayPresetContext context, DirectorReplayElementTrackType type,
+        double duration, Action<DirectorReplayVisualSettings> configure)
+    {
+        var track = PresetSharedTrack(context, type);
+        var visuals = context.Timeline.Visuals.DeepClone();
+        configure(visuals);
+        AddPresetKeyframe(context, track, new DirectorReplayElementKeyframe
+        {
+            TimeSeconds = context.Start, VisualSettings = visuals, InterpolationToNext = IHold
+        });
+        if (PresetTime(context, duration) > context.Start)
+            EndPresetTrack(context, track, duration);
     }
 
     /// <summary>The block the camera looks at (up to 160 blocks), else 20 blocks ahead.</summary>
@@ -215,17 +259,16 @@ internal sealed partial class DirectorWorkspaceHud
         => ReplayTimelineTickAt(Math.Clamp(c.Start + offset, 0d, c.Duration)) / ReplayTimelineTicksPerSecond;
 
     /// <summary>
-    /// Shake, FOV, speed, freeze, grade and title presets add to the first enabled track
-    /// of their type, so the timeline does not fill with one row per preset.
+    /// Related effects share a child row within this preset instance only.
     /// </summary>
     private static DirectorReplayElementTrack PresetSharedTrack(ReplayPresetContext c,
         DirectorReplayElementTrackType type)
     {
         DirectorReplayElementTrack? track = c.Timeline.Tracks.FirstOrDefault(item =>
-            item.Enabled && item.TrackType == type);
+            item.Enabled && item.TrackType == type && item.ParentGroupId == c.GroupId);
         if (track is null)
         {
-            track = new DirectorReplayElementTrack { TrackType = type };
+            track = new DirectorReplayElementTrack { TrackType = type, ParentGroupId = c.GroupId };
             c.Timeline.Tracks.Add(track);
         }
         return track;
@@ -237,6 +280,7 @@ internal sealed partial class DirectorWorkspaceHud
         var track = new DirectorReplayElementTrack
         {
             TrackType = type,
+            ParentGroupId = c.GroupId,
             Name = PresetText(id, string.Empty, id) + (suffix is null ? string.Empty : " · " + suffix)
         };
         c.Timeline.Tracks.Add(track);
@@ -250,7 +294,8 @@ internal sealed partial class DirectorWorkspaceHud
         keyframe.TrackType = track.TrackType;
         int tick = ReplayTimelineTickAt(keyframe.TimeSeconds);
         c.Timeline.ElementKeyframes.RemoveAll(item =>
-            item.TrackId == track.Id && ReplayTimelineTickAt(item.TimeSeconds) == tick);
+            item.TrackId == track.Id && ReplayTimelineTickAt(item.TimeSeconds) == tick
+            && (track.TrackType != DirectorReplayElementTrackType.FollowEntity || item.FollowEntityRole == keyframe.FollowEntityRole));
         c.Timeline.ElementKeyframes.Add(keyframe);
     }
 
@@ -606,7 +651,7 @@ internal sealed partial class DirectorWorkspaceHud
         {
             TimeSeconds = PresetTime(c, until),
             InterpolationToNext = DirectorReplayElementInterpolation.Hold,
-            Frozen = false
+            Frozen = false, EndsElement = true
         });
         return track.Id;
     }
@@ -745,9 +790,16 @@ internal sealed partial class DirectorWorkspaceHud
         return firstPlayer ?? sources[0];
     }
 
+    /// <summary>Recorded players only: no NPCs, corpses or creatures, and no fallback.</summary>
+    private IReadOnlyList<DirectorReplayActorPathSource> ReplayRealPlayerSources()
+        => owner.ReplayActorPathSources
+            .Where(source => source.IsPlayer)
+            .OrderBy(PlayerLabel, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     private bool OpenReplayPlayerPicker()
     {
-        IReadOnlyList<DirectorReplayActorPathSource> players = ReplayPlayerSources();
+        IReadOnlyList<DirectorReplayActorPathSource> players = ReplayRealPlayerSources();
         if (players.Count == 0)
         {
             capi.ShowChatMessage(Lang.Get("vsdirector:replay-preset-no-player"));
@@ -778,8 +830,8 @@ internal sealed partial class DirectorWorkspaceHud
         return true;
     }
 
-    private void RmlReplayPlayerPicker(DirectorImGuiForm form)
-        => form.ChoiceList(ReplayPlayerSources()
+    private void ImGuiReplayPlayerPicker(DirectorImGuiForm form)
+        => form.ChoiceList(ReplayRealPlayerSources()
             .Select(source =>
             {
                 string key = source.ActorKey;
@@ -789,14 +841,14 @@ internal sealed partial class DirectorWorkspaceHud
             .ToArray());
 
     /// <summary>Player-by-name picker for follow and tracking keyframes.</summary>
-    private void RmlReplayPlayerSelect(DirectorImGuiForm form)
-        => RmlReplayActorSelect(form, "entityActorKey", "entityId", "replay-element-player", allowNone: false);
+    private void ImGuiReplayPlayerSelect(DirectorImGuiForm form)
+        => ImGuiReplayActorSelect(form, "entityActorKey", "entityId", "replay-element-player", allowNone: false);
 
     /// <summary>Second actor for two-shots and over-the-shoulder tracking.</summary>
-    private void RmlReplaySecondaryPlayerSelect(DirectorImGuiForm form)
-        => RmlReplayActorSelect(form, "secondaryActorKey", "secondaryEntityId", "replay-track-secondary", allowNone: true);
+    private void ImGuiReplaySecondaryPlayerSelect(DirectorImGuiForm form)
+        => ImGuiReplayActorSelect(form, "secondaryActorKey", "secondaryEntityId", "replay-track-secondary", allowNone: true);
 
-    private void RmlReplayActorSelect(DirectorImGuiForm form, string keyField, string idField, string label, bool allowNone)
+    private void ImGuiReplayActorSelect(DirectorImGuiForm form, string keyField, string idField, string label, bool allowNone)
     {
         IReadOnlyList<DirectorReplayActorPathSource> players = allowNone
             ? owner.ReplayActorPathSources.OrderByDescending(item => item.IsPlayer).ThenBy(PlayerLabel).ToList()
@@ -816,7 +868,7 @@ internal sealed partial class DirectorWorkspaceHud
             options.Add((current, Lang.Get("vsdirector:replay-element-player-other")));
         }
         options.AddRange(players.Select(player => (player.ActorKey, PlayerLabel(player))));
-        form.Select(RmlLabel(label), current, options, value =>
+        form.Select(ImGuiLabel(label), current, options, value =>
         {
             if (allowNone && string.IsNullOrEmpty(value))
             {

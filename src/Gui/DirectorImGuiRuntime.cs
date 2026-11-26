@@ -12,12 +12,13 @@ using VSImGui.API;
 
 namespace VSDirector.Gui;
 
-/// <summary>Uses the game's default ImGui font and merges editor icons before texture upload.</summary>
+/// <summary>Supplements the game's default ImGui font before texture upload.</summary>
 internal static class DirectorImGuiRuntime
 {
     private static Harmony? initialization;
     private static string iconFontPath = "";
     private static nint iconRanges;
+    private static int fontScopeDepth;
 
     internal static void Initialize(ICoreClientAPI api, Mod mod)
     {
@@ -30,6 +31,7 @@ internal static class DirectorImGuiRuntime
 
         iconFontPath = Path.Combine(((ModContainer)mod).FolderPath, "assets", "vsdirector", "fonts", "tabler", "tabler-icons.ttf");
         if (!File.Exists(iconFontPath)) throw new FileNotFoundException("VS Director icon font is missing", iconFontPath);
+        DirectorImGuiTextFont.Initialize(api);
         initialization = new Harmony("vscn.vsdirector.imgui-initialization");
         InstallFontPatches(initialization);
         InstallBackendPatches(initialization);
@@ -38,7 +40,7 @@ internal static class DirectorImGuiRuntime
     internal static void InstallFontPatches(Harmony harmony)
     {
         // FontSettings rebuilds the shared atlas without calling LoadFonts.
-        // Merge icons on both initial creation and subsequent texture uploads.
+        // Restore text and icons on initial creation and subsequent uploads.
         harmony.Patch(AccessTools.Method(ImGuiType("ImGuiController_OpenTK.ImGuiRenderer"), "RecreateFontDeviceTexture"),
             prefix: new HarmonyMethod(typeof(DirectorImGuiRuntime), nameof(PrepareFontTexture)));
     }
@@ -160,8 +162,10 @@ internal static class DirectorImGuiRuntime
         if (!atlas.IsBuilt() && !atlas.Build()) throw new InvalidOperationException("Game font atlas build failed.");
         var font = CurrentDefaultFont();
         if (font.NativePtr == null) return;
+        bool textAdded = DirectorImGuiTextFont.MergeMissingGlyphs(atlas, font);
         if (DirectorImGuiIcons.HasGlyphs(font))
         {
+            if (textAdded && !atlas.Build()) throw new InvalidOperationException("VS Director font atlas build failed.");
             DirectorImGuiIcons.CenterGlyphs(font);
             return;
         }
@@ -185,7 +189,9 @@ internal static class DirectorImGuiRuntime
         DirectorImGuiIcons.CenterGlyphs(font);
     }
 
-    private static unsafe ImFontPtr CurrentDefaultFont()
+    // Foreground overlays also need the synchronized text font, without changing
+    // the next window's position, viewport or style through UseFont().
+    internal static unsafe ImFontPtr CurrentDefaultFont()
     {
         var io = ImGui.GetIO();
         var fonts = io.Fonts.Fonts;
@@ -208,14 +214,28 @@ internal static class DirectorImGuiRuntime
             ImGui.SetNextWindowPos(ImGui.GetMainViewport().GetCenter(), ImGuiCond.Appearing, new Vector2(.5f));
         }
         var font = CurrentDefaultFont();
+        var io = ImGui.GetIO();
+        float previousScale = io.FontGlobalScale;
         bool pushed = font.NativePtr != null;
-        if (pushed) ImGui.PushFont(font);
-        return new FontScope(pushed, DirectorImGuiTheme.Use());
+        if (pushed)
+        {
+            // PushFont snapshots the base size used by docking tabs, popups and child windows.
+            if (fontScopeDepth++ == 0) io.FontGlobalScale *= DirectorImGuiTheme.Scale;
+            ImGui.PushFont(font);
+        }
+        return new FontScope(pushed, previousScale, DirectorImGuiTheme.Use());
     }
 
-    internal readonly struct FontScope(bool pushed, DirectorImGuiTheme.Scope theme) : IDisposable
+    internal readonly struct FontScope(bool pushed, float previousScale, DirectorImGuiTheme.Scope theme) : IDisposable
     {
-        public void Dispose() { theme.Dispose(); if (pushed) ImGui.PopFont(); }
+        public void Dispose()
+        {
+            theme.Dispose();
+            if (!pushed) return;
+            fontScopeDepth--;
+            ImGui.GetIO().FontGlobalScale = previousScale;
+            ImGui.PopFont();
+        }
     }
 
     internal static void Dispose()
@@ -223,6 +243,7 @@ internal static class DirectorImGuiRuntime
         initialization?.UnpatchAll(initialization.Id);
         initialization = null;
         iconFontPath = "";
+        DirectorImGuiTextFont.Dispose();
         if (iconRanges != 0) Marshal.FreeHGlobal(iconRanges);
         iconRanges = 0;
     }
@@ -247,7 +268,6 @@ internal abstract class DirectorImGuiDialog : ImGuiDialogWindow
         bool keepOpen = true;
         try
         {
-            ImGui.SetWindowFontScale(DirectorImGuiTheme.Scale);
             if (visible) keepOpen = OnDraw();
         }
         finally { ImGui.End(); }
