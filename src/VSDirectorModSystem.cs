@@ -10835,7 +10835,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (!skipModCheck && capi is { } modApi && replay?.Resolve(selector) is { } target
             && DirectorReplayModCheck.Missing(target.Mods, LoadedModEntries(modApi)) is { Count: > 0 } missingMods)
         {
-            AskToOpenReplayWithMissingMods(modApi, target,
+            AskToOpenReplayWithMissingMods(modApi, target, selector,
                 DirectorReplayModCheck.Compare(target.Mods, LoadedModEntries(modApi)).Where(mod => mod.Missing).ToArray(),
                 () => TryPlayReplay(selector, out _, pauseAfterLoad, skipModCheck: true));
             message = Lang.Get("vsdirector:replay-mods-missing-asked", target.Name, missingMods.Count);
@@ -10906,12 +10906,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private void AskToOpenReplayWithMissingMods(
         ICoreClientAPI api,
         DirectorReplayInfo target,
+        string selectorForReload,
         IReadOnlyList<DirectorReplayModEntry> missing,
         Action open)
     {
         replayModsDialog?.Close();
         replayModsDialog?.Dispose();
-        replayModsDialog = new DirectorReplayModsDialog(api, target.Name, missing, open);
+        replayModsDialog = new DirectorReplayModsDialog(api, target.Name, selectorForReload, missing, open);
         replayModsDialog.Open();
     }
 
@@ -12916,6 +12917,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
 
         leavingWorld = false;
+        if (Runtime.DirectorReplayModSwitcher.TakePendingReplay() is { } pendingReplay)
+        {
+            // Back after "Enable mods and reload world": open the replay it was for.
+            capi.Event.RegisterCallback(_dt =>
+            {
+                if (!disposed) TryPlayReplay(pendingReplay, out _);
+            }, 3000);
+        }
         if (replay is not null)
         {
             replay.PlaybackStateChanged -= OnReplayPlaybackStateChanged;
