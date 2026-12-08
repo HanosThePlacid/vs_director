@@ -1520,7 +1520,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
         capi = api;
         DirectorWorkspaceViewportRuntime.HideHudSetting = () => config.HideHudOnCamera;
         microphoneRecorder = new DirectorMicrophoneRecorder(api);
-        microphoneRecorder.FrameCaptured = samples => DirectorReplayRuntime.Manager?.CaptureLocalMicrophoneFrame(samples);
+        microphoneRecorder.FrameCaptured = samples =>
+        {
+            // The fork's own-voice capture already records this microphone into
+            // the live replay; adding the voiceover take too would double the voice.
+            // The voiceover WAV take is still saved.
+            if (aegisVoiceCapture is { MicrophoneOpen: true }) return;
+            DirectorReplayRuntime.Manager?.CaptureLocalMicrophoneFrame(samples);
+        };
         string ffmpegDirectory = Path.Combine(
             api.GetOrCreateDataPath("ModData"),
             "VSDirector",
