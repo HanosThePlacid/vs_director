@@ -64,7 +64,7 @@ internal static class DirectorEscapeMenuComposePatch
         var controls = new DirectorPauseControls(composer, owner, ElementBounds.Fixed(0, 0, 0, 0));
         DirectorEscapeMenuRuntime.Controls = controls;
         controls.AddControls(contentWidth, MenuControlHeight, MenuRowPitch, ToggleRecording, ToggleReplayPause,
-            ExitReplay, ToggleOffscreenRendering, CreateCamera, StartFreeCamera);
+            ExitReplay, ToggleOffscreenRendering, CreateCamera, StartFreeCamera, OpenSettings);
         composer.AddInteractiveElement(controls, "controls");
         composer.EndChildElements().Compose(false);
         dialog.Composers[SideWindowKey] = composer;
@@ -104,6 +104,12 @@ internal static class DirectorEscapeMenuComposePatch
         DirectorEscapeMenuRuntime.Owner?.StopReplay();
         return true;
     }
+    private static bool OpenSettings(GuiComposer composer)
+    {
+        DirectorEscapeMenuRuntime.Owner?.OpenSettingsFromEscapeMenu();
+        return true;
+    }
+
     private static bool StartFreeCamera(GuiComposer composer)
     {
         if (DirectorEscapeMenuRuntime.Owner?.TryStartEscapeMenuFreeCamera(out _) == true) CloseEscapeMenu(composer);

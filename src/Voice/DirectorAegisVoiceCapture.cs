@@ -289,8 +289,14 @@ internal sealed class DirectorAegisVoiceCapture : IDisposable
 
         bool transmitting = IsLocalPlayerTransmitting();
         EntityPlayer? self = capi.World.Player?.Entity;
+        long nowMs = capi.World.ElapsedMilliseconds;
         while (available >= MicrophoneFrameSamples)
         {
+            // Stamp by the microphone's own sample clock: this frame began
+            // (its samples + everything still queued behind it) ago. Stamping
+            // every frame with the game-frame time instead jittered them and
+            // left millisecond holes of silence inside words (heard as static).
+            long frameStartMs = nowMs - (long)Math.Round(available * 1000d / MicrophoneSampleRate);
             ALC.CaptureSamples(microphone, microphoneFrame, MicrophoneFrameSamples);
             available -= MicrophoneFrameSamples;
             // Only what other players actually receive: push-to-talk held or voice activity.
@@ -308,7 +314,7 @@ internal sealed class DirectorAegisVoiceCapture : IDisposable
                 microphoneFrame,
                 MicrophoneSampleRate,
                 Spatialization(position),
-                capi.World.ElapsedMilliseconds);
+                Math.Max(1L, frameStartMs));
             if (result == DirectorVoiceSubmitResult.Accepted)
             {
                 MicrophoneBlocksCaptured++;

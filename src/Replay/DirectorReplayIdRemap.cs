@@ -1,6 +1,8 @@
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
+using Vintagestory.API.Util;
+using Vintagestory.GameContent;
 using VSDirector.Data;
 
 namespace VSDirector.Replay;
@@ -204,6 +206,7 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
         tree.FromBytes(reader);
         FixTree(tree);
         FixChiselledBlock(tree);
+        FixSupportBeams(tree);
         using MemoryStream output = new(recorded.Length + 16);
         using BinaryWriter writer = new(output);
         tree.ToBytes(writer);
@@ -383,6 +386,75 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
                 decors[index] = Block(decors[index]);
             }
         }
+    }
+
+    /// <summary>
+    /// Vanilla support beams (BEBehaviorSupportBeam) keep each beam's block
+    /// number inside a protobuf blob under "beams". Left as recorded, the
+    /// number names a different block here (a server's supportbeam-ebony was
+    /// this world's roughhewnfencegate), so beams were drawn as stretched fence
+    /// gates. Beams whose block does not exist here are dropped.
+    /// </summary>
+    private void FixSupportBeams(ITreeAttribute tree)
+    {
+        if (tree["beams"] is not ByteArrayAttribute { value: { Length: > 0 } bytes } attribute)
+        {
+            return;
+        }
+
+        PlacedBeam[]? beams;
+        try
+        {
+            beams = SerializerUtil.Deserialize<PlacedBeam[]>(bytes);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (beams is null || beams.Length == 0)
+        {
+            return;
+        }
+
+        List<PlacedBeam> kept = new(beams.Length);
+        bool changed = false;
+        foreach (PlacedBeam? beam in beams)
+        {
+            if (beam is null)
+            {
+                changed = true;
+                continue;
+            }
+
+            if (!recordedBlocks.TryGetValue(beam.BlockId, out AssetLocation? code)
+                || world.GetBlock(code) is not { IsMissing: false } block)
+            {
+                changed = true;
+                continue;
+            }
+
+            if (block.Id != beam.BlockId)
+            {
+                beam.BlockId = block.Id;
+                changed = true;
+            }
+
+            kept.Add(beam);
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        if (kept.Count == 0)
+        {
+            tree.RemoveAttribute("beams");
+            return;
+        }
+
+        attribute.value = SerializerUtil.Serialize(kept.ToArray());
     }
 
     private static bool IsSoft(string code)

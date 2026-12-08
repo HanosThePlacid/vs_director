@@ -419,6 +419,19 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         }
         session = null;
 
+        if (active.Finalizing && active.AudioRunning)
+        {
+            // The video is complete and only audio is being added. That work
+            // needs neither the replay nor the world, so let it finish instead
+            // of throwing the audio away when playback stops or the player
+            // leaves the world right after the export.
+            active.Detached = true;
+            capi.Logger.Notification(
+                "VS Director: replay playback stopped while export audio was still being added; finishing it in the background ({0}).",
+                active.OutputDirectory);
+            return;
+        }
+
         if (active.Finalizing)
         {
             // Audio finalization is already under way; only abort that work.
@@ -456,32 +469,11 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         }
 
         SetStatus("converting", string.Empty, active.OutputDirectory);
-        CancellationToken cancellationToken = active.Cancellation.Token;
-        _ = Task.Run(() =>
-        {
-            string audioError;
-            try
-            {
-                audioError = RenderAudio(active, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                audioError = "Replay audio export was canceled.";
-            }
-            catch (Exception exception)
-            {
-                audioError = exception.GetBaseException().Message;
-            }
-            capi.Event.EnqueueMainThreadTask(
-                () => CompleteStoppedAudioFinalization(active, audioError),
-                "vsdirector-replay-stopped-audio-finalized");
-        });
+        StartAudioFinalization(active, stopped: true);
     }
 
     private void CompleteStoppedAudioFinalization(ExportSession active, string audioError)
     {
-        active.Cancellation.Dispose();
-        WriteManifest(active, "stopped", audioError);
         // A new export may have started while the stopped one was muxing.
         if (session is null)
         {
@@ -672,8 +664,21 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
 
         SetStatus("converting", string.Empty, active.OutputDirectory);
         WriteManifest(active, "converting");
+        StartAudioFinalization(active, stopped: false);
+    }
+
+    /// <summary>
+    /// Renders and muxes the export audio on a foreground thread. A foreground
+    /// thread keeps the process alive after the game window closes, so quitting
+    /// right after the video finished no longer leaves a silent MP4. The
+    /// manifest is written from this thread, since the world (and its main
+    /// thread task queue) may already be gone when it finishes.
+    /// </summary>
+    private void StartAudioFinalization(ExportSession active, bool stopped)
+    {
+        active.AudioRunning = true;
         CancellationToken cancellationToken = active.Cancellation.Token;
-        _ = Task.Run(() =>
+        Thread worker = new(() =>
         {
             string audioError;
             try
@@ -688,11 +693,57 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
             {
                 audioError = exception.GetBaseException().Message;
             }
-            active.Cancellation.Dispose();
+
+            active.AudioRunning = false;
+            string phase = stopped ? "stopped" : audioError.Length > 0 ? "error" : "complete";
+            try
+            {
+                WriteManifest(active, phase, audioError);
+            }
+            catch (Exception)
+            {
+                // The MP4 is already written; the manifest is informational.
+            }
+
+            try
+            {
+                active.Cancellation.Dispose();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            if (active.Detached)
+            {
+                SetStatus(phase, audioError, active.OutputDirectory);
+                try
+                {
+                    capi.Logger.Notification(
+                        "VS Director: background export audio finished ({0}){1}.",
+                        active.OutputDirectory,
+                        audioError.Length > 0 ? ": " + audioError : string.Empty);
+                }
+                catch (Exception)
+                {
+                    // The client may already be shut down.
+                }
+
+                return;
+            }
+
             capi.Event.EnqueueMainThreadTask(
-                () => CompleteAudioFinalization(active, audioError),
+                () =>
+                {
+                    if (stopped) CompleteStoppedAudioFinalization(active, audioError);
+                    else CompleteAudioFinalization(active, audioError);
+                },
                 "vsdirector-replay-audio-finalized");
-        });
+        })
+        {
+            IsBackground = false,
+            Name = "VS Director export audio"
+        };
+        worker.Start();
     }
 
     private string RenderAudio(ExportSession active, CancellationToken cancellationToken)
@@ -1138,6 +1189,15 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         public CancellationTokenSource Cancellation { get; } = new();
 
         public bool Finalizing { get; set; }
+
+        /// <summary>Audio render + mux thread is running.</summary>
+        public volatile bool AudioRunning;
+
+        /// <summary>
+        /// The export was stopped or the world was left while audio was being
+        /// added; the audio thread finishes on its own and writes the manifest.
+        /// </summary>
+        public volatile bool Detached;
 
         public bool SinksClosed { get; set; }
     }

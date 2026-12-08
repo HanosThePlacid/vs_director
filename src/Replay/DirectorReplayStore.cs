@@ -29,12 +29,21 @@ internal sealed record DirectorReplayInfo(
     /// <summary>True when the replay was recorded in a world other than the one that is open.</summary>
     public bool OtherWorld { get; init; }
 
+    /// <summary>
+    /// Mods loaded when the replay was recorded ("modid@version"); null when
+    /// the replay predates the recorded mod list.
+    /// </summary>
+    public IReadOnlyList<string>? Mods { get; init; }
+
     /// <summary>The name to show in lists: other-world replays carry their world's label.</summary>
     public string ListName => OtherWorld && WorldLabel.Length > 0 ? $"{Name}  [{WorldLabel}]" : Name;
 }
 
 internal sealed class DirectorReplayStore : IDisposable
 {
+    // 3: the recorded mod list.
+    private const int MetadataSchemaVersion = 3;
+
     private static readonly JsonSerializerOptions MetadataJsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -612,7 +621,7 @@ internal sealed class DirectorReplayStore : IDisposable
             return null;
         }
 
-        return new DirectorReplayInfo(
+        DirectorReplayInfo info = new(
             replayPath,
             metadata.Id,
             metadata.Name,
@@ -622,8 +631,25 @@ internal sealed class DirectorReplayStore : IDisposable
         {
             Description = metadata.Description?.Trim() ?? string.Empty,
             Tags = NormalizeTags(metadata.Tags),
-            WorldId = metadata.WorldId
+            WorldId = metadata.WorldId,
+            Mods = metadata.Mods
         };
+        if (metadata.SchemaVersion < MetadataSchemaVersion)
+        {
+            // Older caches never stored the mod list. Only the replay's small
+            // world header is read, never the whole recording.
+            info = info with { Mods = DirectorReplayIO.TryReadWorldInfo(replayPath)?.Mods };
+            try
+            {
+                WriteMetadata(replayPath, info);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A read-only store still lists the replay.
+            }
+        }
+
+        return info;
     }
 
     private void WriteMetadata(string replayPath, DirectorReplayInfo info)
@@ -631,7 +657,7 @@ internal sealed class DirectorReplayStore : IDisposable
         FileInfo replayFile = new(replayPath);
         ReplayMetadata metadata = new()
         {
-            SchemaVersion = 2,
+            SchemaVersion = MetadataSchemaVersion,
             SourceLength = replayFile.Length,
             SourceLastWriteUtcTicks = replayFile.LastWriteTimeUtc.Ticks,
             WorldId = info.WorldId.Length > 0 ? info.WorldId : worldId,
@@ -641,7 +667,8 @@ internal sealed class DirectorReplayStore : IDisposable
             Tags = info.Tags.ToList(),
             CreatedUtc = info.CreatedUtc,
             DurationSeconds = info.DurationSeconds,
-            ActorCount = info.ActorCount
+            ActorCount = info.ActorCount,
+            Mods = info.Mods?.ToList()
         };
         string metadataPath = MetadataPath(replayPath);
         Directory.CreateDirectory(Path.GetDirectoryName(metadataPath)!);
@@ -670,6 +697,7 @@ internal sealed class DirectorReplayStore : IDisposable
     private static DirectorReplayInfo ToInfo(string path, DirectorReplayDocument replay)
         => new(path, replay.Id, replay.Name, replay.CreatedUtc, replay.DurationSeconds, replay.Actors.Count)
         { WorldId = replay.WorldId ?? string.Empty,
+          Mods = replay.World?.Mods is { } mods ? mods.ToArray() : null,
           Tags = replay.SessionMerge is not null ? ["Director", "merged"] : [],
           Description = replay.SessionMerge is { } merge ? $"Session {merge.SessionId}; {merge.Replays.Count} sources; clock uncertainty {merge.MaxClockUncertaintyUs / 1000d:0.###} ms. "
               + string.Join(" ", merge.Warnings) : "" };
@@ -760,5 +788,7 @@ internal sealed class DirectorReplayStore : IDisposable
         public double DurationSeconds { get; set; }
 
         public int ActorCount { get; set; }
+
+        public List<string>? Mods { get; set; }
     }
 }

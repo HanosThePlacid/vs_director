@@ -468,19 +468,7 @@ internal sealed partial class DirectorReplayManager
             return string.Empty;
         }
 
-        HashSet<string> loaded = new(StringComparer.OrdinalIgnoreCase);
-        foreach (Mod mod in capi.ModLoader.Mods)
-        {
-            if (mod?.Info?.ModID is { Length: > 0 } id)
-            {
-                loaded.Add(id);
-            }
-        }
-
-        string[] missing = source.Mods
-            .Select(entry => entry.Split('@')[0])
-            .Where(id => id.Length > 0 && !loaded.Contains(id))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        string[] missing = DirectorReplayModCheck.Missing(source.Mods, VSDirectorModSystem.LoadedModEntries(capi))
             .Take(12)
             .ToArray();
         return missing.Length == 0

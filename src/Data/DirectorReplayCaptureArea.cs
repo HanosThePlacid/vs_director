@@ -3,11 +3,14 @@ namespace VSDirector.Data;
 /// <summary>Prioritize uncaptured chunks near the player and director camera as recording moves.</summary>
 public static class DirectorReplayCaptureArea
 {
+    /// <summary>Upper bound for view-distance capture (1536 blocks).</summary>
+    public const int MaxRadiusChunks = 48;
+
     public static IReadOnlyList<(int X, int Y, int Z)> MissingChunks(DirectorReplayWorldSnapshot snapshot,
         IEnumerable<(double X, double Y, double Z, int Dimension)> centers, int radius,
         int blocksBelow = 0, int blocksAbove = 0)
     {
-        radius = Math.Clamp(radius, 0, 16);
+        radius = Math.Clamp(radius, 0, MaxRadiusChunks);
         var known = snapshot.Chunks.Where(c => c.Dimension == snapshot.Dimension)
             .Select(c => (c.ChunkX, c.ChunkY, c.ChunkZ)).ToHashSet();
         var missing = new Dictionary<(int X, int Y, int Z), int>();

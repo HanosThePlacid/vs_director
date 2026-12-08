@@ -1196,6 +1196,12 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
     internal DirectorConfig Config => config;
 
+    internal void SetHideUnrecordedTerrain(bool hide)
+    {
+        config.ReplayHideUnrecordedTerrain = hide;
+        SaveConfig();
+    }
+
     /// <summary>Replay range sliders: blocks below, blocks above, radius in chunks.</summary>
     internal void SetReplayRange(int? blocksBelow = null, int? blocksAbove = null, int? radiusChunks = null)
     {
@@ -1643,6 +1649,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
     public override void Dispose()
     {
+        replayModsDialog?.Dispose();
+        replayModsDialog = null;
         if (disposed)
         {
             return;
@@ -1839,7 +1847,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         settingsDialog.OpenReplayStorage();
     }
 
-    internal void OpenSettingsFromEscapeMenu() => OpenGlobalSettings();
+    /// <summary>Escape menu "Settings": opens on the Replay page, where terrain capture lives.</summary>
+    internal void OpenSettingsFromEscapeMenu() => OpenReplayStorageSettings();
 
     internal void OpenGlobalSettings()
     {
@@ -4796,7 +4805,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             endSeconds,
             backend,
             DirectorWorkflowPlanner.RecordingCountdownSeconds(workflow));
-        if (!TryPlayReplay(replayInfo.Id.ToString("D"), out _))
+        if (!TryPlayReplay(replayInfo.Id.ToString("D"), out _, skipModCheck: true))
         {
             workflowReplayRecording = null;
             message = Lang.Get("vsdirector:workflow-record-replay-load-failed", replayInfo.Name);
@@ -10787,7 +10796,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
     internal bool TryPlayReplay(
         string selector,
         out string message,
-        bool pauseAfterLoad = false)
+        bool pauseAfterLoad = false,
+        bool skipModCheck = false)
     {
         if (!EnsurePermission(DirectorPermission.ReplayPlayback, out message))
         {
@@ -10801,11 +10811,20 @@ public sealed partial class VSDirectorModSystem : ModSystem
             return false;
         }
 
+        if (!skipModCheck && capi is { } modApi && replay?.Resolve(selector) is { } target
+            && DirectorReplayModCheck.Missing(target.Mods, LoadedModEntries(modApi)) is { Count: > 0 } missingMods)
+        {
+            AskToOpenReplayWithMissingMods(modApi, target, missingMods,
+                () => TryPlayReplay(selector, out _, pauseAfterLoad, skipModCheck: true));
+            message = Lang.Get("vsdirector:replay-mods-missing-asked", target.Name, missingMods.Count);
+            return true;
+        }
+
         bool resumeAutomaticRecording = automaticReplayRecording;
         if (resumeAutomaticRecording)
         {
             if (!QueueAfterAutomaticReplaySave(
-                () => TryPlayReplay(selector, out _, pauseAfterLoad),
+                () => TryPlayReplay(selector, out _, pauseAfterLoad, skipModCheck: true),
                 out bool queued,
                 out string stopError))
             {
@@ -10848,6 +10867,37 @@ public sealed partial class VSDirectorModSystem : ModSystem
             QueueAutomaticReplayRestart();
         }
         return false;
+    }
+
+    private DirectorConfirmWindow? replayModsDialog;
+
+    internal static IEnumerable<string> LoadedModEntries(ICoreAPI api)
+        => api.ModLoader.Mods
+            .Where(mod => mod?.Info is not null && !string.IsNullOrWhiteSpace(mod.Info.ModID))
+            .Select(mod => mod.Info.ModID + "@" + mod.Info.Version);
+
+    /// <summary>
+    /// A replay shows only blocks, items and creatures whose mods are loaded.
+    /// Before opening one recorded with mods that are missing now, list them
+    /// and let the player decide.
+    /// </summary>
+    private void AskToOpenReplayWithMissingMods(
+        ICoreClientAPI api,
+        DirectorReplayInfo target,
+        IReadOnlyList<string> missing,
+        Action open)
+    {
+        replayModsDialog?.TryClose();
+        replayModsDialog?.Dispose();
+        replayModsDialog = new DirectorConfirmWindow(
+            api,
+            Lang.Get("vsdirector:replay-mods-missing-title"),
+            Lang.Get("vsdirector:replay-mods-missing-message", target.Name, missing.Count,
+                string.Join("\n", missing.Select(id => "  - " + id))),
+            open,
+            Lang.Get("vsdirector:replay-mods-missing-open"),
+            "primary");
+        replayModsDialog.TryOpen();
     }
 
     internal bool TryToggleReplayPause(out string message)

@@ -57,6 +57,8 @@ internal static class SmokeTests
         ("replays that teleport into a modded dimension flatten every voice, pose and preload view", RunSync(ReplayDimensionChecks.Run)),
         ("terrain captured in a second dimension survives replay save, trim and normalization", RunSync(ReplayDimensionChecks.TerrainChecks)),
         ("replays from another world are translated to this world's blocks and items", RunSync(ReplayRetargetChecks.Run)),
+        ("replays keep their recorded mod list, readable from the header and compared with loaded mods", RunSync(ReplayModChecks.Run)),
+        ("voice jitter holes are closed at capture, playback and export", RunSync(ReplayVoiceJoinChecks.Run)),
         ("continuous voice preserves packets at low FPS and handles pause, seek and silence", RunSync(ReplayVoiceStreamChecks.Run)),
         ("server indexes seek checkpoints and resolve cross-segment shared chunks losslessly", RunSync(ServerIndexChecks.Run)),
         ("legacy coordinated replay metadata remains readable", RunSync(ServerRecordingChecks.Run)),

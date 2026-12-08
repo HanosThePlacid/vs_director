@@ -35,7 +35,7 @@ internal sealed class DirectorPauseControls(GuiComposer composer, VSDirectorModS
         + (owner.HasPermission(DirectorPermission.ReplayCapture) ? 1 : 0)
         + (owner.IsReplayPlaying ? 1 : 0)
         + (owner.HasPermission(DirectorPermission.CameraLibrary) ? 1 : 0)
-        + (owner.HasPermission(DirectorPermission.FreeCamera) ? 1 : 0);
+        + 1; // free camera (when allowed) and settings
 
     internal static double WindowWidth => WindowHorizontalPadding + InputColumnWidth + ButtonGap + ActionColumnWidth;
 
@@ -98,7 +98,15 @@ internal sealed class DirectorPauseControls(GuiComposer composer, VSDirectorModS
             y += pitch;
         }
         if (owner.HasPermission(DirectorPermission.FreeCamera))
-            Button(FreeCameraButtonKey, "escape-free-camera", 0, y, width, actions[5]);
+        {
+            double half = (width - ButtonGap) / 2;
+            Button(FreeCameraButtonKey, "escape-free-camera", 0, y, half, actions[5]);
+            Button("pause-settings", "escape-settings", half + ButtonGap, y, half, actions[6]);
+        }
+        else
+        {
+            Button("pause-settings", "escape-settings", 0, y, width, actions[6]);
+        }
     }
 
     internal bool NeedsPermissionRefresh => VisiblePermissions != (owner.PermissionsForPauseMenu & LayoutPermissions);

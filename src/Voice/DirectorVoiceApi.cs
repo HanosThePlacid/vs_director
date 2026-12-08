@@ -240,7 +240,13 @@ internal sealed class DirectorReplayVoiceTimestampTimeline
             Math.Max(0, pcmSampleCount) / (double)DirectorVoicePcm.SampleRate);
         if (lastFrameEnds.TryGetValue(key, out double previous))
         {
-            requested = Math.Max(requested, previous);
+            // Frames are stamped when the game picks them up, a few ms after or
+            // before the audio clock. Never overlap, and close jitter holes
+            // shorter than a real pause instead of storing silence inside words.
+            if (requested < previous || requested - previous <= VSDirector.Data.DirectorReplayVoiceJoiner.MaxJoinSeconds)
+            {
+                requested = previous;
+            }
         }
 
         lastFrameEnds[key] = requested + duration;

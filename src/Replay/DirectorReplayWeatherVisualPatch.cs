@@ -57,6 +57,25 @@ internal static class DirectorReplayWeatherVisualPatch
             new[] { typeof(float), typeof(EnumRenderStage) },
             nameof(WeatherSystemPostfix));
 
+        // Vanilla hands rendering to the game when the own player data arrives, but
+        // WeatherSystemClient only creates WeatherDataAtPlayer on level finalize. A server that
+        // sends the player data first makes the first frame throw a NullReferenceException
+        // (seen on 1.23.0-pre.2 when rejoining). Skip the method until the reader exists.
+        weatherDataAtPlayerField = weatherSystem is null
+            ? null
+            : AccessTools.Field(weatherSystem, "WeatherDataAtPlayer");
+        MethodInfo? weatherRender = weatherSystem is null
+            ? null
+            : AccessTools.Method(weatherSystem, "OnRenderFrame", new[] { typeof(float), typeof(EnumRenderStage) });
+        if (weatherRender is not null && weatherDataAtPlayerField is not null)
+        {
+            harmony.Patch(
+                weatherRender,
+                prefix: new HarmonyMethod(AccessTools.Method(
+                    typeof(DirectorReplayWeatherVisualPatch),
+                    nameof(WeatherSystemNotReadyPrefix))) { priority = Priority.First });
+        }
+
         Type? particles = AccessTools.TypeByName(
             "Vintagestory.GameContent.WeatherSimulationParticles");
         AddParticlePatch(
@@ -108,6 +127,11 @@ internal static class DirectorReplayWeatherVisualPatch
             precipitationInitialized = false;
         }
     }
+
+    private static FieldInfo? weatherDataAtPlayerField;
+
+    private static bool WeatherSystemNotReadyPrefix(object __instance)
+        => weatherDataAtPlayerField?.GetValue(__instance) is not null;
 
     private static void WeatherSystemPostfix(
         object __instance,

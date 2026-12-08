@@ -138,6 +138,19 @@ public sealed class DirectorConfig
     public int ReplaySnapshotRadiusChunks { get; set; } = 4;
 
     /// <summary>
+    /// How far around the player and camera terrain is recorded: a fixed
+    /// radius (<see cref="ReplaySnapshotRadiusChunks"/>), or every chunk the
+    /// server sends within its approved view distance.
+    /// </summary>
+    public DirectorReplayTerrainCapture ReplayTerrainCapture { get; set; } = DirectorReplayTerrainCapture.ViewDistance;
+
+    /// <summary>
+    /// While a replay plays, hide loaded terrain the replay did not record
+    /// (the theater world's own land, or live server terrain).
+    /// </summary>
+    public bool ReplayHideUnrecordedTerrain { get; set; } = true;
+
+    /// <summary>
     /// Blocks below / above the recording spot kept in the world snapshot, both when
     /// recording and when a replay is opened. Tall worlds such as 2048-block servers would
     /// otherwise store and load every chunk to the sky. Set from the replay panel sliders.
@@ -253,6 +266,9 @@ public sealed class DirectorConfig
         ReplaySampleRate = Data.DirectorReplayMath.NormalizeSampleRate(ReplaySampleRate);
         ReplayMaxActors = Math.Clamp(ReplayMaxActors, 1, 2048);
         ReplaySnapshotRadiusChunks = Math.Clamp(ReplaySnapshotRadiusChunks, 0, 16);
+        ReplayTerrainCapture = Enum.IsDefined(ReplayTerrainCapture)
+            ? ReplayTerrainCapture
+            : DirectorReplayTerrainCapture.ViewDistance;
         ReplayRangeBelowBlocks = Math.Clamp(ReplayRangeBelowBlocks, 1, ReplayRangeMaxBlocks);
         ReplayRangeAboveBlocks = Math.Clamp(ReplayRangeAboveBlocks, 1, ReplayRangeMaxBlocks);
         ReplayOutputDirectory = ReplayOutputDirectory?.Trim().Trim('"') ?? string.Empty;
@@ -348,6 +364,8 @@ public sealed class DirectorConfig
         ReplayCaptureWorld = source.ReplayCaptureWorld;
         ReplayPauseWorld = source.ReplayPauseWorld;
         ReplaySnapshotRadiusChunks = source.ReplaySnapshotRadiusChunks;
+        ReplayTerrainCapture = source.ReplayTerrainCapture;
+        ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
         ReplayRangeBelowBlocks = source.ReplayRangeBelowBlocks;
         ReplayRangeAboveBlocks = source.ReplayRangeAboveBlocks;
         ReplayOutputDirectory = source.ReplayOutputDirectory;
@@ -401,6 +419,14 @@ public sealed class DirectorConfig
             ? "#" + code.ToUpperInvariant()
             : "#00FF00";
     }
+}
+
+public enum DirectorReplayTerrainCapture
+{
+    /// <summary>Chunks within the snapshot radius of the player and camera.</summary>
+    Radius,
+    /// <summary>Every chunk the server sends within its approved view distance.</summary>
+    ViewDistance
 }
 
 public enum DirectorRecordingBackend

@@ -2,6 +2,7 @@ using System.Globalization;
 using Vintagestory.API.Client;
 using Vintagestory.API.Config;
 using VSDirector.Data;
+using VSDirector.Replay;
 
 namespace VSDirector.Gui;
 
@@ -9,6 +10,7 @@ internal sealed partial class DirectorWorkspaceHud
 {
     private bool composingImGuiInspector;
     private readonly HashSet<string> imGuiInspectorCollapsed = new();
+    private readonly HashSet<string> imGuiInspectorCollapsedDefaults = new();
     private string imGuiInspectorScrollKey = "";
 
     private void ComposeInspector()
@@ -282,6 +284,51 @@ internal sealed partial class DirectorWorkspaceHud
         form.FooterButton(DeleteLabel(rig.Id), () => DeleteFollowEditor(), "danger");
     }
 
+    /// <summary>
+    /// The mods the replay was recorded with, collapsed by default. Mods not
+    /// loaded now come first and are marked, since their blocks, items and
+    /// creatures cannot be shown.
+    /// </summary>
+    private void ImGuiReplayMods(DirectorImGuiForm form, DirectorReplayInfo info)
+    {
+        if (imGuiInspectorCollapsedDefaults.Add("replay-mods"))
+            imGuiInspectorCollapsed.Add(section + ":mods");
+        IReadOnlyList<DirectorReplayModEntry> mods = info.Mods is null
+            ? Array.Empty<DirectorReplayModEntry>()
+            : DirectorReplayModCheck.Compare(info.Mods, VSDirectorModSystem.LoadedModEntries(capi));
+        int missing = mods.Count(mod => mod.Missing);
+        string stateKey = section + ":mods";
+        string label = info.Mods is null
+            ? ImGuiLabel("inspector-section-mods")
+            : missing > 0
+                ? Lang.Get("vsdirector:replay-mods-header-missing", mods.Count, missing)
+                : Lang.Get("vsdirector:replay-mods-header", mods.Count);
+        form.Accordion(label, !imGuiInspectorCollapsed.Contains(stateKey),
+            expanded => { if (expanded) imGuiInspectorCollapsed.Remove(stateKey); else imGuiInspectorCollapsed.Add(stateKey); });
+        if (info.Mods is null)
+        {
+            form.Note(ImGuiLabel("replay-mods-unknown"));
+            return;
+        }
+
+        if (mods.Count == 0)
+        {
+            form.Note(ImGuiLabel("replay-mods-none"));
+            return;
+        }
+
+        foreach (DirectorReplayModEntry mod in mods)
+        {
+            string version = mod.RecordedVersion.Length > 0 ? mod.RecordedVersion : "?";
+            string value = mod.Missing
+                ? Lang.Get("vsdirector:replay-mods-row-missing", version)
+                : mod.VersionDiffers
+                    ? Lang.Get("vsdirector:replay-mods-row-version", version, mod.LoadedVersion)
+                    : version;
+            form.Detail(mod.Id, value);
+        }
+    }
+
     private void ImGuiQuickSlot(DirectorImGuiForm form, int? slot, Action<int?> changed)
         => form.Select(ImGuiLabel("quick-slot"), (slot ?? 0).ToString(CultureInfo.InvariantCulture),
             new[] { ("0", ImGuiLabel("none")) }.Concat(Enumerable.Range(1, 10).Select(i => (i.ToString(CultureInfo.InvariantCulture), owner.QuickSlotHotkeyLabel(i)))),
@@ -304,6 +351,7 @@ internal sealed partial class DirectorWorkspaceHud
             form.Text(ImGuiLabel("tags"), tags, v => { tags = v; Save(); });
             InspectorSection(form, "details");
             form.Text(ImGuiLabel("description"), description, v => { description = v; Save(); });
+            ImGuiReplayMods(form, info);
             InspectorSection(form, "range");
             DirectorConfig config = owner.Config;
             form.Slider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks,
@@ -315,6 +363,8 @@ internal sealed partial class DirectorWorkspaceHud
             form.Slider(ImGuiLabel("replay-range-radius"), Math.Clamp(config.ReplaySnapshotRadiusChunks, 1, 16),
                 1, 16, 1,
                 v => owner.SetReplayRange(radiusChunks: (int)Math.Round(v)));
+            form.Check(ImGuiLabel("replay-hide-unrecorded"), config.ReplayHideUnrecordedTerrain,
+                v => owner.SetHideUnrecordedTerrain(v));
             return;
         }
         form.EndSection();

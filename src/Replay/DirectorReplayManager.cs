@@ -2119,6 +2119,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public IReadOnlyList<DirectorReplayInfo> List() => store?.List() ?? Array.Empty<DirectorReplayInfo>();
 
+    public DirectorReplayInfo? Resolve(string selector) => store?.Resolve(selector);
+
     public bool UpdateMetadata(
         Guid id,
         string name,
@@ -4241,6 +4243,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public void StopPlayback()
     {
+        StopTerrainHider();
         ResetUnreachableChunkWindows();
         lastRoute = lastStreamingPlan = null;
         lastObservationCenters = null;
@@ -4505,8 +4508,49 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
     }
 
+    private DirectorReplayTerrainHider? terrainHider;
+
+    /// <summary>Loaded chunks hidden because the playing replay did not record them.</summary>
+    public int HiddenUnrecordedChunks => terrainHider?.HiddenCount ?? 0;
+
+    private void UpdateTerrainHider()
+    {
+        DirectorReplayDocument? document = playback?.Document;
+        if (document is null || !config.ReplayHideUnrecordedTerrain || document.WorldSnapshot.Chunks.Count == 0)
+        {
+            StopTerrainHider();
+            return;
+        }
+
+        if (!ReferenceEquals(terrainHider?.Document, document))
+        {
+            StopTerrainHider();
+            terrainHider = new DirectorReplayTerrainHider(game, document);
+        }
+
+        // Real time, not game time: exports and the singleplayer pause menu
+        // stop the game clock while chunks keep loading and meshing.
+        terrainHider.Update(Environment.TickCount64 / 1000d);
+    }
+
+    private void StopTerrainHider()
+    {
+        DirectorReplayTerrainHider? hider = terrainHider;
+        terrainHider = null;
+        try
+        {
+            hider?.Restore();
+        }
+        catch (Exception exception)
+        {
+            capi.Logger.Warning("VS Director: could not show hidden terrain again: {0}", exception.Message);
+        }
+    }
+
     public void OnGameTick(float deltaTime)
     {
+        DrainOffThreadBlockWork();
+        UpdateTerrainHider();
         PollPendingSave();
         PollPendingPreloadEditorLoad();
         UpdateLiveActionCapture(deltaTime);
@@ -6637,9 +6681,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private void OnBlockChanged(BlockPos position, Block oldBlock)
     {
+        if (Environment.CurrentManagedThreadId != mainThreadId)
+        {
+            BlockPos deferred = position.Copy();
+            bool suppress = SuppressLiveObservationHere;
+            DeferOffMainThread(() => RunDeferred(suppress, () => OnBlockChanged(deferred, oldBlock)));
+            return;
+        }
         if (!applyingReplayState
             && !ReplayBlockEntityStateCapturePatch.IsLiveBlockEntityPacket
-            && !ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw)
+            && !ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw
+            && !deferredSuppressObservation)
         {
             playback?.WorldPlayback?.ObserveLiveBlockChange(position);
         }
@@ -6685,14 +6737,23 @@ internal sealed partial class DirectorReplayManager : IDisposable
         => !applyingReplayState
             && !ReplayBlockEntityStateCapturePatch.IsLiveBlockEntityPacket
             && !ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw
+            && !deferredSuppressObservation
             && ((recording is not null && CaptureWorld)
                 || playback?.WorldPlayback is not null);
 
     public void QueueBlockChanged(BlockPos position)
     {
+        if (Environment.CurrentManagedThreadId != mainThreadId)
+        {
+            BlockPos deferred = position.Copy();
+            bool suppress = SuppressLiveObservationHere;
+            DeferOffMainThread(() => RunDeferred(suppress, () => QueueBlockChanged(deferred)));
+            return;
+        }
         if (!applyingReplayState
             && !ReplayBlockEntityStateCapturePatch.IsLiveBlockEntityPacket
-            && !ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw)
+            && !ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw
+            && !deferredSuppressObservation)
         {
             playback?.WorldPlayback?.ObserveLiveBlockChange(position);
         }
@@ -6725,6 +6786,28 @@ internal sealed partial class DirectorReplayManager : IDisposable
             pendingBlockChanges);
     }
 
+    // Thread-static "this change is not a real world edit" markers do not
+    // travel with work deferred to the main thread; carry them explicitly.
+    private bool deferredSuppressObservation;
+
+    private static bool SuppressLiveObservationHere
+        => ReplayBlockEntityStateCapturePatch.IsLiveBlockEntityPacket
+            || ReplayBlockEntityStateCapturePatch.IsReplayAnimationRedraw;
+
+    private void RunDeferred(bool suppressObservation, Action work)
+    {
+        bool previous = deferredSuppressObservation;
+        deferredSuppressObservation = suppressObservation;
+        try
+        {
+            work();
+        }
+        finally
+        {
+            deferredSuppressObservation = previous;
+        }
+    }
+
     public void QueueBlockChanges(IReadOnlyList<BlockPos> positions)
     {
         for (int index = 0; index < positions.Count; index++)
@@ -6739,6 +6822,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             return;
         }
+
+        if (DeferOffMainThread(() => CaptureObservedBlockEntityState(blockEntity, baseline))) return;
 
         BlockPos? position = blockEntity.Pos;
         if (applyingReplayState || position is null)
@@ -6789,6 +6874,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     internal void CaptureObservedBlockEntityPacket(BlockPos position)
     {
+        if (Environment.CurrentManagedThreadId != mainThreadId)
+        {
+            BlockPos deferred = position.Copy();
+            DeferOffMainThread(() => CaptureObservedBlockEntityPacket(deferred));
+            return;
+        }
         if (applyingReplayState)
         {
             return;
@@ -7135,7 +7226,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             return true;
         }
 
-        int radius = Math.Clamp(config.ReplaySnapshotRadiusChunks, 0, 16);
+        int radius = CaptureRadiusChunks;
         if (capi.World.Player?.Entity is { } player
             && WithinChunkRadius(position, player.Pos.X, player.Pos.Z, player.Pos.Dimension, radius))
         {
@@ -7754,6 +7845,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private void ApplyPlaybackFrame(Playback active)
     {
+        // Also from every playback/export frame: game ticks do not run while
+        // an export renders or the game is paused.
+        UpdateTerrainHider();
         long updateStarted = Stopwatch.GetTimestamp();
         double audioWorkMs = 0;
         double timelineTimeSeconds = active.TimeSeconds;

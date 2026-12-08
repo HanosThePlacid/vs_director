@@ -39,7 +39,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private const int MinimumOperationBudget = 4096;
     private const int BlockEntityOperationCost = 512;
     private const int BlockEntityScanCost = 8;
-    private const int MaxChunkRedrawsPerAdvance = 2;
+    // Marking a chunk dirty is cheap; the tessellator thread does the work.
+    // Two per frame (the old limit) left a 4000-chunk view-distance replay at
+    // "rebuilding chunks 95.5%" for thousands of frames after every seek.
+    private const int MaxChunkRedrawsPerAdvance = 96;
+    private const double ChunkRedrawBudgetMilliseconds = 2d;
     private const double BaselineWorkBudgetMilliseconds = 4d;
     private const string LiveRealityObservationTaskCode =
         "vsdirector-replay-live-reality-observations";
@@ -116,6 +120,73 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private int baselineExtraBlockEntityIndex;
     private int baselineBlockEntityIndex;
     private long baselineProcessedBlocks;
+    private int baselineRedrawPeak;
+    private readonly Stopwatch baselineClock = new();
+    private readonly RebuildDiagnostics rebuildStats = new();
+
+    /// <summary>
+    /// Where a rebuild spends its time, for the 5 s heartbeat and the final
+    /// "replay world rebuilt" debug line. Times are main-thread work only;
+    /// the rest of the wall-clock time is frames the rebuild did not run in.
+    /// </summary>
+    private sealed class RebuildDiagnostics
+    {
+        public long Frames, RefreshFrames, ChunkTicks, RefreshTicks, UnobservedTicks, ExtraScanTicks,
+            ExtraRemoveTicks, RecreateTicks, RedrawTicks, SlowestRecreateTicks;
+        public int Recreated, Unobserved, ExtraRemoved, Redraws;
+        public string SlowestRecreate = "";
+        public double NextHeartbeat;
+
+        public void Reset()
+        {
+            Frames = RefreshFrames = ChunkTicks = RefreshTicks = UnobservedTicks = ExtraScanTicks = 0;
+            ExtraRemoveTicks = RecreateTicks = RedrawTicks = SlowestRecreateTicks = 0;
+            Recreated = Unobserved = ExtraRemoved = Redraws = 0;
+            SlowestRecreate = "";
+            NextHeartbeat = 5d;
+        }
+
+        public static double Ms(long ticks) => ticks * 1000d / Stopwatch.Frequency;
+
+        public string Breakdown()
+            => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0} frames ({1} spent restoring live chunks, {2:0} ms); work ms: chunks {3:0}, unobserved BEs {4:0} ({5}), "
+                + "extra BE scan {6:0}, extra BE removal {7:0} ({8}), BE recreate {9:0} ({10}, slowest {11:0.0} ms {12}), redraws {13:0} ({14})",
+                Frames, RefreshFrames, Ms(RefreshTicks), Ms(ChunkTicks), Ms(UnobservedTicks), Unobserved,
+                Ms(ExtraScanTicks), Ms(ExtraRemoveTicks), ExtraRemoved, Ms(RecreateTicks), Recreated,
+                Ms(SlowestRecreateTicks), SlowestRecreate, Ms(RedrawTicks), Redraws);
+    }
+
+    private string RebuildStep()
+    {
+        if (HasPendingChunkRefresh) return "restoring live chunks";
+        if (baselineChunkIndex < document.WorldSnapshot.Chunks.Count) return "chunk blocks";
+        if (restoreUnobservedEntities.Count > 0) return "unobserved block entities";
+        if (!baselineExtraScanComplete) return "extra block entity scan";
+        if (baselineExtraBlockEntities is { } extra && baselineExtraBlockEntityIndex < extra.Count) return "extra block entity removal";
+        if (baselineBlockEntityIndex < document.WorldSnapshot.BlockEntities.Count) return "block entity recreate";
+        return pendingChunkRedraws.Count > 0 ? "chunk redraws" : "finishing";
+    }
+
+    private void RebuildHeartbeat()
+    {
+        if (phase != ApplyPhase.Baseline || baselineClock.Elapsed.TotalSeconds < rebuildStats.NextHeartbeat)
+        {
+            return;
+        }
+
+        rebuildStats.NextHeartbeat = baselineClock.Elapsed.TotalSeconds + 5d;
+        capi.Logger.Debug(
+            "VS Director: replay rebuild for {0:0.##} s still running after {1:0.0} s, step '{2}': chunks {3}/{4}, "
+            + "unobserved BEs left {5}, extra scan {6}/{4}, extra BEs {7}/{8}, BEs {9}/{10}, redraws queued {11}, live chunk refresh queued {12}; {13}",
+            baselineTime, baselineClock.Elapsed.TotalSeconds, RebuildStep(),
+            baselineChunkIndex, document.WorldSnapshot.Chunks.Count,
+            restoreUnobservedEntities.Count, baselineExtraChunkIndex,
+            baselineExtraBlockEntityIndex, baselineExtraBlockEntities?.Count ?? 0,
+            baselineBlockEntityIndex, document.WorldSnapshot.BlockEntities.Count,
+            pendingChunkRedraws.Count, historyRefreshQueue.Count + (historyRefreshChunk.HasValue ? 1 : 0),
+            rebuildStats.Breakdown());
+    }
     private volatile bool started;
     private bool synchronizing;
     private volatile bool disposed;
@@ -246,6 +317,16 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             long totalBlocks = (long)document.WorldSnapshot.Chunks.Count * ChunkBlockCount;
             if (phase == ApplyPhase.Baseline)
             {
+                if (baselineChunkIndex >= document.WorldSnapshot.Chunks.Count)
+                {
+                    // Block entities and chunk redraws after the last chunk.
+                    baselineRedrawPeak = Math.Max(baselineRedrawPeak, pendingChunkRedraws.Count);
+                    double tail = baselineRedrawPeak == 0
+                        ? 0d
+                        : 1d - pendingChunkRedraws.Count / (double)baselineRedrawPeak;
+                    return 0.9d + Math.Clamp(tail, 0d, 1d) * 0.09d;
+                }
+
                 return totalBlocks <= 0L
                     ? 0.9d
                     : Math.Clamp(baselineProcessedBlocks / (double)totalBlocks * 0.9d, 0d, 0.9d);
@@ -340,9 +421,21 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         {
             // Read incoming live blocks before baseline/event work can overwrite
             // them; those values must survive in originalBlocks for replay exit.
+            if (phase == ApplyPhase.Baseline)
+            {
+                rebuildStats.Frames++;
+                RebuildHeartbeat();
+            }
+
             if (HasPendingChunkRefresh)
             {
+                long refreshStart = Stopwatch.GetTimestamp();
                 AdvanceHistoryRefresh(remaining, stopwatch);
+                if (phase == ApplyPhase.Baseline)
+                {
+                    rebuildStats.RefreshFrames++;
+                    rebuildStats.RefreshTicks += Stopwatch.GetTimestamp() - refreshStart;
+                }
                 return;
             }
 
@@ -362,9 +455,19 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         }
         finally
         {
+            // Own time budget: baseline work may have used up the frame's, and
+            // redraws starved behind it never let the baseline finish.
+            bool rebuilding = phase == ApplyPhase.Baseline;
+            long redrawStart = Stopwatch.GetTimestamp();
+            int redrawsBefore = pendingChunkRedraws.Count;
             AdvancePendingChunkRedraws(
                 MaxChunkRedrawsPerAdvance,
-                stopwatch);
+                Stopwatch.StartNew());
+            if (rebuilding)
+            {
+                rebuildStats.RedrawTicks += Stopwatch.GetTimestamp() - redrawStart;
+                rebuildStats.Redraws += Math.Max(0, redrawsBefore - pendingChunkRedraws.Count);
+            }
             applyingState(wasApplyingState);
         }
     }
@@ -394,6 +497,13 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         baselineExtraBlockEntityIndex = 0;
         baselineBlockEntityIndex = 0;
         baselineProcessedBlocks = 0L;
+        baselineRedrawPeak = 0;
+        baselineClock.Restart();
+        rebuildStats.Reset();
+        capi.Logger.Debug(
+            "VS Director: replay rebuild started for {0:0.##} s ({1} chunks, {2} block entities, {3} original blocks kept, {4} touched block entities).",
+            requestedTime, document.WorldSnapshot.Chunks.Count, document.WorldSnapshot.BlockEntities.Count,
+            originalBlocks.Count, touchedBlockEntities.Count);
         pendingEventBlockEntities.Clear();
         pendingEventBlockEntityKeys.Clear();
         baselineOriginalKeys = originalBlocks.Keys.GroupBy(k => new ReplayChunkKey(k.X >> 5, k.Y >> 5, k.Z >> 5, k.Dimension))
@@ -430,6 +540,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
     private int AdvanceBaseline(int budget, Stopwatch stopwatch)
     {
+        long chunkStart = Stopwatch.GetTimestamp();
         IBulkBlockAccessor bulk = capi.World.GetBlockAccessorBulkUpdate(
             synchronize: false,
             relight: true);
@@ -554,6 +665,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         {
             bulk.Commit();
         }
+        rebuildStats.ChunkTicks += Stopwatch.GetTimestamp() - chunkStart;
 
         if (baselineChunkIndex >= document.WorldSnapshot.Chunks.Count
             && AdvanceBaselineBlockEntities(ref budget, stopwatch)
@@ -566,6 +678,14 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                 nextIndexedChange = indexedSeek.MoveNext() ? indexedSeek.Current : null;
             }
             appliedTime = 0d;
+            capi.Logger.Debug(
+                "VS Director: replay world rebuilt for {0:0.##} s in {1:0.0} s ({2} chunks, {3} block entities, {4} chunk redraws peak); {5}",
+                baselineTime,
+                baselineClock.Elapsed.TotalSeconds,
+                document.WorldSnapshot.Chunks.Count,
+                document.WorldSnapshot.BlockEntities.Count,
+                baselineRedrawPeak,
+                rebuildStats.Breakdown());
             phase = HasPendingEvent(requestedTime) ? ApplyPhase.Events : ApplyPhase.None;
             if (phase == ApplyPhase.None)
             {
@@ -597,6 +717,27 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
     private bool AdvanceBaselineBlockEntities(ref int budget, Stopwatch stopwatch)
     {
+        long sectionStart = Stopwatch.GetTimestamp();
+        int unobservedBefore = restoreUnobservedEntities.Count;
+        try
+        {
+            return AdvanceBaselineBlockEntitySteps(ref budget, stopwatch, ref sectionStart);
+        }
+        finally
+        {
+            rebuildStats.Unobserved += Math.Max(0, unobservedBefore - restoreUnobservedEntities.Count);
+        }
+    }
+
+    private bool AdvanceBaselineBlockEntitySteps(ref int budget, Stopwatch stopwatch, ref long sectionStart)
+    {
+        void Lap(ref long field, ref long start)
+        {
+            long now = Stopwatch.GetTimestamp();
+            field += now - start;
+            start = now;
+        }
+
         while (budget >= BlockEntityOperationCost && HasBaselineTime(stopwatch)
             && restoreUnobservedEntities.TryDequeue(out var key))
         {
@@ -612,11 +753,13 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             originalBlocks.Remove(key);
             budget -= BlockEntityOperationCost;
         }
+        Lap(ref rebuildStats.UnobservedTicks, ref sectionStart);
         if (restoreUnobservedEntities.Count > 0) return false;
         baselineExtraBlockEntities ??= new List<BlockPos>();
         if (!baselineExtraScanComplete)
         {
             baselineExtraScanComplete = AdvanceExtraBlockEntityScan(ref budget, stopwatch);
+            Lap(ref rebuildStats.ExtraScanTicks, ref sectionStart);
             if (!baselineExtraScanComplete)
             {
                 return false;
@@ -630,9 +773,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             BlockPos position = baselineExtraBlockEntities[baselineExtraBlockEntityIndex++];
             PreserveOriginalBlockEntity(position);
             RemoveBlockEntity(position);
+            rebuildStats.ExtraRemoved++;
             budget -= BlockEntityOperationCost;
         }
 
+        Lap(ref rebuildStats.ExtraRemoveTicks, ref sectionStart);
         if (baselineExtraBlockEntityIndex < baselineExtraBlockEntities.Count)
         {
             return false;
@@ -654,10 +799,19 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                 baselineBlockEntityIndex--;
                 break;
             }
+            long recreateStart = Stopwatch.GetTimestamp();
             RecreateBlockEntity(snapshot);
+            long took = Stopwatch.GetTimestamp() - recreateStart;
+            rebuildStats.Recreated++;
+            if (took > rebuildStats.SlowestRecreateTicks)
+            {
+                rebuildStats.SlowestRecreateTicks = took;
+                rebuildStats.SlowestRecreate = $"{snapshot.ClassName} at {snapshot.X},{snapshot.Y},{snapshot.Z}";
+            }
             budget -= BlockEntityOperationCost;
         }
 
+        Lap(ref rebuildStats.RecreateTicks, ref sectionStart);
         return baselineBlockEntityIndex >= document.WorldSnapshot.BlockEntities.Count;
     }
 
@@ -1748,10 +1902,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
     private void AdvancePendingChunkRedraws(int maximum, Stopwatch stopwatch)
     {
+        baselineRedrawPeak = Math.Max(baselineRedrawPeak, pendingChunkRedraws.Count);
         int remaining = Math.Max(0, maximum);
         while (remaining-- > 0
             && pendingChunkRedraws.Count > 0
-            && HasBaselineTime(stopwatch))
+            && stopwatch.Elapsed.TotalMilliseconds < ChunkRedrawBudgetMilliseconds)
         {
             ChunkRedraw redraw = pendingChunkRedraws.Dequeue();
             pendingChunkRedrawSet.Remove(redraw);

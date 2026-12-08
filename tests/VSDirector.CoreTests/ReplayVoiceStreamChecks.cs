@@ -22,12 +22,22 @@ internal static class ReplayVoiceStreamChecks
 
         var gapPackets = new[] {
             new DirectorReplayVoiceFrame { SourceId = "gap", TimeSeconds = 0, Pcm16 = Enumerable.Repeat((byte)1, 1920).ToArray() },
-            new DirectorReplayVoiceFrame { SourceId = "gap", TimeSeconds = .04, Pcm16 = Enumerable.Repeat((byte)2, 1920).ToArray() }
+            new DirectorReplayVoiceFrame { SourceId = "gap", TimeSeconds = .5, Pcm16 = Enumerable.Repeat((byte)2, 1920).ToArray() }
         };
         var gapOutput = new FakeOutput();
         using var gap = new DirectorReplayVoiceStream(gapPackets, () => gapOutput);
         gap.Update(0, 1, false, _ => 1);
-        Check(gapOutput.Bytes.Count == 5760 && gapOutput.Bytes.Skip(1920).Take(1920).All(b => b == 0), "Recorded silence was collapsed.");
+        Check(gapOutput.Bytes.Count == 1920 + 46080 + 1920 && gapOutput.Bytes.Skip(1920).Take(46080).All(b => b == 0), "Recorded silence was collapsed.");
+
+        // A few ms of jitter between two frames of one sentence is not silence: play them back to back.
+        var holePackets = new[] {
+            new DirectorReplayVoiceFrame { SourceId = "hole", TimeSeconds = 0, Pcm16 = Enumerable.Repeat((byte)1, 1920).ToArray() },
+            new DirectorReplayVoiceFrame { SourceId = "hole", TimeSeconds = .028, Pcm16 = Enumerable.Repeat((byte)2, 1920).ToArray() }
+        };
+        var holeOutput = new FakeOutput();
+        using var hole = new DirectorReplayVoiceStream(holePackets, () => holeOutput);
+        hole.Update(0, 1, false, _ => 1);
+        Check(holeOutput.Bytes.Count == 3840 && holeOutput.Bytes.All(b => b != 0), "Jitter hole was played as silence.");
     }
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     private sealed class FakeOutput : IDirectorReplayVoiceOutput

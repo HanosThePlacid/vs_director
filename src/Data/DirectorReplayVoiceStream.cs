@@ -20,6 +20,7 @@ public sealed class DirectorReplayVoiceStream : IDisposable
     private readonly IReadOnlyList<DirectorReplayVoiceFrame> frames;
     private readonly Func<IDirectorReplayVoiceOutput> create;
     private readonly Dictionary<string, StreamState> streams = new(StringComparer.Ordinal);
+    private readonly DirectorReplayVoiceJoiner joiner = new();
     private int cursor;
     private double lastTime = double.NaN;
     private bool paused;
@@ -51,7 +52,8 @@ public sealed class DirectorReplayVoiceStream : IDisposable
         {
             var frame = frames[cursor++];
             int samples = frame.Pcm16.Length / 2;
-            double end = frame.TimeSeconds + samples / (double)Rate;
+            double start = joiner.Place(frame);
+            double end = start + samples / (double)Rate;
             if (samples == 0 || end <= time) continue; // Seek/long stall only; never discard queued packets.
             string key = string.IsNullOrEmpty(frame.SourceId) ? frame.SpeakerId : frame.SourceId;
             if (!streams.TryGetValue(key, out var state))
@@ -61,8 +63,8 @@ public sealed class DirectorReplayVoiceStream : IDisposable
                 streams.Add(key, state);
             }
             if (state.Output.IsEmpty) state.EndTime = Math.Max(state.EndTime, time);
-            int trim = Math.Clamp((int)Math.Round((state.EndTime - frame.TimeSeconds) * Rate), 0, samples);
-            int silence = Math.Max(0, (int)Math.Round((frame.TimeSeconds - state.EndTime) * Rate));
+            int trim = Math.Clamp((int)Math.Round((state.EndTime - start) * Rate), 0, samples);
+            int silence = Math.Max(0, (int)Math.Round((start - state.EndTime) * Rate));
             int count = samples - trim;
             if (count == 0) continue;
             byte[] pcm = new byte[checked((silence + count) * 2)];
@@ -88,7 +90,7 @@ public sealed class DirectorReplayVoiceStream : IDisposable
     public void Reset()
     {
         foreach (var state in streams.Values) state.Output.Dispose();
-        streams.Clear(); lastTime = double.NaN; cursor = 0;
+        streams.Clear(); lastTime = double.NaN; cursor = 0; joiner.Reset();
     }
     public void Dispose() => Reset();
     private sealed class StreamState(IDirectorReplayVoiceOutput output, double time, DirectorReplayVoiceFrame initial)

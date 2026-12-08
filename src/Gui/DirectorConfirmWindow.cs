@@ -12,21 +12,26 @@ internal sealed class DirectorConfirmWindow : IDisposable
     private readonly string title;
     private readonly string message;
     private readonly Action onConfirm;
+    private readonly string confirmLabel;
+    private readonly string confirmTone;
     private DirectorConfirmDialog? window;
 
-    internal DirectorConfirmWindow(ICoreClientAPI api, string title, string message, Action onConfirm)
+    internal DirectorConfirmWindow(ICoreClientAPI api, string title, string message, Action onConfirm,
+        string? confirmLabel = null, string confirmTone = "danger")
     {
         this.api = api;
         this.title = title;
         this.message = message;
         this.onConfirm = onConfirm;
+        this.confirmLabel = confirmLabel ?? Lang.Get("vsdirector:confirm-delete");
+        this.confirmTone = confirmTone;
     }
 
     internal bool IsOpened => window?.IsVisible == true;
 
     internal void TryOpen()
     {
-        window ??= new DirectorConfirmDialog(api, title, message, onConfirm);
+        window ??= new DirectorConfirmDialog(api, title, message, onConfirm, confirmLabel, confirmTone);
         window.Open();
     }
 
@@ -47,13 +52,18 @@ internal sealed class DirectorConfirmWindow : IDisposable
     {
         private readonly string message;
         private readonly Action onConfirm;
+        private readonly string confirmLabel;
+        private readonly string confirmTone;
         private bool visible;
 
-        internal DirectorConfirmDialog(ICoreClientAPI api, string title, string message, Action onConfirm)
+        internal DirectorConfirmDialog(ICoreClientAPI api, string title, string message, Action onConfirm,
+            string confirmLabel, string confirmTone)
             : base(api, ImGuiWindowFlags.AlwaysAutoResize, title, "vsdirector-confirm", false)
         {
             this.message = message;
             this.onConfirm = onConfirm;
+            this.confirmLabel = confirmLabel;
+            this.confirmTone = confirmTone;
         }
 
         internal bool IsVisible => visible;
@@ -97,15 +107,16 @@ internal sealed class DirectorConfirmWindow : IDisposable
             ImGui.PopTextWrapPos();
             ImGui.Spacing();
 
-            float buttonWidth = MathF.Max(100 * DirectorImGuiTheme.Scale, ImGui.CalcTextSize(Lang.Get("vsdirector:cancel")).X + 32 * DirectorImGuiTheme.Scale);
+            float buttonWidth = MathF.Max(100 * DirectorImGuiTheme.Scale, MathF.Max(
+                ImGui.CalcTextSize(Lang.Get("vsdirector:cancel")).X, ImGui.CalcTextSize(confirmLabel).X) + 32 * DirectorImGuiTheme.Scale);
             using var cancelTone = DirectorImGuiTheme.Button();
             if (ImGui.Button(Lang.Get("vsdirector:cancel"), new System.Numerics.Vector2(buttonWidth, 0)))
             {
                 Close();
             }
             ImGui.SameLine();
-            using var deleteTone = DirectorImGuiTheme.Button("danger");
-            if (ImGui.Button(Lang.Get("vsdirector:confirm-delete"), new System.Numerics.Vector2(buttonWidth, 0)))
+            using var deleteTone = DirectorImGuiTheme.Button(confirmTone);
+            if (ImGui.Button(confirmLabel, new System.Numerics.Vector2(buttonWidth, 0)))
             {
                 Close();
                 onConfirm();

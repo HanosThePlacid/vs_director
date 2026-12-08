@@ -100,6 +100,89 @@ public static class DirectorReplayIO
             : DirectorReplayMath.Normalize(document, cancellationToken);
     }
 
+    /// <summary>
+    /// Reads only the "world" header (world identity and recorded mod list)
+    /// of a replay without decompressing the rest. The document serializes
+    /// <see cref="DirectorReplayDocument.World"/> before the id table and the
+    /// world snapshot, so this stays a few kilobytes of work per file.
+    /// Returns null when the replay has no world header or cannot be read.
+    /// </summary>
+    public static DirectorReplayWorldInfo? TryReadWorldInfo(string path, int maxBytes = 4 * 1024 * 1024)
+    {
+        try
+        {
+            using FileStream file = new(ValidatePath(path), FileMode.Open, FileAccess.Read, FileShare.Read);
+            using GZipStream gzip = new(file, CompressionMode.Decompress, leaveOpen: false);
+            byte[] buffer = new byte[16 * 1024];
+            int length = 0;
+            bool finished = false;
+            while (true)
+            {
+                while (!finished && length < buffer.Length)
+                {
+                    int read = gzip.Read(buffer, length, buffer.Length - length);
+                    if (read == 0) finished = true;
+                    else length += read;
+                }
+
+                switch (TryFindWorld(buffer.AsSpan(0, length), finished, out DirectorReplayWorldInfo? world))
+                {
+                    case HeaderScan.Found:
+                        return world;
+                    case HeaderScan.Absent:
+                        return null;
+                }
+
+                if (finished || buffer.Length >= maxBytes)
+                {
+                    return null;
+                }
+
+                Array.Resize(ref buffer, Math.Min(maxBytes, buffer.Length * 2));
+            }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException
+            or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private enum HeaderScan { Found, Absent, NeedMore }
+
+    private static HeaderScan TryFindWorld(ReadOnlySpan<byte> data, bool final, out DirectorReplayWorldInfo? world)
+    {
+        world = null;
+        Utf8JsonReader reader = new(data, final, default);
+        if (!reader.Read()) return final ? HeaderScan.Absent : HeaderScan.NeedMore;
+        if (reader.TokenType != JsonTokenType.StartObject) return HeaderScan.Absent;
+        while (true)
+        {
+            if (!reader.Read()) return final ? HeaderScan.Absent : HeaderScan.NeedMore;
+            if (reader.TokenType == JsonTokenType.EndObject) return HeaderScan.Absent;
+            if (reader.TokenType != JsonTokenType.PropertyName) return HeaderScan.Absent;
+            bool isWorld = reader.ValueTextEquals("world"u8) || reader.ValueTextEquals("World"u8);
+            if (!reader.Read()) return final ? HeaderScan.Absent : HeaderScan.NeedMore;
+            if (isWorld)
+            {
+                if (reader.TokenType == JsonTokenType.Null) return HeaderScan.Absent;
+                long start = reader.TokenStartIndex;
+                if (!reader.TrySkip()) return final ? HeaderScan.Absent : HeaderScan.NeedMore;
+                ReadOnlySpan<byte> value = data[(int)start..(int)reader.BytesConsumed];
+                world = JsonSerializer.Deserialize<DirectorReplayWorldInfo>(value, SerializerOptions);
+                return world is null ? HeaderScan.Absent : HeaderScan.Found;
+            }
+
+            // Only scalars (schema, id, name, world id) come before the
+            // header. The first object or array that is not "world" is the id
+            // table or the body, so this replay has no world header.
+            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                return HeaderScan.Absent;
+            }
+        }
+    }
+
     public static void Save(
         string path,
         DirectorReplayDocument document,

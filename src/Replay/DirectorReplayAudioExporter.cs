@@ -500,14 +500,16 @@ internal static class DirectorReplayAudioExporter
         stream.SetLength(44L + dataBytes);
 
         short[] output = new short[DirectorReplayVoiceFrame.SampleRate];
+        DirectorReplayVoiceJoiner joiner = new();
         foreach (DirectorReplayVoiceFrame frame in frames)
         {
             cancellationToken.ThrowIfCancellationRequested();
             short[] source = DirectorVoicePcm.FromLittleEndianBytes(frame.Pcm16);
+            double frameStart = joiner.Place(frame);
             long sourceStart = Math.Max(0L, (long)Math.Ceiling(
-                (startSeconds - frame.TimeSeconds) * DirectorReplayVoiceFrame.SampleRate));
+                (startSeconds - frameStart) * DirectorReplayVoiceFrame.SampleRate));
             long destinationStart = Math.Max(0L, (long)Math.Ceiling(
-                (frame.TimeSeconds - startSeconds) * DirectorReplayVoiceFrame.SampleRate));
+                (frameStart - startSeconds) * DirectorReplayVoiceFrame.SampleRate));
             long length = Math.Min(
                 Math.Max(0L, source.Length - sourceStart),
                 Math.Max(0L, totalSamples - destinationStart));
@@ -1235,6 +1237,7 @@ internal static class DirectorReplayAudioExporter
         private readonly IReadOnlyList<DirectorReplayVoiceFrame> frames;
         private readonly DirectorReplayViewportTimeline timeline;
         private readonly List<ActiveVoice> active = new();
+        private readonly DirectorReplayVoiceJoiner joiner = new();
         private int cursor;
 
         internal DirectorReplayVoiceMixer(
@@ -1261,12 +1264,13 @@ internal static class DirectorReplayAudioExporter
             while (cursor < frames.Count && frames[cursor].TimeSeconds <= nextSeconds + 0.000001d)
             {
                 DirectorReplayVoiceFrame frame = frames[cursor++];
-                double frameEnd = frame.TimeSeconds + frame.Pcm16.Length / (double)(sizeof(short) * DirectorReplayVoiceFrame.SampleRate);
+                double start = joiner.Place(frame);
+                double frameEnd = start + frame.Pcm16.Length / (double)(sizeof(short) * DirectorReplayVoiceFrame.SampleRate);
                 if (frameEnd < currentSeconds) continue;
                 short[] samples = DirectorVoicePcm.FromLittleEndianBytes(frame.Pcm16);
                 if (samples.Length > 0)
                 {
-                    active.Add(new ActiveVoice(frame, samples));
+                    active.Add(new ActiveVoice(frame, samples, start));
                 }
             }
 
@@ -1277,7 +1281,7 @@ internal static class DirectorReplayAudioExporter
                 for (int sample = 0; sample < sampleCount; sample++)
                 {
                     double time = currentSeconds + (sample + 0.5d) / sampleCount * span;
-                    double sourcePosition = (time - voice.Frame.TimeSeconds)
+                    double sourcePosition = (time - voice.Start)
                         * DirectorReplayVoiceFrame.SampleRate;
                     if (sourcePosition < 0d || sourcePosition >= voice.Samples.Length)
                     {
@@ -1297,7 +1301,7 @@ internal static class DirectorReplayAudioExporter
                     left[sample] += sampleValue * gainLeft;
                     right[sample] += sampleValue * gainRight;
                 }
-                double end = voice.Frame.TimeSeconds
+                double end = voice.Start
                     + voice.Samples.Length / (double)DirectorReplayVoiceFrame.SampleRate;
                 if (end < currentSeconds - span)
                 {
@@ -1343,6 +1347,6 @@ internal static class DirectorReplayAudioExporter
             return (gain * (float)Math.Sqrt(1d - pan), gain * (float)Math.Sqrt(1d + pan));
         }
 
-        private sealed record ActiveVoice(DirectorReplayVoiceFrame Frame, short[] Samples);
+        private sealed record ActiveVoice(DirectorReplayVoiceFrame Frame, short[] Samples, double Start);
     }
 }
