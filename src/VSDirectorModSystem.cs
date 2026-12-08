@@ -12917,6 +12917,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
 
         leavingWorld = false;
+        if (Runtime.DirectorReplayModSwitcher.HasBackup)
+        {
+            capi.Event.RegisterCallback(_dt =>
+            {
+                if (!disposed) Show(Lang.Get("vsdirector:replay-mods-active-notice"));
+            }, 5000);
+        }
         if (Runtime.DirectorReplayModSwitcher.TakePendingReplay() is { } pendingReplay)
         {
             // Back after "Enable mods and reload world": open the replay it was for.
@@ -15776,6 +15783,15 @@ public sealed partial class VSDirectorModSystem : ModSystem
         message = Lang.Get("vsdirector:obs-only");
         Show(message);
         return false;
+    }
+
+    internal string RestoreReplayModsText()
+    {
+        if (capi is null) return string.Empty;
+        if (!Runtime.DirectorReplayModSwitcher.Restore()) return Lang.Get("vsdirector:replay-mods-no-backup");
+        return Runtime.DirectorReplayModSwitcher.ReloadWorld(capi, string.Empty, out _)
+            ? Lang.Get("vsdirector:replay-mods-restored-reloading")
+            : Lang.Get("vsdirector:replay-mods-restored");
     }
 
     private bool exportWasActive;
