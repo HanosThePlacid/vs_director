@@ -15794,6 +15794,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             : Lang.Get("vsdirector:replay-mods-restored");
     }
 
+    internal void ShowRestoreReplayModsResult() => Show(RestoreReplayModsText());
+
     private bool exportWasActive;
     private long exportStartedMs;
 

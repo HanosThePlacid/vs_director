@@ -50,7 +50,9 @@ internal static class DirectorEscapeMenuComposePatch
             || menu.DialogName != "escapemenu") return;
         RemoveWindow(dialog);
         var api = menu.Api;
-        double height = WindowHeight(owner);
+        bool restoreMods = DirectorReplayModSwitcher.HasBackup;
+        double restoreRow = restoreMods ? MenuRowPitch + 8 : 0;
+        double height = WindowHeight(owner) + restoreRow;
         double width = DirectorPauseControls.WindowWidth;
         double contentWidth = width - 32;
         var bounds = new DirectorPauseWindowBounds(api, menu.Bounds, width, height);
@@ -59,14 +61,22 @@ internal static class DirectorEscapeMenuComposePatch
             .AddStaticText(Lang.Get("vsdirector:escape-window-title"),
                 DirectorFont.WhiteSmallishText().WithOrientation(EnumTextOrientation.Center),
                 ElementBounds.Fixed(16, 10, contentWidth, 24), "title");
-        var content = ElementBounds.Fixed(16, 44, contentWidth, height - 60);
+        var content = ElementBounds.Fixed(16, 44, contentWidth, height - 60 - restoreRow);
         composer.BeginChildElements(content);
         var controls = new DirectorPauseControls(composer, owner, ElementBounds.Fixed(0, 0, 0, 0));
         DirectorEscapeMenuRuntime.Controls = controls;
         controls.AddControls(contentWidth, MenuControlHeight, MenuRowPitch, ToggleRecording, ToggleReplayPause,
             ExitReplay, ToggleOffscreenRendering, CreateCamera, StartFreeCamera, OpenSettings);
         composer.AddInteractiveElement(controls, "controls");
-        composer.EndChildElements().Compose(false);
+        composer.EndChildElements();
+        if (restoreMods)
+        {
+            // Mods are switched to a replay's set: one click puts the player's own back.
+            composer.AddButton(Lang.Get("vsdirector:replay-mods-restore-reload"), () => RestoreMods(composer),
+                ElementBounds.Fixed(16, height - 16 - MenuControlHeight, contentWidth, MenuControlHeight),
+                EnumButtonStyle.Normal, "restoremods");
+        }
+        composer.Compose(false);
         dialog.Composers[SideWindowKey] = composer;
         DirectorEscapeMenuRuntime.Dialog = dialog;
     }
@@ -102,6 +112,13 @@ internal static class DirectorEscapeMenuComposePatch
     private static bool ExitReplay(GuiComposer composer)
     {
         DirectorEscapeMenuRuntime.Owner?.StopReplay();
+        return true;
+    }
+    private static bool RestoreMods(GuiComposer composer)
+    {
+        if (DirectorEscapeMenuRuntime.Owner is not { } owner) return true;
+        CloseEscapeMenu(composer);
+        owner.ShowRestoreReplayModsResult();
         return true;
     }
     private static bool OpenSettings(GuiComposer composer)
