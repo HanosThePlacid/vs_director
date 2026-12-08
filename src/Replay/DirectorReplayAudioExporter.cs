@@ -1266,7 +1266,11 @@ internal static class DirectorReplayAudioExporter
             {
                 return;
             }
-            while (cursor < frames.Count && frames[cursor].TimeSeconds <= nextSeconds + 0.000001d)
+            // The joiner can place a frame up to MaxShiftSeconds before its recorded
+            // time. Admit frames that early, or their start is already rendered when
+            // they arrive and every joined frame loses its head (heard as crackle).
+            while (cursor < frames.Count
+                && frames[cursor].TimeSeconds <= nextSeconds + DirectorReplayVoiceJoiner.MaxShiftSeconds + 0.000001d)
             {
                 DirectorReplayVoiceFrame frame = frames[cursor++];
                 double start = joiner.Place(frame);
