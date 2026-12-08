@@ -14432,6 +14432,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         UpdateVanillaActionLibrary();
         UpdateLiveActionWorkflow();
         DirectorReplayRuntime.Manager?.OnGameTick(deltaTime);
+        AnnounceReplayExportEnd();
         RestoreWorkspaceAfterReplayExport();
         UpdateReplayTimelinePathFollow();
         replayProgressOverlay?.Update();
@@ -15775,6 +15776,40 @@ public sealed partial class VSDirectorModSystem : ModSystem
         message = Lang.Get("vsdirector:obs-only");
         Show(message);
         return false;
+    }
+
+    private bool exportWasActive;
+    private long exportStartedMs;
+
+    /// <summary>
+    /// The export overlay disappears when an export ends, so say clearly that it
+    /// finished, how long it took and where the files are.
+    /// </summary>
+    private void AnnounceReplayExportEnd()
+    {
+        if (capi is null) return;
+        bool active = IsReplayExporting;
+        if (active && !exportWasActive) exportStartedMs = capi.ElapsedMilliseconds;
+        if (!active && exportWasActive)
+        {
+            string status = replay?.ExportStatus ?? "idle";
+            string seconds = ((capi.ElapsedMilliseconds - exportStartedMs) / 1000d).ToString("0", CultureInfo.InvariantCulture);
+            string folder = replay?.ExportOutputDirectory ?? string.Empty;
+            string message = status switch
+            {
+                "complete" => Lang.Get("vsdirector:replay-export-finished", seconds, folder),
+                "error" => Lang.Get("vsdirector:replay-export-failed-notice", replay?.ExportError ?? string.Empty),
+                "converting" or "exporting-audio" => Lang.Get("vsdirector:replay-export-video-done", seconds, folder),
+                _ => string.Empty
+            };
+            if (message.Length > 0)
+            {
+                Show(message);
+                workspace?.ShowWorkspaceNotification(message);
+                capi.Gui.PlaySound(new AssetLocation("sounds/tutorialstepsuccess"), false, 0.6f);
+            }
+        }
+        exportWasActive = active;
     }
 
     private void Show(string message)

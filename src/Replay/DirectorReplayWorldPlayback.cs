@@ -116,6 +116,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private readonly Dictionary<ReplayChunkKey, DirectorReplayBlockEntitySnapshot[]> entitiesByChunk;
     private int historicalSnapshotIndex;
     private readonly Queue<BlockKey> restoreUnobservedEntities = new();
+    private int unobservedPeak = 1;
     private readonly HashSet<BlockKey> baselineBlockEntities;
     private readonly HashSet<string> unavailableBlockEntityClasses = new(StringComparer.Ordinal);
     private readonly Dictionary<BlockKey, DirectorReplayBlockEvent> pendingEventBlockEntities = new();
@@ -368,6 +369,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                 if (baselineChunkIndex >= document.WorldSnapshot.Chunks.Count)
                 {
                     // Block entities and chunk redraws after the last chunk.
+                    if (restoreUnobservedEntities.Count > 0)
+                    {
+                        unobservedPeak = Math.Max(unobservedPeak, restoreUnobservedEntities.Count);
+                        return 0.9d + (1d - restoreUnobservedEntities.Count / (double)unobservedPeak) * 0.05d;
+                    }
                     baselineRedrawPeak = Math.Max(baselineRedrawPeak, pendingChunkRedraws.Count);
                     double tail = baselineRedrawPeak == 0
                         ? 0d
@@ -565,6 +571,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             .Where(c => c.CapturedAtSeconds > targetTime).OrderBy(c => c.CapturedAtSeconds).ToArray();
         historicalChunkIndex = 0;
         restoreUnobservedEntities.Clear();
+        unobservedPeak = 1;
         foreach (var key in touchedBlockEntities)
         {
             if (IsFutureChunk(key, targetTime)) restoreUnobservedEntities.Enqueue(key);
@@ -806,16 +813,24 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             && restoreUnobservedEntities.TryDequeue(out var key))
         {
             var position = key.ToBlockPos();
+            int cost = BlockEntityOperationCost;
             if (originalBlockEntities.Remove(key, out var original))
             {
                 RecreateBlockEntity(original);
                 if (capi.World.BlockAccessor.GetBlockEntity(position) is { } restored)
                     UnmarkReplayBlockEntity(restored);
             }
+            else if (capi.World.BlockAccessor.GetBlockEntity(position) is null)
+            {
+                // Nothing to restore and nothing to remove: most touched positions
+                // after a long playback are plain blocks. Charging them a full block
+                // entity operation made this step take ~50 s on a 1.3M-position seek.
+                cost = 1;
+            }
             else RemoveBlockEntity(position);
             touchedBlockEntities.Remove(key);
             originalBlocks.Remove(key);
-            budget -= BlockEntityOperationCost;
+            budget -= cost;
         }
         Lap(ref rebuildStats.UnobservedTicks, ref sectionStart);
         if (restoreUnobservedEntities.Count > 0) return false;
