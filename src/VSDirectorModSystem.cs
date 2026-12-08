@@ -10835,7 +10835,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (!skipModCheck && capi is { } modApi && replay?.Resolve(selector) is { } target
             && DirectorReplayModCheck.Missing(target.Mods, LoadedModEntries(modApi)) is { Count: > 0 } missingMods)
         {
-            AskToOpenReplayWithMissingMods(modApi, target, missingMods,
+            AskToOpenReplayWithMissingMods(modApi, target,
+                DirectorReplayModCheck.Compare(target.Mods, LoadedModEntries(modApi)).Where(mod => mod.Missing).ToArray(),
                 () => TryPlayReplay(selector, out _, pauseAfterLoad, skipModCheck: true));
             message = Lang.Get("vsdirector:replay-mods-missing-asked", target.Name, missingMods.Count);
             return true;
@@ -10890,7 +10891,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return false;
     }
 
-    private DirectorConfirmWindow? replayModsDialog;
+    private DirectorReplayModsDialog? replayModsDialog;
 
     internal static IEnumerable<string> LoadedModEntries(ICoreAPI api)
         => api.ModLoader.Mods
@@ -10905,20 +10906,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private void AskToOpenReplayWithMissingMods(
         ICoreClientAPI api,
         DirectorReplayInfo target,
-        IReadOnlyList<string> missing,
+        IReadOnlyList<DirectorReplayModEntry> missing,
         Action open)
     {
-        replayModsDialog?.TryClose();
+        replayModsDialog?.Close();
         replayModsDialog?.Dispose();
-        replayModsDialog = new DirectorConfirmWindow(
-            api,
-            Lang.Get("vsdirector:replay-mods-missing-title"),
-            Lang.Get("vsdirector:replay-mods-missing-message", target.Name, missing.Count,
-                string.Join("\n", missing.Select(id => "  - " + id))),
-            open,
-            Lang.Get("vsdirector:replay-mods-missing-open"),
-            "primary");
-        replayModsDialog.TryOpen();
+        replayModsDialog = new DirectorReplayModsDialog(api, target.Name, missing, open);
+        replayModsDialog.Open();
     }
 
     internal bool TryToggleReplayPause(out string message)
