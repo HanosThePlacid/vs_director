@@ -2308,6 +2308,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
             ghost = replayEntity is not null;
         }
 
+        // Never drive a live player with replay samples: on a server the local
+        // player's controls and hand use would be sent as real input.
+        if (replayEntity is null && liveEntity is EntityPlayer)
+        {
+            missing = true;
+            return null;
+        }
         replayEntity ??= liveEntity;
         if (replayEntity is null)
         {

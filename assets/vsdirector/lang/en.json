@@ -3377,6 +3377,8 @@
   "replay-preset-smart-combat-frame-help": "20 s fixed camera that keeps the player and the one they fight most (hits and weapon swings, players or creatures) both in frame, zooming as they move apart or close in.",
   "replay-preset-smart-kill-cam": "Smart: kill cam",
   "replay-preset-smart-kill-cam-help": "Jumps to the next death or knockdown after the playhead (vanilla deaths, Downed mod knockdowns and finishers, player corpses): slow motion into it, a frozen orbit round the body, then normal speed.",
+  "replay-preset-smart-death-replay": "Smart: death replay",
+  "replay-preset-smart-death-replay-help": "Replays the next death after the playhead from the killer's side: 5 s over the killer's shoulder looking at the victim, slowing down into the blow, then a frozen orbit round the body.",
   "replay-preset-smart-highlights": "Smart: highlight markers",
   "replay-preset-smart-highlights-help": "Scans the whole recording and drops timeline markers on deaths, knockdowns, executions, fights, speech and big building bursts so you can jump between them.",
   "replay-preset-smart-montage": "Smart: skip the boring parts",

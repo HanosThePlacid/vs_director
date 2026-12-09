@@ -73,6 +73,15 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         {
             deferredBaseline.Remove(key);
             if (backgroundRefresh == key) backgroundRefresh = null;
+            // The rebuild has not reached this chunk yet and will write it from the
+            // live blocks the server just sent; restoring it now only repeats that
+            // work and stalls the rebuild while the server streams chunks in.
+            if (phase == ApplyPhase.Baseline && historyRefreshChunk != key
+                && baselineChunkOrder.TryGetValue(key, out int order) && order > baselineChunkIndex)
+            {
+                rebuildStats.SkippedRefreshes++;
+                return;
+            }
             if (historyRefreshChunk == key) historyRefreshIndex = 0;
             else if (historyRefreshSet.Add(key)) historyRefreshQueue.Enqueue(key);
         }
@@ -108,6 +117,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private readonly ConditionalWeakTable<BlockEntity, ReplayBlockEntityMarker>
         replayBlockEntities = new();
     private readonly Dictionary<ReplayChunkKey, DirectorReplayChunkSnapshot> baselineChunks;
+    /// <summary>Position in WorldSnapshot.Chunks of the snapshot baselineChunks keeps for each key.</summary>
+    private readonly Dictionary<ReplayChunkKey, int> baselineChunkOrder = new();
     private readonly Dictionary<BlockKey, DirectorReplayBlockEntitySnapshot> baselineBlockEntitySnapshots;
     private readonly Dictionary<BlockKey, IReadOnlyList<DirectorReplayBlockEvent>> blockEventsByPosition;
     private readonly HashSet<BlockKey> legacyEmptyStarts = new();
@@ -178,7 +189,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     {
         public long Frames, RefreshFrames, ChunkTicks, RefreshTicks, UnobservedTicks, ExtraScanTicks,
             ExtraRemoveTicks, RecreateTicks, RedrawTicks, SlowestRecreateTicks;
-        public int Recreated, Unobserved, ExtraRemoved, Redraws;
+        public int Recreated, Unobserved, ExtraRemoved, Redraws, SkippedRefreshes;
         public string SlowestRecreate = "";
         public double NextHeartbeat;
 
@@ -186,7 +197,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         {
             Frames = RefreshFrames = ChunkTicks = RefreshTicks = UnobservedTicks = ExtraScanTicks = 0;
             ExtraRemoveTicks = RecreateTicks = RedrawTicks = SlowestRecreateTicks = 0;
-            Recreated = Unobserved = ExtraRemoved = Redraws = 0;
+            Recreated = Unobserved = ExtraRemoved = Redraws = SkippedRefreshes = 0;
             SlowestRecreate = "";
             NextHeartbeat = 5d;
         }
@@ -195,11 +206,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
         public string Breakdown()
             => string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "{0} frames ({1} spent restoring live chunks, {2:0} ms); work ms: chunks {3:0}, unobserved BEs {4:0} ({5}), "
+                "{0} frames ({1} spent restoring live chunks, {2:0} ms, {15} arrivals left to the rebuild); work ms: chunks {3:0}, unobserved BEs {4:0} ({5}), "
                 + "extra BE scan {6:0}, extra BE removal {7:0} ({8}), BE recreate {9:0} ({10}, slowest {11:0.0} ms {12}), redraws {13:0} ({14})",
                 Frames, RefreshFrames, Ms(RefreshTicks), Ms(ChunkTicks), Ms(UnobservedTicks), Unobserved,
                 Ms(ExtraScanTicks), Ms(ExtraRemoveTicks), ExtraRemoved, Ms(RecreateTicks), Recreated,
-                Ms(SlowestRecreateTicks), SlowestRecreate, Ms(RedrawTicks), Redraws);
+                Ms(SlowestRecreateTicks), SlowestRecreate, Ms(RedrawTicks), Redraws, SkippedRefreshes);
     }
 
     private string RebuildStep()
@@ -252,6 +263,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         baselineChunks = document.WorldSnapshot.Chunks
             .GroupBy(chunk => new ReplayChunkKey(chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ, chunk.Dimension))
             .ToDictionary(group => group.Key, group => group.Last());
+        for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+        {
+            var c = document.WorldSnapshot.Chunks[i];
+            baselineChunkOrder[new ReplayChunkKey(c.ChunkX, c.ChunkY, c.ChunkZ, c.Dimension)] = i;
+        }
         baselineBlockEntitySnapshots = document.WorldSnapshot.BlockEntities
             .GroupBy(snapshot => new BlockKey(snapshot.X, snapshot.Y, snapshot.Z, snapshot.Dimension))
             .ToDictionary(group => group.Key, group => group.Last());

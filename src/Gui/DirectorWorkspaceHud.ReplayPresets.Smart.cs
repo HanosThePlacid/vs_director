@@ -145,6 +145,9 @@ internal sealed partial class DirectorWorkspaceHud
                     TimeSeconds = deaths[0].Time });
                 return track.Id;
             });
+        add("smart-death-replay", PresetSmartGroup, "Smart: death replay",
+            "Replays the next death after the playhead from the killer's side: 5 s over the killer's shoulder looking at the victim, slowing down into the blow, then a frozen orbit round the body.",
+            DeathReplayPreset);
         add("smart-highlights", PresetSmartGroup, "Smart: highlight markers",
             "Scans the whole recording and drops timeline markers on deaths, fights, speech and big building bursts so you can jump between them.",
             c =>
@@ -305,6 +308,102 @@ internal sealed partial class DirectorWorkspaceHud
                 return OrbitPreset(c, "smart-build-cam", center,
                     new(first - c.Start, c.Pose.Yaw, -30, distance), new(last - c.Start, c.Pose.Yaw + 360, -30, distance));
             });
+    }
+
+    // ----- Death replay: killer's view ---------------------------------------------------------
+
+    private static Guid? DeathReplayPreset(ReplayPresetContext c)
+    {
+        List<SmartEvent> deaths = Deaths(c, c.Start, c.Duration);
+        if (deaths.Count == 0 || SourceByKey(c, deaths[0].ActorKey) is not DirectorReplayActorPathSource victim)
+        {
+            c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-death"));
+            return null;
+        }
+        double death = deaths[0].Time;
+        double at = death - c.Start;
+        double lead = Math.Min(5d, Math.Max(0d, at));
+        DirectorReplayActorPathSource? killer = KillerOf(c, victim.ActorKey, death);
+
+        Guid first;
+        if (killer is DirectorReplayActorPathSource k && lead >= 1d)
+        {
+            // Over the killer's shoulder, looking at the victim, up to the blow.
+            DirectorReplayElementTrack view = PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity,
+                "smart-death-replay", PrettyActorName(k));
+            DirectorReplayElementKeyframe key = LookKey(PresetTime(c, at - lead), victim, DirectorReplayTrackMode.OverShoulder, c.CameraPoint);
+            key.SecondaryEntityActorKey = k.ActorKey;
+            key.SecondaryEntityId = k.EntityId;
+            key.BodyPart = "body";
+            key.TrackSmoothTimeSeconds = 0.2d;
+            AddPresetKeyframe(c, view, key);
+            EndPresetTrack(c, view, at);
+            first = view.Id;
+        }
+        else
+        {
+            first = Guid.Empty;
+        }
+
+        DirectorReplayElementTrack orbit = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity,
+            "smart-death-replay", PlayerLabel(victim));
+        double orbitStart = first == Guid.Empty ? at - 2d : at;
+        AddFollowInterval(c, orbit, victim, orbitStart, at + 4d - orbitStart, k =>
+        {
+            k.FollowWorldAligned = true; k.FollowOrbitAngleDegrees = c.Pose.Yaw;
+            k.FollowDistance = 4d; k.FollowHeight = 1.2d; k.FollowSmoothTimeSeconds = 0.15d; k.FollowFov = 60f;
+            k.FollowAnchor = CameraFollowAnchor.Body;
+        }, k => k.FollowOrbitAngleDegrees = NormalizeDegrees(c.Pose.Yaw + 200d), IEase);
+
+        SpeedPreset(c, new(at - lead, 1, IEaseIn), new(at - 1.2d, 0.25, IHold), new(at + 0.2, 1));
+        TimeEffectPreset(c, at + 0.2, at + 3.2, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
+        GradePreset(c, true, new GradeStep(at - lead), new GradeStep(at, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f),
+            new GradeStep(at + 3.2, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f), new GradeStep(at + 4.2));
+        string label = PresetLang("vsdirector:replay-preset-marker-" + deaths[0].Kind) + " · " + PrettyActorName(victim);
+        if (killer is DirectorReplayActorPathSource by) label += " ← " + PrettyActorName(by);
+        c.AddedMarkers.Add(new DirectorReplayMarker { Label = label, TimeSeconds = death });
+        return first == Guid.Empty ? orbit.Id : first;
+    }
+
+    /// <summary>
+    /// Who killed the victim: the actor swinging (attack animation) closest to the victim in
+    /// the 6 s before the death, else the nearest other living actor at the moment of death.
+    /// </summary>
+    private static DirectorReplayActorPathSource? KillerOf(ReplayPresetContext c, string victimKey, double death)
+    {
+        if (c.Document is null || ActorTrack(c.Document, victimKey) is not DirectorReplayActorTrack victim) return null;
+        var score = new Dictionary<string, double>(StringComparer.Ordinal);
+        string? nearest = null;
+        double nearestDistance = 12d * 12d;
+        foreach (DirectorReplayActorTrack actor in c.Document.Actors)
+        {
+            if (actor.ActorKey == victimKey || IsCorpseActor(actor)) continue;
+            for (double t = death - 6d; t <= death + 0.01d; t += 0.25d)
+            {
+                if (SampleAt(actor, t) is not DirectorReplayActorSample a || SampleAt(victim, t) is not DirectorReplayActorSample v) continue;
+                double distance = DistanceSquared(a, v);
+                if (distance > 6d * 6d) continue;
+                if (IsAttacking(a))
+                {
+                    // Later swings and closer swings count more.
+                    score[actor.ActorKey] = score.GetValueOrDefault(actor.ActorKey) + (1d + (t - death + 6d) / 6d) / (1d + distance);
+                }
+            }
+            if (SampleAt(actor, death) is DirectorReplayActorSample at && SampleAt(victim, death) is DirectorReplayActorSample dead)
+            {
+                double distance = DistanceSquared(at, dead);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    nearest = actor.ActorKey;
+                }
+            }
+        }
+        foreach (string key in score.OrderByDescending(item => item.Value).Select(item => item.Key).Append(nearest ?? string.Empty))
+        {
+            if (key.Length > 0 && SourceByKey(c, key) is DirectorReplayActorPathSource source && !IsCorpseSource(source)) return source;
+        }
+        return null;
     }
 
     // ----- Conversation: side-on cuts ---------------------------------------------------------

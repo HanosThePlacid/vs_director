@@ -61,6 +61,7 @@ internal static class SmokeTests
         ("terrain captured in a second dimension survives replay save, trim and normalization", RunSync(ReplayDimensionChecks.TerrainChecks)),
         ("replays from another world are translated to this world's blocks and items", RunSync(ReplayRetargetChecks.Run)),
         ("replays keep their recorded mod list, readable from the header and compared with loaded mods", RunSync(ReplayModChecks.Run)),
+        ("watching a replay drops world-changing client packets and nothing else", RunSync(ReplayWorldSafetyChecks.Run)),
         ("voice jitter holes are closed at capture, playback and export", RunSync(ReplayVoiceJoinChecks.Run)),
         ("continuous voice preserves packets at low FPS and handles pause, seek and silence", RunSync(ReplayVoiceStreamChecks.Run)),
         ("voice audio keyframes load PCM WAV, downmix stereo and resample to timestamped replay frames", RunSync(ReplayAudioFileChecks.Run)),

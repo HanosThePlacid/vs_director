@@ -3234,6 +3234,8 @@
   "replay-preset-smart-combat-frame": "智能：战斗构图",
   "replay-preset-smart-combat-frame-help": "固定相机将玩家与其交手最多的对象（命中与武器挥动，玩家或生物）同时纳入画面，并随两者距离变化调整变焦，持续 20 秒。",
   "replay-preset-smart-combat-help": "查找接下来 2 分钟内玩家附近的每次命中（原版、Combat Overhaul、Aegis Combat 以及 Downed 倒地），为其添加冲击抖动、视野脉冲和短暂的命中停顿。",
+  "replay-preset-smart-death-replay": "智能：死亡回放",
+  "replay-preset-smart-death-replay-help": "从凶手一侧回放播放头之后的下一次死亡：先在凶手肩后看向受害者 5 秒，在致命一击前放慢，然后定格环绕尸体。",
   "replay-preset-smart-highlights": "智能：精彩时刻标记",
   "replay-preset-smart-highlights-help": "扫描整段录像，在死亡、倒地、处决、战斗、说话和集中建造处添加时间轴标记，方便快速跳转。",
   "replay-preset-smart-kill-cam": "智能：死亡镜头",
