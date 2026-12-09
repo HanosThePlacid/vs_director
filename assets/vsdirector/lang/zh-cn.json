@@ -883,6 +883,8 @@
   "replay-export-width": "宽度",
   "replay-export-height": "高度",
   "replay-export-ffmpeg-path": "FFmpeg 路径",
+  "replay-export-uncap-fps": "导出时解除帧率限制",
+  "replay-export-uncap-fps-help": "捕获帧时忽略游戏的最大帧率设置，让导出以显卡能达到的最快速度渲染。你的设置不会被修改，导出结束后恢复生效。",
   "replay-export-audio": "回放音频",
   "replay-export-audio-bitrate": "AAC 码率",
   "replay-export-settle": "稳定帧数",

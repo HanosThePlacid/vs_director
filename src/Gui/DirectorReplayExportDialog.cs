@@ -20,6 +20,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
     private string startText = "0", endText = "0", scaleText = "1", fpsText = "30";
     private string widthText = "1920", heightText = "1080", qualityText = "18", bitrateText = "0";
     private bool includeAudio = true;
+    private bool uncapFrameRate = true;
     private string audioBitrateText = "192", settleText = "1", outputText = "", ffmpegText = "ffmpeg";
     private string validationText = "";
     private Task<string>? codecProbe;
@@ -46,7 +47,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         widthText = N(config.OffscreenWidth); heightText = N(config.OffscreenHeight);
         qualityText = N(config.FfmpegVideoCrf); bitrateText = N(config.OffscreenVideoBitrateKbps);
         includeAudio = true;
-        audioBitrateText = N(config.FfmpegAudioBitrateKbps); settleText = N(config.ReplayExportWarmupFrames);
+        audioBitrateText = N(config.FfmpegAudioBitrateKbps); settleText = N(config.ReplayExportWarmupFrames); uncapFrameRate = config.ReplayExportUncapFrameRate;
         outputText = config.RecordingOutputDirectory; ffmpegText = config.FfmpegPath;
         encoder = config.OffscreenEncoder; preset = config.FfmpegVideoPreset;
         validationText = "";
@@ -78,6 +79,8 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         Input(L("replay-export-output"), "##output", ref outputText);
         Input(L("replay-export-ffmpeg-path"), "##ffmpeg", ref ffmpegText);
         ImGui.Checkbox(L("replay-export-audio"), ref includeAudio);
+        ImGui.Checkbox(L("replay-export-uncap-fps"), ref uncapFrameRate);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(L("replay-export-uncap-fps-help"));
         Input(L("replay-export-audio-bitrate"), "##audio-bitrate", ref audioBitrateText);
         Input(L("replay-export-settle"), "##settle", ref settleText);
         ImGui.Spacing();
@@ -256,7 +259,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
             Backend = DirectorReplayExportBackend.Ffmpeg, FramesPerSecond = fps, Width = width, Height = height, Encoder = encoder,
             VideoQuality = quality, VideoBitrateKbps = bitrate, IncludeAudio = includeAudio, AudioBitrateKbps = audioBitrate,
             SoftwarePreset = preset, OutputDirectory = outputText.Trim(), FfmpegPath = ffmpegText.Trim(),
-            SettleFrames = settle
+            SettleFrames = settle, UncapFrameRate = uncapFrameRate
         };
         return true;
     }

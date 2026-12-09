@@ -72,6 +72,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
 
     public bool IsExporting => session is not null;
 
+
+    internal bool CapturesUncapped => session is { Finalizing: false, UncapFrameRate: true };
+
     public string Status
     {
         get
@@ -382,6 +385,7 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
                 audioPlan,
                 options.FfmpegPath,
                 options.AudioBitrateKbps);
+            created.UncapFrameRate = options.UncapFrameRate;
             created.Boundaries = exportTimeline.Clips.SelectMany(c => new[] { c.TimelineStartSeconds, c.TimelineStartSeconds + c.DurationSeconds })
                 .Concat(exportTimeline.ElementKeyframes.Select(k => k.TimeSeconds)).Distinct().Order().ToArray();
             created.HasRemappedContent = exportTimeline.ElementKeyframes.Any(k => k.TrackType == DirectorReplayElementTrackType.Freeze);
@@ -487,6 +491,11 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
 
     public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
     {
+        // The game copies its FPS setting into Platform.MaxFps at the start of each
+        // frame and sleeps on it before the next one; 241+ means no limit. Writing
+        // it here, late in the frame, skips that sleep while frames are captured.
+        // The setting itself is untouched, so the limit returns on its own.
+        if (CapturesUncapped) game.Platform.MaxFps = 1000f;
         _ = deltaTime;
         if (stage == EnumRenderStage.Ortho) receivedOrtho = true;
         else if (stage == EnumRenderStage.Done)
@@ -1239,6 +1248,8 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         public CancellationTokenSource Cancellation { get; } = new();
 
         public bool Finalizing { get; set; }
+
+        public bool UncapFrameRate { get; set; }
 
         /// <summary>Audio render + mux thread is running.</summary>
         public volatile bool AudioRunning;

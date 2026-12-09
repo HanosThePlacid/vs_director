@@ -215,6 +215,8 @@ public sealed class DirectorConfig
 
     public int ReplayExportWarmupFrames { get; set; } = 1;
 
+    public bool ReplayExportUncapFrameRate { get; set; } = true;
+
     public bool LockInputDuringReplay { get; set; } = true;
 
     public void Normalize()
@@ -387,6 +389,7 @@ public sealed class DirectorConfig
         ReplayFreeCameraSpeed = source.ReplayFreeCameraSpeed;
         ReplayFreeCameraMouseSensitivity = source.ReplayFreeCameraMouseSensitivity;
         ReplayExportWarmupFrames = source.ReplayExportWarmupFrames;
+        ReplayExportUncapFrameRate = source.ReplayExportUncapFrameRate;
         LockInputDuringReplay = source.LockInputDuringReplay;
     }
 

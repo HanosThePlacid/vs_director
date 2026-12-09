@@ -39,6 +39,9 @@ public sealed class DirectorReplayExportOptions
 
     public int SettleFrames { get; set; } = 1;
 
+    /// <summary>Ignore the game's FPS limit while frames are captured, so export runs as fast as the GPU allows.</summary>
+    public bool UncapFrameRate { get; set; } = true;
+
     public DirectorReplayExportOptions DeepClone() => (DirectorReplayExportOptions)MemberwiseClone();
 }
 

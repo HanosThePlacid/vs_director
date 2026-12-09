@@ -891,6 +891,8 @@
   "replay-export-width": "Width",
   "replay-export-height": "Height",
   "replay-export-ffmpeg-path": "FFmpeg path",
+  "replay-export-uncap-fps": "Uncap FPS while exporting",
+  "replay-export-uncap-fps-help": "Ignores the game's max FPS setting while frames are captured, so the export renders as fast as your GPU allows. Your setting is untouched and applies again when the export ends.",
   "replay-export-audio": "Replay audio",
   "replay-export-audio-bitrate": "AAC kbps",
   "replay-export-settle": "Settle frames",

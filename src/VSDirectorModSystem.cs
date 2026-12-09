@@ -11870,6 +11870,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             config.ObsWebSocketUrl = options.ObsWebSocketUrl;
             config.ObsWebSocketPassword = options.ObsWebSocketPassword;
             config.ReplayExportWarmupFrames = Math.Clamp(options.SettleFrames, 0, 8);
+            config.ReplayExportUncapFrameRate = options.UncapFrameRate;
             config.Normalize();
             SaveConfig();
         }
