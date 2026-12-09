@@ -10,6 +10,7 @@ internal static class ServerCaptureChecks
     internal static void Run()
     {
         RoundTrip();
+        Effects();
         string root = Path.Combine(Path.GetTempPath(), "director-servercap-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -20,6 +21,33 @@ internal static class ServerCaptureChecks
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void Effects()
+    {
+        var writer = new DirectorServerCaptureStreamWriter(0d);
+        var p = new DirectorServerCaptureEntity { EntityId = 1, Code = "game:player", PlayerUid = "u", PlayerName = "P" };
+        writer.WriteEntity(p);
+        List<byte[]> gear = [[1], [], [2, 3]];
+        writer.WriteSample(new DirectorServerCaptureSample { TimeSeconds = 0.1, EntityId = 1, Equipment = gear,
+            Flags = DirectorServerCaptureSampleFlags.Hurt });
+        writer.WriteSample(new DirectorServerCaptureSample { TimeSeconds = 0.2, EntityId = 1, Equipment = gear,
+            Flags = DirectorServerCaptureSampleFlags.Dead });
+        writer.WriteSound(new DirectorServerCaptureSound { TimeSeconds = 0.3, Location = "game:sounds/block/plant", X = 10.5, Y = 32868.25, Z = -4, Pitch = 1.1f, Volume = 0.5f, Range = 16f, SoundType = 1 });
+        writer.WriteParticle(new DirectorServerCaptureParticle { TimeSeconds = 0.4, ProviderType = "X.Y, Z", Data = [5, 6], X = 1, Y = 2, Z = 3 });
+        var data = new DirectorServerCaptureSegmentData();
+        DirectorServerCaptureStreamReader.Read(new MemoryStream(writer.ToCompressed()), data);
+        Expect(data.Samples.Count == 2 && data.Samples[1].Equipment.Count == 3 && data.Samples[1].Equipment[2][1] == 3, "equipment round-trips and carries over");
+        Expect(data.Samples[0].Flags == DirectorServerCaptureSampleFlags.Hurt && data.Samples[1].Flags == DirectorServerCaptureSampleFlags.Dead, "hurt and dead flags round-trip");
+        var sound = data.Sounds.Single();
+        Expect(sound.Location == "game:sounds/block/plant" && Math.Abs(sound.Y - 32868.25) < 0.07 && sound.SoundType == 1 && Math.Abs(sound.Volume - 0.5f) < 1e-6, "sounds round-trip");
+        Expect(data.Particles.Single().ProviderType == "X.Y, Z" && data.Particles[0].Data.Length == 2, "particles round-trip");
+
+        var dead = DirectorServerCaptureSlice.ToReplaySample(data.Samples[1], 0, player: true, 0.25);
+        Expect(dead.Animations.SequenceEqual(["die"]), "dead entities play the death pose");
+        Expect(dead.EquipmentItems.Count == 3, "player armor reaches the replay");
+        Expect(dead.HasThirdPersonPose && dead.HasRenderColor && dead.RenderColor != -1, "head pose and hurt tint are set");
+        Expect(DirectorServerCaptureSlice.HurtTint(0) == unchecked((int)0xFFFF6464) && DirectorServerCaptureSlice.HurtTint(0.6) == -1, "hurt tint fades to white");
     }
 
     private static void RoundTrip()

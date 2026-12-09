@@ -69,6 +69,20 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
         actors.WriteGone(gone);
     }
 
+    public void AddSound(DirectorServerCaptureSound sound)
+    {
+        if (stopped) return;
+        Advance(sound.TimeSeconds);
+        actors.WriteSound(sound);
+    }
+
+    public void AddParticle(DirectorServerCaptureParticle particle)
+    {
+        if (stopped) return;
+        Advance(particle.TimeSeconds);
+        actors.WriteParticle(particle);
+    }
+
     public void AddBlock(DirectorServerCaptureBlock block)
     {
         if (stopped) return;
@@ -374,7 +388,12 @@ public static class DirectorServerCaptureSlice
                 SimulationRange = 128,
                 InitialState = state
             };
-            foreach (var sample in samples) track.Samples.Add(ToReplaySample(sample, from, entity.IsPlayer));
+            double lastHurt = double.NegativeInfinity;
+            foreach (var sample in samples)
+            {
+                if ((sample.Flags & DirectorServerCaptureSampleFlags.Hurt) != 0) lastHurt = sample.TimeSeconds;
+                track.Samples.Add(ToReplaySample(sample, from, entity.IsPlayer, sample.TimeSeconds - lastHurt));
+            }
             double end = actorData.Gone.Where(g => g.EntityId == entity.EntityId && g.TimeSeconds >= samples[^1].TimeSeconds)
                 .Select(g => g.TimeSeconds - from).DefaultIfEmpty(samples[^1].TimeSeconds - from).Min();
             track.Lifetimes.Add(new DirectorReplayActorLifetime
@@ -385,6 +404,40 @@ public static class DirectorServerCaptureSlice
             });
             document.Actors.Add(track);
         }
+
+        // ----- Sounds and particles near the focus ---------------------------------
+        long soundId = 1;
+        foreach (var sound in actorData.Sounds)
+        {
+            if (sound.TimeSeconds < from || sound.TimeSeconds > to) continue;
+            int dim = (int)Math.Floor(sound.Y / DimensionSizeInBlocks);
+            if (!Near(sound.X, sound.Z, dim, sound.TimeSeconds)) continue;
+            document.SoundEvents.Add(new DirectorReplaySoundEvent
+            {
+                TimeSeconds = sound.TimeSeconds - from,
+                Location = sound.Location,
+                InstanceId = -(soundId++),
+                Action = DirectorReplaySoundAction.Play,
+                X = sound.X, Y = sound.Y, Z = sound.Z,
+                Volume = sound.Volume, Pitch = sound.Pitch, Range = sound.Range,
+                ReferenceDistance = 3f,
+                SoundType = sound.SoundType
+            });
+        }
+        foreach (var particle in actorData.Particles)
+        {
+            if (particle.TimeSeconds < from || particle.TimeSeconds > to || particle.ProviderType.Length == 0) continue;
+            int dim = (int)Math.Floor(particle.Y / DimensionSizeInBlocks);
+            if (!Near(particle.X, particle.Z, dim, particle.TimeSeconds)) continue;
+            document.ParticleEvents.Add(new DirectorReplayParticleEvent
+            {
+                TimeSeconds = particle.TimeSeconds - from,
+                Kind = DirectorReplayParticleKind.Provider,
+                ProviderType = particle.ProviderType,
+                ProviderData = particle.Data
+            });
+        }
+        if (document.ParticleEvents.Count > 0) document.ParticleCaptureVersion = DirectorReplayDocument.CurrentParticleCaptureVersion;
 
         // ----- World -------------------------------------------------------------
         var baselines = new Dictionary<(int, int, int, int), (int[] Solid, int[] Fluid, Dictionary<(int, int, int), DirectorReplayBlockEntitySnapshot> Entities)>();
@@ -501,7 +554,31 @@ public static class DirectorServerCaptureSlice
         return path[lo];
     }
 
-    internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player)
+    private const double DimensionSizeInBlocks = 32768d;
+    private const double HurtFlashSeconds = 0.5d;
+    private const int HurtColor = unchecked((int)0xFFFF6464); // the game's ColorUtil.ToRgba(255, 255, 100, 100)
+    private const float HeadYawLimit = 43f * MathF.PI / 180f;
+    private const float HeadPitchLimit = 69f * MathF.PI / 180f;
+
+    /// <summary>The game's damage tint: full hurt colour on the hit, fading to white over half a second.</summary>
+    internal static int HurtTint(double secondsSinceHurt)
+    {
+        if (secondsSinceHurt < 0d || secondsSinceHurt >= HurtFlashSeconds) return -1;
+        double t = secondsSinceHurt / HurtFlashSeconds;
+        int Mix(int shift) => (int)Math.Round(((HurtColor >> shift) & 0xFF) * (1d - t) + 255d * t) << shift;
+        return unchecked((int)0xFF000000) | Mix(16) | Mix(8) | Mix(0);
+    }
+
+    private static float AngleDistance(float from, float to)
+    {
+        float d = (to - from) % (2f * MathF.PI);
+        if (d > MathF.PI) d -= 2f * MathF.PI;
+        if (d < -MathF.PI) d += 2f * MathF.PI;
+        return d;
+    }
+
+    internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player,
+        double secondsSinceHurt = double.PositiveInfinity)
     {
         var sample = new DirectorReplayActorSample
         {
@@ -515,10 +592,29 @@ public static class DirectorServerCaptureSlice
             Controls = s.Controls,
             ServerControls = s.Controls,
             BodyYawServer = s.BodyYaw,
-            Animations = s.Animations.ToList()
+            Animations = s.Animations.ToList(),
+            HasRenderColor = true,
+            RenderColor = HurtTint(secondsSinceHurt)
         };
+        if ((s.Flags & DirectorServerCaptureSampleFlags.Dead) != 0 && !sample.Animations.Contains("die"))
+        {
+            sample.Animations.Clear();
+            sample.Animations.Add("die");
+        }
         if (player)
         {
+            // The server never computes where a player's head points; the game's
+            // head controller derives it on each client from look and body yaw.
+            float body = s.BodyYaw == 0f ? s.Yaw : s.BodyYaw;
+            float headYaw = Math.Clamp(AngleDistance(body, s.Yaw), -HeadYawLimit, HeadYawLimit);
+            float headPitch = Math.Clamp((s.Pitch - MathF.PI) * 0.75f, -HeadPitchLimit, HeadPitchLimit);
+            sample.HeadYaw = headYaw;
+            sample.HeadPitch = headPitch;
+            sample.HasThirdPersonPose = true;
+            sample.ThirdPersonBodyYaw = body;
+            sample.ThirdPersonHeadYaw = headYaw;
+            sample.ThirdPersonHeadPitch = headPitch;
+            sample.EquipmentItems = s.Equipment.Select(item => item).ToList();
             sample.HasPlayerState = true;
             sample.WalkYaw = s.BodyYaw;
             sample.RightHandItem = s.RightHand;

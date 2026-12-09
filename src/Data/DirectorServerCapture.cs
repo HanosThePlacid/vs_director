@@ -79,7 +79,11 @@ public enum DirectorServerCaptureSampleFlags : byte
     None = 0,
     OnGround = 1,
     FeetInLiquid = 2,
-    Swimming = 4
+    Swimming = 4,
+    /// <summary>The entity is dead (body still in the world).</summary>
+    Dead = 8,
+    /// <summary>The entity took damage since the previous sample.</summary>
+    Hurt = 16
 }
 
 public sealed class DirectorServerCaptureSample
@@ -100,6 +104,35 @@ public sealed class DirectorServerCaptureSample
     public string[] Animations { get; set; } = [];
     public byte[] RightHand { get; set; } = [];
     public byte[] LeftHand { get; set; } = [];
+    /// <summary>Players: the character inventory (armor, clothes), one entry per slot.</summary>
+    public List<byte[]> Equipment { get; set; } = [];
+}
+
+/// <summary>A sound the server sent to players (block breaking, creature calls, hits).</summary>
+public sealed class DirectorServerCaptureSound
+{
+    public double TimeSeconds { get; set; }
+    public string Location { get; set; } = string.Empty;
+    /// <summary>World position; Y is the internal Y (dimension * 32768 + y).</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Z { get; set; }
+    public float Pitch { get; set; } = 1f;
+    public float Range { get; set; } = 32f;
+    public float Volume { get; set; } = 1f;
+    public int SoundType { get; set; }
+}
+
+/// <summary>A particle burst the server sent to players.</summary>
+public sealed class DirectorServerCaptureParticle
+{
+    public double TimeSeconds { get; set; }
+    public string ProviderType { get; set; } = string.Empty;
+    public byte[] Data { get; set; } = [];
+    /// <summary>World position; Y is the internal Y.</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Z { get; set; }
 }
 
 public sealed class DirectorServerCaptureBlock
@@ -149,6 +182,8 @@ public sealed class DirectorServerCaptureSegmentData
     public List<DirectorServerCaptureGone> Gone { get; } = [];
     public List<DirectorServerCaptureBlock> Blocks { get; } = [];
     public List<DirectorServerCaptureChunk> Chunks { get; } = [];
+    public List<DirectorServerCaptureSound> Sounds { get; } = [];
+    public List<DirectorServerCaptureParticle> Particles { get; } = [];
 }
 
 internal enum DirectorServerCaptureTag : byte
@@ -158,7 +193,9 @@ internal enum DirectorServerCaptureTag : byte
     Block = 3,
     Chunk = 4,
     State = 5,
-    Gone = 6
+    Gone = 6,
+    Sound = 7,
+    Particle = 8
 }
 
 /// <summary>Encodes one segment stream (actors or world) in memory.</summary>
@@ -180,6 +217,7 @@ public sealed class DirectorServerCaptureStreamWriter
         public int Controls;
         public string[] Animations = [];
         public byte[] Right = [], Left = [];
+        public List<byte[]> Equipment = [];
         public bool HasSample;
     }
 
@@ -221,7 +259,9 @@ public sealed class DirectorServerCaptureStreamWriter
         bool animations = !entity.HasSample || !entity.Animations.AsSpan().SequenceEqual(sample.Animations ?? []);
         bool hands = !entity.HasSample || !entity.Right.AsSpan().SequenceEqual(sample.RightHand ?? [])
             || !entity.Left.AsSpan().SequenceEqual(sample.LeftHand ?? []);
-        byte changes = (byte)((dimension ? 1 : 0) | (controls ? 2 : 0) | (animations ? 4 : 0) | (hands ? 8 : 0));
+        List<byte[]> equipment = sample.Equipment ?? [];
+        bool gear = equipment.Count > 0 && (!entity.HasSample || !SameItems(entity.Equipment, equipment));
+        byte changes = (byte)((dimension ? 1 : 0) | (controls ? 2 : 0) | (animations ? 4 : 0) | (hands ? 8 : 0) | (gear ? 16 : 0));
         writer.Write(changes);
         writer.Write((byte)sample.Flags);
         DirectorServerCaptureVarInt.WriteSigned(writer, qx - entity.Qx);
@@ -245,6 +285,12 @@ public sealed class DirectorServerCaptureStreamWriter
             WriteBytes(sample.RightHand);
             WriteBytes(sample.LeftHand);
         }
+        if (gear)
+        {
+            DirectorServerCaptureVarInt.WriteUnsigned(writer, (ulong)equipment.Count);
+            foreach (byte[] item in equipment) WriteBytes(item);
+            entity.Equipment = equipment;
+        }
         entity.Qx = qx; entity.Qy = qy; entity.Qz = qz;
         entity.Dimension = sample.Dimension;
         entity.Controls = sample.Controls;
@@ -252,6 +298,41 @@ public sealed class DirectorServerCaptureStreamWriter
         entity.Right = sample.RightHand ?? [];
         entity.Left = sample.LeftHand ?? [];
         entity.HasSample = true;
+        Records++;
+    }
+
+    private static bool SameItems(List<byte[]> a, List<byte[]> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+            if (!a[i].AsSpan().SequenceEqual(b[i])) return false;
+        return true;
+    }
+
+    public void WriteSound(DirectorServerCaptureSound sound)
+    {
+        writer.Write((byte)DirectorServerCaptureTag.Sound);
+        WriteTime(sound.TimeSeconds);
+        WriteString(sound.Location);
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(sound.X * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(sound.Y * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(sound.Z * 16d));
+        writer.Write(sound.Pitch);
+        writer.Write(sound.Range);
+        writer.Write(sound.Volume);
+        DirectorServerCaptureVarInt.WriteSigned(writer, sound.SoundType);
+        Records++;
+    }
+
+    public void WriteParticle(DirectorServerCaptureParticle particle)
+    {
+        writer.Write((byte)DirectorServerCaptureTag.Particle);
+        WriteTime(particle.TimeSeconds);
+        WriteString(particle.ProviderType);
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(particle.X * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(particle.Y * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(particle.Z * 16d));
+        WriteBytes(particle.Data);
         Records++;
     }
 
@@ -486,7 +567,8 @@ public static class DirectorServerCaptureStreamReader
                         Controls = last?.Controls ?? 0,
                         Animations = last?.Animations ?? [],
                         RightHand = last?.RightHand ?? [],
-                        LeftHand = last?.LeftHand ?? []
+                        LeftHand = last?.LeftHand ?? [],
+                        Equipment = last?.Equipment ?? []
                     };
                     if ((changes & 1) != 0) sample.Dimension = (int)DirectorServerCaptureVarInt.ReadSigned(reader);
                     if ((changes & 2) != 0) sample.Controls = (int)DirectorServerCaptureVarInt.ReadSigned(reader);
@@ -503,10 +585,43 @@ public static class DirectorServerCaptureStreamReader
                         sample.RightHand = ReadBytes();
                         sample.LeftHand = ReadBytes();
                     }
+                    if ((changes & 16) != 0)
+                    {
+                        ulong count = DirectorServerCaptureVarInt.ReadUnsigned(reader);
+                        if (count > 256) throw new InvalidDataException("Too many equipment slots.");
+                        var gear = new List<byte[]>((int)count);
+                        for (ulong i = 0; i < count; i++) gear.Add(ReadBytes());
+                        sample.Equipment = gear;
+                    }
                     previous[id] = sample;
                     if (keepSample is null || keepSample(into.Entities[id], sample)) into.Samples.Add(sample);
                     break;
                 }
+                case DirectorServerCaptureTag.Sound:
+                    into.Sounds.Add(new DirectorServerCaptureSound
+                    {
+                        TimeSeconds = ReadTime(),
+                        Location = ReadString(),
+                        X = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Pitch = reader.ReadSingle(),
+                        Range = reader.ReadSingle(),
+                        Volume = reader.ReadSingle(),
+                        SoundType = (int)DirectorServerCaptureVarInt.ReadSigned(reader)
+                    });
+                    break;
+                case DirectorServerCaptureTag.Particle:
+                    into.Particles.Add(new DirectorServerCaptureParticle
+                    {
+                        TimeSeconds = ReadTime(),
+                        ProviderType = ReadString(),
+                        X = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Data = ReadBytes()
+                    });
+                    break;
                 case DirectorServerCaptureTag.State:
                     into.States.Add(new DirectorServerCaptureState { EntityId = ReadRef(), TimeSeconds = ReadTime(), Data = ReadBytes() });
                     break;

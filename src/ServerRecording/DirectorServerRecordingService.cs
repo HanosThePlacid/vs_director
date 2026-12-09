@@ -32,6 +32,13 @@ internal sealed class DirectorServerRecordingService : IDisposable
 
     private static DirectorServerRecordingService? active;
     private static readonly ConcurrentQueue<BlockPos> changedBlocks = new();
+    private static readonly ConcurrentQueue<DirectorServerCaptureSound> sounds = new();
+    private static readonly ConcurrentQueue<DirectorServerCaptureParticle> particles = new();
+    /// <summary>Where players were at the last sample: sounds and particles far from all of them are skipped.</summary>
+    private static volatile (double X, double Y, double Z)[] listeners = [];
+    private static float listenRadius = 48f;
+    private const int MaxParticlesPerTick = 400;
+    private const double StrideBlocks = 1.6d;
 
     private readonly ICoreServerAPI sapi;
     private readonly DirectorServerConfig config;
@@ -59,6 +66,11 @@ internal sealed class DirectorServerRecordingService : IDisposable
         public byte[] StateHash = [];
         public ItemStack? Right, Left;
         public byte[] RightBytes = [], LeftBytes = [];
+        public List<byte[]> Gear = [];
+        public double NextGear;
+        public int HurtCounter = -1;
+        public double LastX, LastZ, Walked;
+        public bool HasPosition;
     }
 
     public DirectorServerRecordingService(ICoreServerAPI sapi, DirectorServerConfig config, DirectorPermissionServer permissions)
@@ -103,11 +115,73 @@ internal sealed class DirectorServerRecordingService : IDisposable
                 [typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(bool)]);
             if (one is not null) harmony.Patch(one, prefix: new HarmonyMethod(typeof(DirectorServerRecordingService), nameof(OnSetBlock)));
             if (many is null || one is null) logger.Warning("VS Director: server recording could not hook every block update path.");
+            var sound = AccessTools.Method(typeof(ServerMain), "PlaySoundAtExceptPlayer");
+            if (sound is not null) harmony.Patch(sound, prefix: new HarmonyMethod(typeof(DirectorServerRecordingService), nameof(OnSound)));
+            else logger.Warning("VS Director: server recording could not hook sounds.");
+            var particle = AccessTools.Method(typeof(ServerMain), "SpawnParticles", [typeof(IParticlePropertiesProvider), typeof(IPlayer)]);
+            if (particle is not null) harmony.Patch(particle, prefix: new HarmonyMethod(typeof(DirectorServerRecordingService), nameof(OnParticles)));
+            else logger.Warning("VS Director: server recording could not hook particles.");
         }
         catch (Exception exception)
         {
             logger.Warning("VS Director: server recording block hook failed: {0}", exception.Message);
         }
+    }
+
+    private static bool Heard(double x, double y, double z)
+    {
+        float r = listenRadius;
+        foreach (var (lx, ly, lz) in listeners)
+        {
+            double dx = lx - x, dy = ly - y, dz = lz - z;
+            if (dx * dx + dy * dy + dz * dz <= r * r) return true;
+        }
+        return false;
+    }
+
+    private static void OnSound(AssetLocation location, double posx, double posy, double posz, float pitch, float range, float volume, EnumSoundType soundType)
+    {
+        try
+        {
+            DirectorServerRecordingService? service = active;
+            if (service?.recorder is null || location is null) return;
+            // Player-relative sounds (0,0,0) are UI sounds meant for one player.
+            if (posx == 0d && posy == 0d && posz == 0d) return;
+            if (!Heard(posx, posy, posz)) return;
+            sounds.Enqueue(new DirectorServerCaptureSound
+            {
+                TimeSeconds = service.clock.Elapsed.TotalSeconds,
+                Location = location.ToString(),
+                X = posx, Y = posy, Z = posz,
+                Pitch = pitch, Range = range, Volume = volume, SoundType = (int)soundType
+            });
+        }
+        catch (Exception) { }
+    }
+
+    private static void OnParticles(IParticlePropertiesProvider provider)
+    {
+        try
+        {
+            DirectorServerRecordingService? service = active;
+            if (service?.recorder is null || provider is null || particles.Count > MaxParticlesPerTick * 4) return;
+            Vec3d pos = provider.Pos;
+            if (pos is null || !Heard(pos.X, pos.Y, pos.Z)) return;
+            particles.Enqueue(new DirectorServerCaptureParticle
+            {
+                TimeSeconds = service.clock.Elapsed.TotalSeconds,
+                ProviderType = provider.GetType().AssemblyQualifiedName ?? provider.GetType().FullName ?? "",
+                Data = DirectorReplaySerialization.SerializeParticle(provider),
+                X = pos.X, Y = pos.Y, Z = pos.Z
+            });
+        }
+        catch (Exception) { }
+    }
+
+    private void DrainEffects()
+    {
+        while (sounds.TryDequeue(out var sound)) recorder!.AddSound(sound);
+        for (int i = 0; i < MaxParticlesPerTick && particles.TryDequeue(out var particle); i++) recorder!.AddParticle(particle);
     }
 
     private static void OnSetBlocks(List<BlockPos> positions)
@@ -281,6 +355,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
         {
             double now = clock.Elapsed.TotalSeconds;
             DrainBlockChanges(now);
+            DrainEffects();
             CaptureChunks(now);
             if (now >= nextSample)
             {
@@ -310,6 +385,10 @@ internal sealed class DirectorServerRecordingService : IDisposable
     {
         var seen = new HashSet<long>();
         float radius = Math.Clamp(config.ServerRecordingEntityRadius, 8, 256);
+        listenRadius = radius;
+        listeners = sapi.World.AllOnlinePlayers
+            .Where(p => p.Entity is not null && p is IServerPlayer { ConnectionState: EnumClientState.Playing })
+            .Select(p => (p.Entity.ServerPos.X, p.Entity.ServerPos.InternalY, p.Entity.ServerPos.Z)).ToArray();
         int chunkRadius = Math.Clamp(config.ServerRecordingChunkRadius, 1, 8);
         foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
         {
@@ -333,7 +412,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
 
     private void RecordEntity(Entity entity, double now, HashSet<long> seen, IServerPlayer? player)
     {
-        if (!entity.Alive && entity is not EntityPlayer) return;
+        // Dead creatures stay: their bodies lie there playing the death pose until they despawn.
         if (!seen.Add(entity.EntityId)) return;
         if (!tracked.TryGetValue(entity.EntityId, out Tracked? item))
         {
@@ -371,6 +450,10 @@ internal sealed class DirectorServerRecordingService : IDisposable
         }
 
         EntityPos pos = entity.ServerPos;
+        int hurtCounter = entity.WatchedAttributes.GetInt("onHurtCounter");
+        bool hurt = item.HurtCounter >= 0 && hurtCounter != item.HurtCounter;
+        item.HurtCounter = hurtCounter;
+        Footsteps(entity, item, pos, now);
         var sample = new DirectorServerCaptureSample
         {
             TimeSeconds = now,
@@ -381,15 +464,75 @@ internal sealed class DirectorServerRecordingService : IDisposable
             Controls = entity is EntityAgent agent ? agent.Controls.ToInt() : 0,
             Flags = (entity.OnGround ? DirectorServerCaptureSampleFlags.OnGround : 0)
                 | (entity.FeetInLiquid ? DirectorServerCaptureSampleFlags.FeetInLiquid : 0)
-                | (entity.Swimming ? DirectorServerCaptureSampleFlags.Swimming : 0),
+                | (entity.Swimming ? DirectorServerCaptureSampleFlags.Swimming : 0)
+                | (!entity.Alive ? DirectorServerCaptureSampleFlags.Dead : 0)
+                | (hurt ? DirectorServerCaptureSampleFlags.Hurt : 0),
             Animations = entity.AnimManager?.ActiveAnimationsByAnimCode?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() ?? []
         };
         if (player is not null && entity is EntityAgent hands)
         {
             sample.RightHand = ItemBytes(hands.RightHandItemSlot?.Itemstack, ref item.Right, ref item.RightBytes);
             sample.LeftHand = ItemBytes(hands.LeftHandItemSlot?.Itemstack, ref item.Left, ref item.LeftBytes);
+            if (now >= item.NextGear)
+            {
+                item.NextGear = now + 1d;
+                item.Gear = Gear(player.InventoryManager?.GetOwnInventory(GlobalConstants.characterInvClassName));
+            }
+            sample.Equipment = item.Gear;
         }
         recorder!.AddSample(item.Info, sample);
+    }
+
+    private static List<byte[]> Gear(IInventory? inventory)
+    {
+        if (inventory is null) return [];
+        var result = new List<byte[]>(inventory.Count);
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            ItemStack? stack = inventory[i]?.Itemstack;
+            if (stack is null) { result.Add([]); continue; }
+            using var stream = new MemoryStream();
+            using (var writer = new BinaryWriter(stream)) stack.ToBytes(writer);
+            result.Add(stream.ToArray());
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Footsteps are played by each client on its own and never pass the server,
+    /// so one is written every stride a walking creature or player takes.
+    /// </summary>
+    private void Footsteps(Entity entity, Tracked item, EntityPos pos, double now)
+    {
+        if (entity is not EntityAgent || !entity.Alive)
+        {
+            item.HasPosition = false;
+            return;
+        }
+        if (item.HasPosition && entity.OnGround && !entity.Swimming)
+        {
+            double dx = pos.X - item.LastX, dz = pos.Z - item.LastZ;
+            double step = Math.Sqrt(dx * dx + dz * dz);
+            if (step < 4d) item.Walked += step;
+            if (item.Walked >= StrideBlocks)
+            {
+                item.Walked = 0d;
+                Block below = sapi.World.BlockAccessor.GetBlock(new BlockPos((int)Math.Floor(pos.X), (int)Math.Floor(pos.Y - 0.05d), (int)Math.Floor(pos.Z), pos.Dimension));
+                AssetLocation? walk = below?.Sounds?.Walk.Location;
+                if (walk is not null)
+                    recorder!.AddSound(new DirectorServerCaptureSound
+                    {
+                        TimeSeconds = now,
+                        Location = walk.ToString(),
+                        X = pos.X, Y = pos.InternalY, Z = pos.Z,
+                        Volume = entity is EntityPlayer ? 0.6f : 0.4f,
+                        Pitch = 0.9f + (float)Random.Shared.NextDouble() * 0.2f,
+                        Range = 16f
+                    });
+            }
+        }
+        item.LastX = pos.X; item.LastZ = pos.Z;
+        item.HasPosition = true;
     }
 
     private static byte[] ItemBytes(ItemStack? stack, ref ItemStack? cached, ref byte[] cachedBytes)

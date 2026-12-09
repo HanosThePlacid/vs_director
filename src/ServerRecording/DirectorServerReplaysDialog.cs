@@ -1,6 +1,7 @@
 using ImGuiNET;
 using Vintagestory.API.Client;
 using VSDirector.Gui;
+using VSImGui.API;
 
 namespace VSDirector.ServerRecording;
 
@@ -22,6 +23,13 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
         : base(api, ImGuiWindowFlags.AlwaysAutoResize, "Server recordings", "server-replays", false)
     {
         this.client = client;
+    }
+
+    /// <summary>Frees the mouse like holding Alt, so the view does not turn while picking.</summary>
+    protected override CallbackGUIStatus Draw(float deltaSeconds)
+    {
+        CallbackGUIStatus status = base.Draw(deltaSeconds);
+        return Opened ? CallbackGUIStatus.GrabMouse : status;
     }
 
     protected override bool OnOpen()
