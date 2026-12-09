@@ -24,10 +24,7 @@ internal static class DirectorImGuiRuntime
     {
         // VSImGui reads this in StartPre. Changing flags during Draw is too late:
         // mouse coordinates and native platform windows already use desktop space.
-        var config = api.LoadModConfig<ImGuiConfig>("imgui.json") ?? new ImGuiConfig();
-        config.Version = Math.Max(2, config.Version);
-        config.MultiViewportSupport = false;
-        api.StoreModConfig(config, "imgui.json");
+        // VSImGui 1.1 (game 1.21) has no ImGuiConfig; multi-viewport is off there.
 
         iconFontPath = Path.Combine(((ModContainer)mod).FolderPath, "assets", "vsdirector", "fonts", "tabler", "tabler-icons.ttf");
         if (!File.Exists(iconFontPath)) throw new FileNotFoundException("VS Director icon font is missing", iconFontPath);

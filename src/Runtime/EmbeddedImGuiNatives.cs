@@ -89,7 +89,7 @@ public static class EmbeddedImGuiNatives
             resolverInstalled = true;
         }
 
-        logger.Notification("VS Director Fork: loaded bundled ImGui native libraries from {0}", GamePaths.RemoveUsername(directory));
+        logger.Notification("VS Director Fork: loaded bundled ImGui native libraries from {0}", directory);
     }
 
     private static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)

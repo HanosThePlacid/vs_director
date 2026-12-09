@@ -7915,7 +7915,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             Iterations = Math.Clamp(running?.Iterations ?? 0, -1_000_000, 1_000_000),
             IsActive = running?.Active ?? true,
             IsRunning = running?.Running ?? true,
-            NowPlaying = running?.NowPlaying ?? false,
+            NowPlaying = false, // 1.21 RunningAnimation has no NowPlaying
             ShouldRewind = running?.ShouldRewind ?? false,
             ShouldPlayTillEnd = running?.ShouldPlayTillEnd ?? false,
             Weight = metadata is not null && float.IsFinite(metadata.Weight)
@@ -11203,7 +11203,6 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 running.Iterations = state.Iterations;
                 running.Active = state.IsActive;
                 running.Running = state.IsRunning;
-                running.NowPlaying = state.NowPlaying;
                 running.ShouldRewind = state.ShouldRewind;
                 running.ShouldPlayTillEnd = state.ShouldPlayTillEnd;
                 running.EasingFactor = Math.Clamp(state.EasingFactor, 0f, 1f);

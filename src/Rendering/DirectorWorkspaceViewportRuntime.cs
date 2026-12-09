@@ -265,10 +265,9 @@ internal static class DirectorWorkspaceViewportRuntime
 
         int frameWidth = Math.Max(1, current.ClientApi.Render.FrameWidth);
         int frameHeight = Math.Max(1, current.ClientApi.Render.FrameHeight);
-        args.X = (int)Math.Round(
-            (args.X - viewport.X) * frameWidth / (double)Math.Max(1, viewport.Width));
-        args.Y = (int)Math.Round(
-            (args.Y - viewport.Top) * frameHeight / (double)Math.Max(1, viewport.Height));
+        Compat121.SetPosition(args,
+            (int)Math.Round((args.X - viewport.X) * frameWidth / (double)Math.Max(1, viewport.Width)),
+            (int)Math.Round((args.Y - viewport.Top) * frameHeight / (double)Math.Max(1, viewport.Height)));
         return true;
     }
 

@@ -331,9 +331,15 @@ internal static class ReplayRemoteChunkPriorityPatch
         // UniqueQueue.Remove unconditionally dequeues its backing queue. The
         // redraw can already be in the priority queue (or have been consumed)
         // when this promotion runs, so only remove a confirmed normal entry.
+        // 1.21's UniqueQueue has no Remove: rebuild it without the entry.
         if (queue.Contains(chunkIndex))
         {
-            queue.Remove(chunkIndex);
+            int count = queue.Count;
+            for (int i = 0; i < count; i++)
+            {
+                long item = queue.Dequeue();
+                if (item != chunkIndex) queue.Enqueue(item);
+            }
         }
     }
 

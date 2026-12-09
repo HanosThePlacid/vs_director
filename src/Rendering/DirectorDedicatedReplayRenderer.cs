@@ -558,27 +558,16 @@ internal sealed class DirectorDedicatedReplayRenderer : IDisposable
                 throw;
             }
         }
-        ShaderProgramChunkshadowmap? chunkShader = null;
+        ShaderProgramShadowmapgeneric? chunkShader = null;
         ShaderProgramShadowmapentityanimated? entityShader = null;
         try
         {
-            if (ShaderProgramBase.CurrentShaderProgram is not ShaderProgramChunkshadowmap currentChunkShader)
+            if (ShaderProgramBase.CurrentShaderProgram is not ShaderProgramShadowmapgeneric currentChunkShader)
             {
                 return;
             }
 
             chunkShader = currentChunkShader;
-            if (capi.Render.UseSSBOs)
-            {
-                if (capi.Shader.GetProgram(42) is not ShaderProgramChunkshadowmap ssboChunkShader)
-                {
-                    return;
-                }
-
-                chunkShader.Stop();
-                chunkShader = ssboChunkShader;
-                chunkShader.Use();
-            }
 
             foreach (DetachedActor actor in visibleActors)
             {

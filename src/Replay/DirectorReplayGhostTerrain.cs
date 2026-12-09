@@ -128,7 +128,7 @@ internal sealed class DirectorReplayGhostTerrain
                 if (present) continue;
 
                 ClientChunk chunk = ClientChunk.CreateNew(pool);
-                chunk.Lighting.FillWithSunlight(sun);
+                chunk.Lighting.FloodWithSunlight(sun);
                 chunk.Empty = false;
                 chunk.LightPositions = new HashSet<int>();
                 MapChunkField.SetValue(chunk, MapChunkFor(map, x, z));

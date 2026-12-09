@@ -729,7 +729,7 @@ internal sealed class DirectorReplayStore : IDisposable
         Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private string SidecarBase(string path) => IsLocal(path) ? path : Path.Combine(directory, "edits",
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()))));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()))).ToLowerInvariant());
 
     private string ValidateReplayPath(string replayPath)
     {

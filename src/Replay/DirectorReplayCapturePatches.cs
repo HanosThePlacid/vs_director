@@ -216,23 +216,37 @@ internal static class ReplayPlayerIsSelfPatch
 // still execute the first-person head/body-follow path. That path immediately
 // aligns the body to the camera in first person and flattens the third-person
 // turn animation that the replay renderer is meant to show.
-[HarmonyPatch(typeof(PlayerHeadController), "IsSelf")]
+// 1.21: PlayerHeadController.OnFrame compares the local player's entity id
+// inline (there is no IsSelf method to patch). For a replay ghost of the local
+// player, run the remote-player branch instead: the base head controller frame
+// plus the body-yaw sync.
+[HarmonyPatch(typeof(PlayerHeadController), nameof(PlayerHeadController.OnFrame))]
 internal static class ReplayPlayerHeadControllerIsSelfPatch
 {
     private static readonly FieldInfo? EntityPlayerField = AccessTools.Field(
         typeof(PlayerHeadController),
         "entityPlayer");
 
-    [HarmonyPostfix]
-    private static void Postfix(PlayerHeadController __instance, ref bool __result)
+    [HarmonyPrefix]
+    private static bool Prefix(PlayerHeadController __instance, float dt)
     {
-        if (__result
-            && EntityPlayerField?.GetValue(__instance) is EntityPlayer player
-            && DirectorReplayRuntime.Manager?.IsReplayThirdPerson(player.EntityId) == true)
+        if (EntityPlayerField?.GetValue(__instance) is not EntityPlayer player
+            || DirectorReplayRuntime.Manager?.IsReplayThirdPerson(player.EntityId) != true)
         {
-            __result = false;
+            return true;
         }
+        BaseOnFrame(__instance, dt);
+        if (player.BodyYawServer == 0f)
+        {
+            player.BodyYaw = player.Pos.Yaw;
+        }
+        return false;
     }
+
+    [HarmonyReversePatch(HarmonyReversePatchType.Original)]
+    [HarmonyPatch(typeof(EntityHeadController), nameof(EntityHeadController.OnFrame))]
+    private static void BaseOnFrame(EntityHeadController instance, float dt)
+        => throw new NotImplementedException("Harmony reverse patch stub");
 }
 
 [HarmonyPatch(typeof(EntityPlayer), nameof(EntityPlayer.OnTesselation))]
@@ -310,7 +324,7 @@ internal static class ReplayPlayerThirdPersonShapePatch
         private readonly bool selfUseFpAnimations;
         private readonly AngleConstraint? bodyYawLimits;
         private readonly AngleConstraint? headYawLimits;
-        private readonly IHeadController? tpHeadController;
+        private readonly EntityHeadController? tpHeadController;
         private bool restored;
 
         internal TesselationState(

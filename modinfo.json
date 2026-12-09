@@ -12,6 +12,6 @@
   "side": "universal",
   "requiredOnServer": false,
   "dependencies": {
-    "game": "1.22.3"
+    "game": "1.21.6"
   }
 }

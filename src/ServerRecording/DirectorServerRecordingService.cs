@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using HarmonyLib;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
@@ -592,7 +593,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
             {
                 item.Walked = 0d;
                 Block below = sapi.World.BlockAccessor.GetBlock(new BlockPos((int)Math.Floor(pos.X), (int)Math.Floor(pos.Y - 0.05d), (int)Math.Floor(pos.Z), pos.Dimension));
-                AssetLocation? walk = below?.Sounds?.Walk.Location;
+                AssetLocation? walk = below?.Sounds?.Walk;
                 if (walk is not null)
                     recorder!.AddSound(new DirectorServerCaptureSound
                     {

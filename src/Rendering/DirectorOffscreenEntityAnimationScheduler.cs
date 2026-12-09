@@ -147,7 +147,7 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
                 ? null
                 : ResolveAnimationManager(entity);
             IAnimator? sourceAnimator = animationManager?.Animator;
-            IHeadController? sourceHeadController = animationManager?.HeadController;
+            EntityHeadController? sourceHeadController = animationManager?.HeadController;
             ClientPlayer? remoteClientPlayer = !isLocalPlayer && entity is EntityPlayer player
                 ? player.Player as ClientPlayer
                 : null;
@@ -343,7 +343,7 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
         EntityState state,
         IAnimationManager animationManager,
         IAnimator sourceAnimator,
-        IHeadController? sourceHeadController,
+        EntityHeadController? sourceHeadController,
         bool primaryAnimationAdvanced,
         long physicalFrameNumber,
         float frameDeltaTime)
@@ -519,12 +519,11 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
         destination.Active = source.Active;
         destination.Running = source.Running;
         destination.Iterations = source.Iterations;
-        destination.NowPlaying = source.NowPlaying;
         destination.ShouldRewind = source.ShouldRewind;
         destination.ShouldPlayTillEnd = source.ShouldPlayTillEnd;
         destination.EasingFactor = source.EasingFactor;
         destination.BlendedWeight = source.BlendedWeight;
-        destination.SoundPlayedAtIteration = source.SoundPlayedAtIteration?.ToArray();
+        destination.SoundPlayedAtIteration = source.SoundPlayedAtIteration;
     }
 
     private static Dictionary<string, AnimationMetaData> CloneActiveAnimations(
@@ -664,7 +663,7 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
         EntityTemporalSnapshot primaryEntityState,
         IAnimationManager? animationManager,
         IAnimator? sourceAnimator,
-        IHeadController? sourceHeadController,
+        EntityHeadController? sourceHeadController,
         bool animatorSwapped,
         ClientPlayer? remoteClientPlayer,
         EnumCameraMode? previousRemoteCameraOverride)
@@ -829,7 +828,7 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
         private readonly EntityTemporalSnapshot primaryEntityState;
         private readonly IAnimationManager? animationManager;
         private readonly IAnimator? sourceAnimator;
-        private readonly IHeadController? sourceHeadController;
+        private readonly EntityHeadController? sourceHeadController;
         private readonly bool animatorSwapped;
         private readonly ClientPlayer? remoteClientPlayer;
         private readonly EnumCameraMode? previousRemoteCameraOverride;
@@ -842,7 +841,7 @@ internal sealed class DirectorOffscreenEntityAnimationScheduler : IDisposable
             EntityTemporalSnapshot primaryEntityState,
             IAnimationManager? animationManager,
             IAnimator? sourceAnimator,
-            IHeadController? sourceHeadController,
+            EntityHeadController? sourceHeadController,
             bool animatorSwapped,
             ClientPlayer? remoteClientPlayer,
             EnumCameraMode? previousRemoteCameraOverride)

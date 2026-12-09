@@ -64,6 +64,8 @@ foreach (string platform in platforms)
 {
     string dir = Path.Combine(nativeDir, platform);
     string[] files = Directory.Exists(dir) ? Directory.GetFiles(dir) : [];
+    // VSImGui 1.1 (game 1.21) ships no Apple Silicon build.
+    if (files.Length == 0 && platform == "macarm") { Console.WriteLine("ImGuiMerge: no macarm natives, skipped"); continue; }
     if (files.Length != 4) throw Fail($"expected 4 native libraries in {dir}, found {files.Length}");
     foreach (string file in files.OrderBy(f => f, StringComparer.Ordinal))
     {

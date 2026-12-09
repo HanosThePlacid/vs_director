@@ -212,7 +212,7 @@ internal static class DirectorReplayModSwitcher
         capi.Event.EnqueueMainThreadTask(() =>
         {
             game.SendLeave(0);
-            game.DestroyGameSession(gotDisconnected: false, EnumExitMode.SoftExit);
+            game.DestroyGameSession(gotDisconnected: false);
         }, "vsdirector-replay-mod-reload");
         return true;
     }

@@ -16,12 +16,13 @@ internal sealed record ActorEquipmentTarget(string Name, Func<ItemStack?> Read, 
 // the native windows must never open, send packets or acquire the player's cursor.
 internal sealed partial class DirectorActorItemDialog : GuiDialog
 {
-    private sealed class NativeCharacter(ICoreClientAPI api, IInventory source) : GuiDialogCharacter(api)
+    private sealed class NativeCharacter : GuiDialogCharacter
     {
-        protected override void ComposeCharacterTab(GuiComposer composer)
+        // 1.21: ComposeCharacterTab is private; wrap its registered tab handler instead.
+        internal NativeCharacter(ICoreClientAPI api, IInventory source) : base(api)
         {
-            characterInv=source;
-            base.ComposeCharacterTab(composer);
+            var native=rendertabhandlers[0];
+            rendertabhandlers[0]=composer=>{ characterInv=source; native(composer); };
         }
         // The sole native character tab is already composed; do not let its
         // callback replace our isolated controls with live inventory handlers.
@@ -45,8 +46,8 @@ internal sealed partial class DirectorActorItemDialog : GuiDialog
         {
             if(InsideClipBounds is {} clip&&!clip.PointInside(x,y))return -1;
             if(!Bounds.ParentBounds.PointInside(x,y))return -1;
-            for(int i=0;i<renderedSlots.Count&&i<SlotBounds.Length;i++)
-                if(SlotBounds[i].PointInside(x,y))return renderedSlots.GetKeyAtIndex(i);
+            for(int i=0;i<this.RenderedSlots.Count&&i<SlotBounds.Length;i++)
+                if(SlotBounds[i].PointInside(x,y))return this.RenderedSlots.GetKeyAtIndex(i);
             return -1;
         }
         public override void OnMouseDownOnElement(ICoreClientAPI api,MouseEvent args)
@@ -164,7 +165,7 @@ internal sealed partial class DirectorActorItemDialog : GuiDialog
         var original=composer.GetSlotGrid(key);
         var inventory=(IInventory)AccessTools.Field(typeof(GuiElementItemSlotGridBase),"inventory").GetValue(original)!;
         int columns=(int)AccessTools.Field(typeof(GuiElementItemSlotGridBase),"cols").GetValue(original)!;
-        var grid=new ActorGrid(capi,inventory,columns,original.availableSlots.Keys.ToArray(),original.Bounds)
+        var grid=new ActorGrid(capi,inventory,columns,original.AvailableSlots.Keys.ToArray(),original.Bounds)
         {TabIndex=original.TabIndex,InsideClipBounds=original.InsideClipBounds,RenderAsPremultipliedAlpha=original.RenderAsPremultipliedAlpha};
         Elements(composer,"interactiveElements")[key]=grid;
         Elements(composer,"staticElements")[key]=grid;
@@ -257,11 +258,11 @@ internal sealed partial class DirectorActorItemDialog : GuiDialog
         var composer=Composers["creative"];
         catalogGrid.FilterItemsBySearchText(text,creative.CurrentTab.SearchCache,creative.CurrentTab.SearchCacheNames);
         int cols=(int)AccessTools.Field(typeof(GuiElementItemSlotGridBase),"cols").GetValue(catalogGrid)!;
-        double height=Math.Max(1,Math.Ceiling(catalogGrid.renderedSlots.Count/(double)cols))*(GuiElementPassiveItemSlot.unscaledSlotSize+GuiElementItemSlotGridBase.unscaledSlotPadding);
+        double height=Math.Max(1,Math.Ceiling(catalogGrid.RenderedSlots.Count/(double)cols))*(GuiElementPassiveItemSlot.unscaledSlotSize+GuiElementItemSlotGridBase.unscaledSlotPadding);
         catalogGrid.Bounds.fixedHeight=height;
         composer.GetScrollbar("scrollbar").SetNewTotalHeight((float)(height+3));
         composer.GetScrollbar("scrollbar").SetScrollbarPosition(0);
-        composer.GetDynamicText("searchResults").SetNewText(Lang.Get("creative-searchresults",catalogGrid.renderedSlots.Count));
+        composer.GetDynamicText("searchResults").SetNewText(Lang.Get("creative-searchresults",catalogGrid.RenderedSlots.Count));
     }
     private void Grab(ItemStack? stack)
     {held=stack?.Clone();pressX=capi.Input.MouseX;pressY=capi.Input.MouseY;}
@@ -470,8 +471,8 @@ internal sealed partial class DirectorActorItemDialog : GuiDialog
         foreach(var composer in Composers.Values)
             foreach(var grid in Elements(composer,"interactiveElements").Values.OfType<ActorGrid>())
             {
-                if(grid.hoverSlotId>=0&&grid.renderedSlots.TryGetValue(grid.hoverSlotId,out var slot))capi.Input.TriggerOnMouseLeaveSlot(slot);
-                grid.hoverSlotId=-1;
+                if(grid.HoverSlotId>=0&&grid.RenderedSlots.TryGetValue(grid.HoverSlotId,out var slot))capi.Input.TriggerOnMouseLeaveSlot(slot);
+                grid.HoverSlotId=-1;
             }
         base.OnGuiClosed();
     }

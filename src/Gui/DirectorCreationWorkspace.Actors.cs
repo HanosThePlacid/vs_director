@@ -39,7 +39,7 @@ internal sealed partial class DirectorCreationWorkspace
             {
                 ImGui.TableSetupColumn("label", ImGuiTableColumnFlags.WidthFixed, 75 * DirectorImGuiTheme.Scale);
                 ImGui.TableSetupColumn("variant", ImGuiTableColumnFlags.WidthStretch);
-                foreach (var part in Runtime.ActorSkinOptions(obj).Where(p => !p.Hidden && p.Type != Vintagestory.GameContent.EnumSkinnableType.Voice))
+                foreach (var part in Runtime.ActorSkinOptions(obj).Where(p => p.Type != Vintagestory.GameContent.EnumSkinnableType.Voice))
                 {
                     string current = Runtime.ActorSkinVariant(obj, part.Code);
                     string Variant(string code) => Vintagestory.API.Config.Lang.Get((part.Type == Vintagestory.GameContent.EnumSkinnableType.Texture ? "color-" : "skinpart-") + code);

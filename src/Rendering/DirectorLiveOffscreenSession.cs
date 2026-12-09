@@ -199,7 +199,7 @@ internal sealed class DirectorLiveOffscreenSession : IDisposable
         float volume,
         float pitch,
         float range,
-        Vintagestory.API.Common.EnumSoundType soundType)
+        Vintagestory.API.Client.EnumSoundType soundType)
         => audio?.CaptureSoundEvent(game, location, x, y, z, volume, pitch, range, soundType);
 
     internal void CaptureVoiceFrame(DirectorVoicePcmFrame frame, long currentTimestampMilliseconds)
