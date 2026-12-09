@@ -1,0 +1,529 @@
+using System.Text.Json;
+
+namespace VSDirector.Data;
+
+/// <summary>
+/// Owns one server recording folder while it is written. Records are encoded
+/// on the caller's thread into in-memory segment streams; finished segments
+/// are compressed and written on a background task, one at a time, so the
+/// server tick only pays for encoding.
+/// </summary>
+public sealed class DirectorServerCaptureRecorder : IDisposable
+{
+    private readonly string folder;
+    private readonly object manifestLock = new();
+    private readonly HashSet<long> savedEntityStates = new();
+    private Task writes = Task.CompletedTask;
+    private DirectorServerCaptureStreamWriter actors;
+    private DirectorServerCaptureStreamWriter world;
+    private int segmentIndex;
+    private double segmentStart;
+    private int segmentSamples, segmentBlocks, segmentChunks;
+    private bool stopped;
+
+    public DirectorServerCaptureRecorder(string folder, DirectorServerCaptureManifest manifest)
+    {
+        this.folder = Path.GetFullPath(folder);
+        Manifest = manifest;
+        Directory.CreateDirectory(this.folder);
+        Directory.CreateDirectory(Path.Combine(this.folder, "entities"));
+        actors = new DirectorServerCaptureStreamWriter(0d);
+        world = new DirectorServerCaptureStreamWriter(0d);
+        SaveManifest();
+    }
+
+    public DirectorServerCaptureManifest Manifest { get; }
+    public string Folder => folder;
+    public Exception? LastWriteError { get; private set; }
+    public long PendingBytes => actors.Length + world.Length;
+
+    /// <summary>Starts a new segment when <paramref name="now"/> is past the current one.</summary>
+    public void Advance(double now)
+    {
+        if (stopped) return;
+        while (now >= segmentStart + Manifest.SegmentSeconds) Rotate(segmentStart + Manifest.SegmentSeconds);
+    }
+
+    public void AddSample(DirectorServerCaptureEntity entity, DirectorServerCaptureSample sample)
+    {
+        if (stopped) return;
+        Advance(sample.TimeSeconds);
+        actors.WriteEntity(entity);
+        actors.WriteSample(sample);
+        segmentSamples++;
+        if (entity.IsPlayer) NotePlayer(entity, sample.TimeSeconds);
+    }
+
+    public void AddState(DirectorServerCaptureEntity entity, DirectorServerCaptureState state)
+    {
+        if (stopped) return;
+        Advance(state.TimeSeconds);
+        actors.WriteEntity(entity);
+        actors.WriteState(state);
+    }
+
+    public void AddGone(DirectorServerCaptureGone gone)
+    {
+        if (stopped) return;
+        Advance(gone.TimeSeconds);
+        actors.WriteGone(gone);
+    }
+
+    public void AddBlock(DirectorServerCaptureBlock block)
+    {
+        if (stopped) return;
+        Advance(block.TimeSeconds);
+        world.WriteBlock(block);
+        segmentBlocks++;
+    }
+
+    public void AddChunk(DirectorServerCaptureChunk chunk)
+    {
+        if (stopped) return;
+        Advance(chunk.TimeSeconds);
+        world.WriteChunk(chunk);
+        segmentChunks++;
+    }
+
+    public bool HasEntityState(long entityId) => savedEntityStates.Contains(entityId);
+
+    public const string IdsFileName = "ids.json";
+
+    /// <summary>Block and item id table, written once beside the manifest (it is large).</summary>
+    public void SaveIds(DirectorReplayIdTable ids)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(ids, DirectorServerJson.CompactOptions);
+        Queue(() => WriteAtomic(Path.Combine(folder, IdsFileName), bytes));
+    }
+
+    /// <summary>Keeps the first appearance of an entity for slices that start before any state refresh.</summary>
+    public void SaveEntityState(long entityId, byte[] data)
+    {
+        if (stopped || data.Length == 0 || !savedEntityStates.Add(entityId)) return;
+        string path = EntityStatePath(folder, entityId);
+        Queue(() => File.WriteAllBytes(path, data));
+    }
+
+    public static string EntityStatePath(string folder, long entityId)
+        => Path.Combine(folder, "entities", entityId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".bin");
+
+    /// <summary>Closes the last segment and marks the recording complete. Blocks until files are written.</summary>
+    public void Stop(double now)
+    {
+        if (stopped) return;
+        Rotate(Math.Max(now, segmentStart), final: true);
+        stopped = true;
+        lock (manifestLock)
+        {
+            Manifest.Status = "complete";
+            Manifest.StoppedUtc = DateTimeOffset.UtcNow;
+            Manifest.DurationSeconds = Math.Max(Manifest.DurationSeconds, now);
+        }
+        Queue(SaveManifest);
+        try { writes.Wait(TimeSpan.FromSeconds(30)); } catch (AggregateException) { }
+    }
+
+    public void Dispose()
+    {
+        if (!stopped) Stop(segmentStart + Manifest.SegmentSeconds);
+    }
+
+    private void NotePlayer(DirectorServerCaptureEntity entity, double time)
+    {
+        lock (manifestLock)
+        {
+            DirectorServerCapturePlayer? player = Manifest.Players.FirstOrDefault(p => p.Uid == entity.PlayerUid);
+            if (player is null)
+            {
+                Manifest.Players.Add(new DirectorServerCapturePlayer
+                {
+                    Uid = entity.PlayerUid, Name = entity.PlayerName, EntityId = entity.EntityId,
+                    FirstSeconds = time, LastSeconds = time
+                });
+                return;
+            }
+            player.Name = entity.PlayerName;
+            player.EntityId = entity.EntityId;
+            player.LastSeconds = Math.Max(player.LastSeconds, time);
+        }
+    }
+
+    private void Rotate(double end, bool final = false)
+    {
+        DirectorServerCaptureStreamWriter finishedActors = actors, finishedWorld = world;
+        var info = new DirectorServerCaptureSegment
+        {
+            Index = segmentIndex,
+            FromSeconds = segmentStart,
+            ToSeconds = end,
+            ActorsFile = $"seg-{segmentIndex:00000}.actors.gz",
+            WorldFile = $"seg-{segmentIndex:00000}.world.gz",
+            Samples = segmentSamples,
+            BlockChanges = segmentBlocks,
+            Chunks = segmentChunks
+        };
+        segmentIndex++;
+        segmentStart = end;
+        segmentSamples = segmentBlocks = segmentChunks = 0;
+        if (!final)
+        {
+            actors = new DirectorServerCaptureStreamWriter(segmentStart);
+            world = new DirectorServerCaptureStreamWriter(segmentStart);
+        }
+        Queue(() =>
+        {
+            byte[] a = finishedActors.ToCompressed();
+            byte[] w = finishedWorld.ToCompressed();
+            WriteAtomic(Path.Combine(folder, info.ActorsFile), a);
+            WriteAtomic(Path.Combine(folder, info.WorldFile), w);
+            info.Bytes = a.Length + w.Length;
+            lock (manifestLock)
+            {
+                Manifest.Segments.Add(info);
+                Manifest.DurationSeconds = Math.Max(Manifest.DurationSeconds, info.ToSeconds);
+                Manifest.Bytes += info.Bytes;
+            }
+            SaveManifest();
+        });
+    }
+
+    private void Queue(Action work)
+    {
+        writes = writes.ContinueWith(_ =>
+        {
+            try { work(); }
+            catch (Exception exception) { LastWriteError = exception; }
+        }, TaskScheduler.Default);
+    }
+
+    private void SaveManifest()
+    {
+        byte[] bytes;
+        lock (manifestLock) bytes = JsonSerializer.SerializeToUtf8Bytes(Manifest, DirectorServerJson.Options);
+        WriteAtomic(Path.Combine(folder, DirectorServerCaptureManifest.FileName), bytes);
+    }
+
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        string temp = path + ".tmp";
+        File.WriteAllBytes(temp, bytes);
+        File.Move(temp, path, overwrite: true);
+    }
+}
+
+/// <summary>Lists, reads and prunes server recordings below one root folder.</summary>
+public static class DirectorServerCaptureLibrary
+{
+    public static DirectorServerCaptureManifest? TryReadManifest(string folder)
+    {
+        try
+        {
+            string path = Path.Combine(folder, DirectorServerCaptureManifest.FileName);
+            if (!File.Exists(path)) return null;
+            var manifest = JsonSerializer.Deserialize<DirectorServerCaptureManifest>(File.ReadAllBytes(path), DirectorServerJson.Options);
+            return manifest is { Version: DirectorServerCaptureManifest.CurrentVersion } ? manifest : null;
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public static List<(string Folder, DirectorServerCaptureManifest Manifest)> List(string root)
+    {
+        var result = new List<(string, DirectorServerCaptureManifest)>();
+        if (!Directory.Exists(root)) return result;
+        foreach (string folder in Directory.EnumerateDirectories(root))
+            if (TryReadManifest(folder) is { } manifest) result.Add((folder, manifest));
+        return result.OrderByDescending(item => item.Item2.StartedUtc).ToList();
+    }
+
+    /// <summary>
+    /// Deletes the oldest finished recordings until the rest fit: older than
+    /// <paramref name="maxAgeDays"/> (0 = keep forever) or beyond
+    /// <paramref name="maxTotalBytes"/> (0 = no cap). Never deletes <paramref name="keep"/>.
+    /// </summary>
+    public static List<string> Prune(string root, int maxAgeDays, long maxTotalBytes, DateTimeOffset now, string? keep = null)
+    {
+        var deleted = new List<string>();
+        var all = List(root).OrderBy(item => item.Manifest.StartedUtc).ToList();
+        string? keepFull = keep is null ? null : Path.GetFullPath(keep);
+        long total = all.Sum(item => item.Manifest.Bytes);
+        foreach (var (folder, manifest) in all)
+        {
+            if (keepFull is not null && string.Equals(Path.GetFullPath(folder), keepFull, StringComparison.OrdinalIgnoreCase)) continue;
+            bool tooOld = maxAgeDays > 0 && now - manifest.StartedUtc > TimeSpan.FromDays(maxAgeDays);
+            bool tooBig = maxTotalBytes > 0 && total > maxTotalBytes;
+            if (!tooOld && !tooBig) continue;
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+                total -= manifest.Bytes;
+                deleted.Add(folder);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+        return deleted;
+    }
+}
+
+/// <summary>Turns a time range of a server recording into an ordinary replay document.</summary>
+public static class DirectorServerCaptureSlice
+{
+    public const int DefaultRadiusBlocks = 96;
+
+    /// <param name="focusPlayerUid">Player the slice follows; null or empty keeps everyone and every chunk.</param>
+    public static DirectorReplayDocument Build(string folder, DirectorServerCaptureManifest manifest, double from, double to,
+        string? focusPlayerUid, int radiusBlocks = DefaultRadiusBlocks, CancellationToken token = default)
+    {
+        from = Math.Clamp(from, 0d, Math.Max(0d, manifest.DurationSeconds));
+        to = Math.Clamp(to, from, Math.Max(from, manifest.DurationSeconds));
+        radiusBlocks = Math.Clamp(radiusBlocks, 16, 512);
+        var segments = manifest.Segments.OrderBy(s => s.Index).ToList();
+
+        // ----- Actors in range ------------------------------------------------
+        // Two passes keep memory bounded: first only the focus player's path,
+        // then only samples near it. A 100-player server never sits in memory whole.
+        bool focused = !string.IsNullOrWhiteSpace(focusPlayerUid);
+        var actorSegments = segments.Where(s => s.ToSeconds >= from - 1d && s.FromSeconds <= to).ToList();
+        var pathData = new DirectorServerCaptureSegmentData();
+        if (focused)
+            foreach (var segment in actorSegments)
+            {
+                token.ThrowIfCancellationRequested();
+                DirectorServerCaptureStreamReader.ReadFile(Path.Combine(folder, segment.ActorsFile), pathData,
+                    (entity, sample) => entity.PlayerUid == focusPlayerUid && sample.TimeSeconds >= from - 1d && sample.TimeSeconds <= to + 1d);
+            }
+        List<DirectorServerCaptureSample> path = pathData.Samples.OrderBy(s => s.TimeSeconds).ToList();
+        if (focused && path.Count == 0)
+            throw new InvalidDataException("The chosen player was not recorded in that time range.");
+        double r2 = (double)radiusBlocks * radiusBlocks;
+
+        bool Near(double x, double z, int dimension, double time)
+        {
+            if (!focused) return true;
+            DirectorServerCaptureSample at = Nearest(path, time);
+            if (at.Dimension != dimension) return false;
+            double dx = at.X - x, dz = at.Z - z;
+            return dx * dx + dz * dz <= r2;
+        }
+
+        var actorData = new DirectorServerCaptureSegmentData();
+        foreach (var segment in actorSegments)
+        {
+            token.ThrowIfCancellationRequested();
+            DirectorServerCaptureStreamReader.ReadFile(Path.Combine(folder, segment.ActorsFile), actorData,
+                (entity, sample) => sample.TimeSeconds >= from && sample.TimeSeconds <= to
+                    && (entity.PlayerUid == focusPlayerUid || Near(sample.X, sample.Z, sample.Dimension, sample.TimeSeconds)));
+        }
+        // Appearance refreshes from before the range: the latest one wins.
+        var latestStateBefore = new Dictionary<long, byte[]>();
+        foreach (var state in actorData.States.Where(s => s.TimeSeconds <= from)) latestStateBefore[state.EntityId] = state.Data;
+
+        HashSet<long> focusIds = focused
+            ? actorData.Entities.Values.Where(e => e.PlayerUid == focusPlayerUid).Select(e => e.EntityId).ToHashSet()
+            : [];
+
+        int radiusChunks = (radiusBlocks + 31) / 32;
+        var columns = new HashSet<(int Dim, int X, int Z)>();
+        foreach (var sample in path)
+        {
+            int cx = (int)Math.Floor(sample.X / 32d), cz = (int)Math.Floor(sample.Z / 32d);
+            for (int dx = -radiusChunks; dx <= radiusChunks; dx++)
+                for (int dz = -radiusChunks; dz <= radiusChunks; dz++)
+                    columns.Add((sample.Dimension, cx + dx, cz + dz));
+        }
+        bool InArea(int dimension, int cx, int cz) => !focused || columns.Contains((dimension, cx, cz));
+
+        var document = new DirectorReplayDocument
+        {
+            Id = Guid.NewGuid(),
+            WorldId = manifest.WorldId,
+            CreatedUtc = manifest.StartedUtc.AddSeconds(from),
+            SampleRate = manifest.SampleRate,
+            DurationSeconds = to - from,
+            CaptureScope = "server-recording",
+            IncludesWorldSnapshot = true,
+            World = new DirectorReplayWorldInfo { WorldId = manifest.WorldId, Label = manifest.WorldName, GameVersion = manifest.GameVersion, Mods = manifest.Mods.ToList() },
+            Ids = ReadIds(folder, manifest)
+        };
+        string focusName = focused ? actorData.Entities.Values.FirstOrDefault(e => e.PlayerUid == focusPlayerUid)?.PlayerName ?? "player" : "everyone";
+        document.Name = $"Server {manifest.StartedUtc.AddSeconds(from).ToLocalTime():yyyy-MM-dd HH:mm} {focusName}";
+
+        // ----- Actors ------------------------------------------------------------
+        long nextGhostId = -2_000_000_000L;
+        foreach (var group in actorData.Samples.Where(s => s.TimeSeconds >= from && s.TimeSeconds <= to)
+                     .GroupBy(s => s.EntityId))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!actorData.Entities.TryGetValue(group.Key, out DirectorServerCaptureEntity? entity)) continue;
+            var samples = group.OrderBy(s => s.TimeSeconds).ToList();
+            byte[] state = latestStateBefore.GetValueOrDefault(entity.EntityId)
+                ?? actorData.States.Where(s => s.EntityId == entity.EntityId).OrderBy(s => s.TimeSeconds).FirstOrDefault()?.Data
+                ?? ReadEntityState(folder, entity.EntityId);
+            if (state.Length == 0) continue;
+            var track = new DirectorReplayActorTrack
+            {
+                ActorKey = entity.IsPlayer ? "server:" + entity.PlayerUid : "server:entity:" + entity.EntityId,
+                EntityId = entity.EntityId,
+                PlayerUid = entity.PlayerUid,
+                ForceGhost = true,
+                EntityCode = entity.Code,
+                DisplayName = entity.IsPlayer ? entity.PlayerName : entity.Code,
+                ReplayEntityId = nextGhostId--,
+                SimulationRange = 128,
+                InitialState = state
+            };
+            foreach (var sample in samples) track.Samples.Add(ToReplaySample(sample, from, entity.IsPlayer));
+            double end = actorData.Gone.Where(g => g.EntityId == entity.EntityId && g.TimeSeconds >= samples[^1].TimeSeconds)
+                .Select(g => g.TimeSeconds - from).DefaultIfEmpty(samples[^1].TimeSeconds - from).Min();
+            track.Lifetimes.Add(new DirectorReplayActorLifetime
+            {
+                StartSeconds = samples[0].TimeSeconds - from,
+                EndSeconds = Math.Min(to - from, end),
+                EndedByDespawn = end < to - from
+            });
+            document.Actors.Add(track);
+        }
+
+        // ----- World -------------------------------------------------------------
+        var baselines = new Dictionary<(int, int, int, int), (int[] Solid, int[] Fluid, Dictionary<(int, int, int), DirectorReplayBlockEntitySnapshot> Entities)>();
+        var later = new HashSet<(int, int, int, int)>();
+        foreach (var segment in segments.Where(s => s.FromSeconds <= to))
+        {
+            token.ThrowIfCancellationRequested();
+            var worldData = new DirectorServerCaptureSegmentData();
+            DirectorServerCaptureStreamReader.ReadFile(Path.Combine(folder, segment.WorldFile), worldData);
+            var records = worldData.Chunks.Select(c => (c.TimeSeconds, Chunk: (DirectorServerCaptureChunk?)c, Block: (DirectorServerCaptureBlock?)null))
+                .Concat(worldData.Blocks.Select(b => (b.TimeSeconds, Chunk: (DirectorServerCaptureChunk?)null, Block: (DirectorServerCaptureBlock?)b)))
+                .OrderBy(item => item.TimeSeconds);
+            foreach (var (time, chunk, block) in records)
+            {
+                if (time > to) break;
+                if (chunk is not null)
+                {
+                    var key = (chunk.Dimension, chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ);
+                    if (!InArea(chunk.Dimension, chunk.ChunkX, chunk.ChunkZ) || baselines.ContainsKey(key) || later.Contains(key)) continue;
+                    if (time <= from)
+                    {
+                        baselines[key] = (DirectorReplayChunkCodec.Decode(chunk.SolidRuns, 32768), DirectorReplayChunkCodec.Decode(chunk.FluidRuns, 32768),
+                            chunk.BlockEntities.GroupBy(e => (e.X, e.Y, e.Z)).ToDictionary(g => g.Key, g => g.Last()));
+                    }
+                    else
+                    {
+                        later.Add(key);
+                        document.WorldSnapshot.Chunks.Add(new DirectorReplayChunkSnapshot
+                        {
+                            CapturedAtSeconds = time - from, Dimension = chunk.Dimension, PreserveOnTrim = true,
+                            ChunkX = chunk.ChunkX, ChunkY = chunk.ChunkY, ChunkZ = chunk.ChunkZ,
+                            SolidRuns = new DirectorReplayList<DirectorReplayBlockRun>(chunk.SolidRuns),
+                            FluidRuns = new DirectorReplayList<DirectorReplayBlockRun>(chunk.FluidRuns)
+                        });
+                        document.WorldSnapshot.BlockEntities.AddRange(chunk.BlockEntities);
+                    }
+                    continue;
+                }
+                var change = block!;
+                if (!InArea(change.Dimension, change.X >> 5, change.Z >> 5)) continue;
+                if (time <= from)
+                {
+                    if (!baselines.TryGetValue((change.Dimension, change.X >> 5, change.Y >> 5, change.Z >> 5), out var state)) continue;
+                    int i = ((change.Y & 31) * 32 + (change.Z & 31)) * 32 + (change.X & 31);
+                    state.Solid[i] = change.SolidBlockId;
+                    state.Fluid[i] = change.FluidBlockId;
+                    state.Entities.Remove((change.X, change.Y, change.Z));
+                    if (change.BlockEntityClass.Length > 0)
+                        state.Entities[(change.X, change.Y, change.Z)] = new DirectorReplayBlockEntitySnapshot
+                        { X = change.X, Y = change.Y, Z = change.Z, Dimension = change.Dimension, ClassName = change.BlockEntityClass, Data = change.BlockEntityData };
+                    continue;
+                }
+                document.BlockEvents.Add(new DirectorReplayBlockEvent
+                {
+                    TimeSeconds = time - from, X = change.X, Y = change.Y, Z = change.Z, Dimension = change.Dimension,
+                    SolidBlockId = change.SolidBlockId, FluidBlockId = change.FluidBlockId,
+                    BlockEntityCaptured = true, BlockEntityClass = change.BlockEntityClass, BlockEntityData = change.BlockEntityData
+                });
+            }
+        }
+        foreach (var (key, state) in baselines)
+        {
+            document.WorldSnapshot.Chunks.Add(new DirectorReplayChunkSnapshot
+            {
+                CapturedAtSeconds = 0d, Dimension = key.Item1, ChunkX = key.Item2, ChunkY = key.Item3, ChunkZ = key.Item4, PreserveOnTrim = true,
+                SolidRuns = new DirectorReplayList<DirectorReplayBlockRun>(DirectorReplayChunkCodec.Encode(state.Solid)),
+                FluidRuns = new DirectorReplayList<DirectorReplayBlockRun>(DirectorReplayChunkCodec.Encode(state.Fluid))
+            });
+            document.WorldSnapshot.BlockEntities.AddRange(state.Entities.Values);
+        }
+
+        DirectorServerCaptureSample? start = path.FirstOrDefault(s => s.TimeSeconds >= from) ?? path.FirstOrDefault();
+        document.WorldSnapshot.Dimension = start?.Dimension ?? 0;
+        document.WorldSnapshot.CenterChunkX = start is null ? 0 : (int)Math.Floor(start.X / 32d);
+        document.WorldSnapshot.CenterChunkZ = start is null ? 0 : (int)Math.Floor(start.Z / 32d);
+        document.WorldSnapshot.RadiusChunks = radiusChunks;
+        document.WorldSnapshot.MapSizeY = manifest.MapSizeY;
+        // Chunks first seen after the slice start carry their capture time.
+        document.WorldSnapshot.FollowCaptureArea = true;
+        document.BlockEvents = new DirectorReplayList<DirectorReplayBlockEvent>(document.BlockEvents.OrderBy(e => e.TimeSeconds).ToList());
+        return document;
+    }
+
+    private static DirectorReplayIdTable ReadIds(string folder, DirectorServerCaptureManifest manifest)
+    {
+        if (manifest.BlockCodes.Count > 0 || manifest.ItemCodes.Count > 0)
+            return new DirectorReplayIdTable { Blocks = new(manifest.BlockCodes), Items = new(manifest.ItemCodes) };
+        string path = Path.Combine(folder, DirectorServerCaptureRecorder.IdsFileName);
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<DirectorReplayIdTable>(File.ReadAllBytes(path), DirectorServerJson.Options) ?? new()
+                : new();
+        }
+        catch (Exception exception) when (exception is IOException or JsonException) { return new(); }
+    }
+
+    private static byte[] ReadEntityState(string folder, long entityId)
+    {
+        string path = DirectorServerCaptureRecorder.EntityStatePath(folder, entityId);
+        try { return File.Exists(path) ? File.ReadAllBytes(path) : []; }
+        catch (IOException) { return []; }
+    }
+
+    private static DirectorServerCaptureSample Nearest(List<DirectorServerCaptureSample> path, double time)
+    {
+        int lo = 0, hi = path.Count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (path[mid].TimeSeconds < time) lo = mid + 1; else hi = mid;
+        }
+        if (lo > 0 && Math.Abs(path[lo - 1].TimeSeconds - time) < Math.Abs(path[lo].TimeSeconds - time)) lo--;
+        return path[lo];
+    }
+
+    internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player)
+    {
+        var sample = new DirectorReplayActorSample
+        {
+            TimeSeconds = s.TimeSeconds - from,
+            X = s.X, Y = s.Y, Z = s.Z, Dimension = s.Dimension,
+            Yaw = s.Yaw, Pitch = s.Pitch, HeadYaw = s.HeadYaw, HeadPitch = s.HeadPitch, BodyYaw = s.BodyYaw,
+            OnGround = (s.Flags & DirectorServerCaptureSampleFlags.OnGround) != 0,
+            FeetInLiquid = (s.Flags & DirectorServerCaptureSampleFlags.FeetInLiquid) != 0,
+            Swimming = (s.Flags & DirectorServerCaptureSampleFlags.Swimming) != 0,
+            HasAgentState = true,
+            Controls = s.Controls,
+            ServerControls = s.Controls,
+            BodyYawServer = s.BodyYaw,
+            Animations = s.Animations.ToList()
+        };
+        if (player)
+        {
+            sample.HasPlayerState = true;
+            sample.WalkYaw = s.BodyYaw;
+            sample.RightHandItem = s.RightHand;
+            sample.LeftHandItem = s.LeftHand;
+        }
+        return sample;
+    }
+}

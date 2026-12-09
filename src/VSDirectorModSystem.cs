@@ -81,6 +81,19 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private DirectorReplayPreloadPlan? previewChunkPreloadPlan;
     private DirectorAnchorServer? anchorServer;
     private DirectorPermissionServer? permissionServer;
+    private VSDirector.ServerRecording.DirectorServerRecordingService? serverRecording;
+    private VSDirector.ServerRecording.DirectorServerReplayClient? serverReplayClient;
+    private VSDirector.ServerRecording.DirectorServerReplaysDialog? serverReplaysDialog;
+
+    internal string OpenServerReplaysText()
+    {
+        if (capi is null || serverReplayClient is null) return "Not in a world.";
+        serverReplaysDialog ??= new VSDirector.ServerRecording.DirectorServerReplaysDialog(capi, serverReplayClient);
+        serverReplaysDialog.Open();
+        return serverReplayClient.Available
+            ? "Opened server recordings."
+            : "This server does not run VS Director Fork, so it has no server recordings.";
+    }
     private DirectorPerformanceServer? performanceServer;
     private DirectorPermissionClient? permissionClient;
     private DirectorRecordingCoordinator? recording;
@@ -1503,6 +1516,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
     public override void Start(ICoreAPI api)
     {
         DirectorNetwork.Register(api);
+        VSDirector.ServerRecording.DirectorServerReplayNetwork.Register(api);
         base.Start(api);
     }
 
@@ -1583,6 +1597,16 @@ public sealed partial class VSDirectorModSystem : ModSystem
         liveWorkflowRunner = new DirectorLiveWorkflowRunner(ApplyTimedRecordingTrack);
         DirectorLiveWorkflowRuntime.Runner = liveWorkflowRunner;
         permissionClient = new DirectorPermissionClient(api, OnPermissionSnapshot);
+        serverReplayClient = new VSDirector.ServerRecording.DirectorServerReplayClient(api,
+            () => replay?.ReplayWorldDirectory,
+            () => replay?.RefreshIndex(),
+            selector =>
+            {
+                if (replay?.Resolve(selector) is null) return (false, string.Empty);
+                TryPlayReplay(selector, out string message);
+                return (true, message);
+            },
+            Show);
         recording = new DirectorRecordingCoordinator(
             api,
             config,
@@ -1664,6 +1688,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         permissionServer = new DirectorPermissionServer(api);
         performanceServer = new DirectorPerformanceServer(api, permissionServer);
         anchorServer = new DirectorAnchorServer(api, permissionServer);
+        VSDirector.ServerRecording.DirectorServerRecordingService.Patch(serverHarmony, api.Logger);
+        serverRecording = new VSDirector.ServerRecording.DirectorServerRecordingService(api, anchorServer.Config, permissionServer);
     }
 
     public override void Dispose()
@@ -1751,6 +1777,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
         DirectorReplayRuntime.Manager = null;
         DirectorReplayRuntime.UpdateCameraForRenderFrame = null;
+        serverRecording?.Dispose(); serverRecording = null;
         anchorServer?.Dispose();
         anchorServer = null;
         performanceServer?.Dispose(); performanceServer = null;
@@ -1801,6 +1828,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         capi = null;
         sapi = null;
         permissionClient = null;
+        serverReplaysDialog?.Close(); serverReplaysDialog?.Dispose(); serverReplaysDialog = null;
+        serverReplayClient = null;
         library = null;
         store = null;
         presetStore = null;

@@ -1,0 +1,612 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using HarmonyLib;
+using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
+using Vintagestory.Server;
+using VSDirector.Compatibility;
+using VSDirector.Data;
+using VSDirector.Networking;
+using VSDirector.Replay;
+
+namespace VSDirector.ServerRecording;
+
+/// <summary>
+/// Server-wide recording: when an admin switches it on, every online player,
+/// the creatures and items around them, the terrain they come near and every
+/// block change there are written to ModData/VSDirector/ServerRecordings.
+/// Staff (admins, or players given the "vsdirector.server-replays"
+/// privilege) list recordings in game and receive slices around one player as
+/// ordinary replays.
+/// </summary>
+internal sealed class DirectorServerRecordingService : IDisposable
+{
+    private const string ConfigFile = "VSDirectorServer.json";
+    private const int ChunksPerTick = 12;
+    private const double StateRefreshSeconds = 30d;
+    private const int MaxConcurrentSlices = 2;
+
+    private static DirectorServerRecordingService? active;
+    private static readonly ConcurrentQueue<BlockPos> changedBlocks = new();
+
+    private readonly ICoreServerAPI sapi;
+    private readonly DirectorServerConfig config;
+    private readonly DirectorPermissionServer permissions;
+    private readonly IServerNetworkChannel channel;
+    private readonly string root;
+    private readonly long tickListener;
+    private readonly Stopwatch clock = new();
+    private readonly Dictionary<long, Tracked> tracked = new();
+    private readonly HashSet<(int Dim, int X, int Y, int Z)> trackedChunks = new();
+    private readonly Queue<(int Dim, int X, int Y, int Z)> chunkQueue = new();
+    private readonly ConcurrentQueue<Action> mainThread = new();
+    private readonly Queue<(IServerPlayer Player, ServerReplaySlicePiece Piece)> outgoing = new();
+    private DirectorServerCaptureRecorder? recorder;
+    private double nextSample;
+    private double nextPrune;
+    private int slicesRunning;
+    private bool disposed;
+
+    private sealed class Tracked
+    {
+        public required DirectorServerCaptureEntity Info;
+        public double LastSeen;
+        public double NextStateRefresh;
+        public byte[] StateHash = [];
+        public ItemStack? Right, Left;
+        public byte[] RightBytes = [], LeftBytes = [];
+    }
+
+    public DirectorServerRecordingService(ICoreServerAPI sapi, DirectorServerConfig config, DirectorPermissionServer permissions)
+    {
+        this.sapi = sapi;
+        this.config = config;
+        this.permissions = permissions;
+        root = Path.Combine(GamePaths.DataPath, "ModData", "VSDirector", "ServerRecordings");
+        channel = sapi.Network.GetChannel(DirectorServerReplayNetwork.ChannelName)
+            .SetMessageHandler<ServerReplayListRequest>(OnListRequest)
+            .SetMessageHandler<ServerReplaySliceRequest>(OnSliceRequest);
+        RegisterCommand();
+        sapi.Event.PlayerNowPlaying += OnPlayerNowPlaying;
+        sapi.Event.ServerRunPhase(EnumServerRunPhase.Shutdown, () => StopRecording("server shutdown"));
+        tickListener = sapi.Event.RegisterGameTickListener(OnTick, 20);
+        active = this;
+        if (config.ServerRecordingEnabled)
+            sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, () => StartRecording(announce: false));
+    }
+
+    internal bool IsRecording => recorder is not null;
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        StopRecording("unload");
+        sapi.Event.UnregisterGameTickListener(tickListener);
+        sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
+        if (ReferenceEquals(active, this)) active = null;
+    }
+
+    // ----- Block changes (Harmony) ------------------------------------------------
+
+    internal static void Patch(Harmony harmony, ILogger logger)
+    {
+        try
+        {
+            var many = AccessTools.Method(typeof(ServerMain), "SendSetBlocksPacket", [typeof(List<BlockPos>), typeof(int)]);
+            if (many is not null) harmony.Patch(many, prefix: new HarmonyMethod(typeof(DirectorServerRecordingService), nameof(OnSetBlocks)));
+            var one = AccessTools.Method(typeof(ServerMain), "SendSetBlock",
+                [typeof(int), typeof(int), typeof(int), typeof(int), typeof(int), typeof(bool)]);
+            if (one is not null) harmony.Patch(one, prefix: new HarmonyMethod(typeof(DirectorServerRecordingService), nameof(OnSetBlock)));
+            if (many is null || one is null) logger.Warning("VS Director: server recording could not hook every block update path.");
+        }
+        catch (Exception exception)
+        {
+            logger.Warning("VS Director: server recording block hook failed: {0}", exception.Message);
+        }
+    }
+
+    private static void OnSetBlocks(List<BlockPos> positions)
+    {
+        if (active?.recorder is null || positions is null) return;
+        foreach (BlockPos position in positions) changedBlocks.Enqueue(position.Copy());
+    }
+
+    private static void OnSetBlock(int posX, int posY, int posZ)
+    {
+        if (active?.recorder is null) return;
+        changedBlocks.Enqueue(new BlockPos(posX, posY % BlockPos.DimensionBoundary, posZ, posY / BlockPos.DimensionBoundary));
+    }
+
+    // ----- Commands -----------------------------------------------------------------
+
+    private void RegisterCommand()
+    {
+        var parsers = sapi.ChatCommands.Parsers;
+        sapi.ChatCommands.Create("serverreplay")
+            .WithDescription("VS Director server-wide recording: on, off, status, list, prune")
+            .RequiresPrivilege(Privilege.controlserver)
+            .WithArgs(parsers.OptionalWord("action"))
+            .HandleWith(args =>
+            {
+                string action = (args[0] as string ?? "status").Trim().ToLowerInvariant();
+                switch (action)
+                {
+                    case "on":
+                        if (recorder is not null) return TextCommandResult.Success("Server recording is already on.");
+                        config.ServerRecordingEnabled = true;
+                        SaveConfig();
+                        StartRecording(announce: true);
+                        return recorder is null
+                            ? TextCommandResult.Error("Server recording could not start; see the server log.")
+                            : TextCommandResult.Success("Server recording on. Every player is recorded until /serverreplay off.");
+                    case "off":
+                        config.ServerRecordingEnabled = false;
+                        SaveConfig();
+                        StopRecording("turned off by " + (args.Caller.Player?.PlayerName ?? "console"));
+                        return TextCommandResult.Success("Server recording off.");
+                    case "list":
+                        var list = DirectorServerCaptureLibrary.List(root);
+                        if (list.Count == 0) return TextCommandResult.Success("No server recordings.");
+                        return TextCommandResult.Success(string.Join("\n", list.Take(20).Select((item, i) =>
+                            $"{i + 1}. {item.Manifest.StartedUtc.ToLocalTime():yyyy-MM-dd HH:mm} {Duration(item.Manifest.DurationSeconds)}, "
+                            + $"{item.Manifest.Players.Count} players, {item.Manifest.Bytes / (1024 * 1024)} MB, {item.Manifest.Status}")));
+                    case "prune":
+                        int deleted = Prune();
+                        return TextCommandResult.Success($"Deleted {deleted} old recording(s).");
+                    default:
+                        return TextCommandResult.Success(Status());
+                }
+            });
+    }
+
+    private string Status()
+    {
+        var list = DirectorServerCaptureLibrary.List(root);
+        long totalMb = list.Sum(item => item.Manifest.Bytes) / (1024 * 1024);
+        string state = recorder is null
+            ? "off"
+            : $"on for {Duration(clock.Elapsed.TotalSeconds)}, {tracked.Count} actors, {trackedChunks.Count} chunks, {recorder.Manifest.Bytes / (1024 * 1024)} MB written";
+        return $"Server recording {state}. {list.Count} recording(s), {totalMb} MB total; keep {config.ServerRecordingRetentionDays} days (0 = forever), cap {config.ServerRecordingMaxTotalGb} GB (0 = none).";
+    }
+
+    private static string Duration(double seconds)
+    {
+        var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return span.TotalHours >= 1 ? $"{(int)span.TotalHours}h{span.Minutes:00}m" : $"{span.Minutes}m{span.Seconds:00}s";
+    }
+
+    private void SaveConfig()
+    {
+        try { sapi.StoreModConfig(config, ConfigFile); }
+        catch (Exception exception) { sapi.Logger.Warning("VS Director: could not save server config: {0}", exception.Message); }
+    }
+
+    // ----- Start / stop ---------------------------------------------------------------
+
+    private void StartRecording(bool announce)
+    {
+        if (recorder is not null || disposed) return;
+        try
+        {
+            Prune();
+            var manifest = new DirectorServerCaptureManifest
+            {
+                SessionId = Guid.NewGuid(),
+                WorldId = sapi.World.SavegameIdentifier,
+                WorldName = sapi.WorldManager.SaveGame?.WorldName ?? "world",
+                GameVersion = GameVersion.OverallVersion,
+                StartedUtc = DateTimeOffset.UtcNow,
+                SampleRate = Math.Clamp(config.ServerRecordingSampleRate, 2, 30),
+                MapSizeY = sapi.World.BlockAccessor.MapSizeY,
+                Mods = sapi.ModLoader.Mods.Select(mod => mod.Info.ModID + "@" + mod.Info.Version).ToList()
+            };
+            string folder = Path.Combine(root, $"{manifest.StartedUtc:yyyyMMdd-HHmmss}-{manifest.SessionId.ToString("N")[..8]}");
+            recorder = new DirectorServerCaptureRecorder(folder, manifest);
+            recorder.SaveIds(BuildIds());
+            tracked.Clear();
+            trackedChunks.Clear();
+            chunkQueue.Clear();
+            while (changedBlocks.TryDequeue(out _)) { }
+            clock.Restart();
+            nextSample = 0;
+            sapi.Logger.Notification("VS Director: server recording started in {0}", folder);
+            if (announce)
+                foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+                    player.SendMessage(GlobalConstants.GeneralChatGroup, config.ServerRecordingJoinNotice, EnumChatType.Notification);
+        }
+        catch (Exception exception)
+        {
+            sapi.Logger.Error("VS Director: server recording could not start: {0}", exception);
+            recorder = null;
+        }
+    }
+
+    private void StopRecording(string reason)
+    {
+        if (recorder is null) return;
+        DirectorServerCaptureRecorder closing = recorder;
+        recorder = null;
+        double now = clock.Elapsed.TotalSeconds;
+        foreach (var item in tracked.Values) closing.AddGone(new DirectorServerCaptureGone { EntityId = item.Info.EntityId, TimeSeconds = now });
+        closing.Stop(now);
+        tracked.Clear();
+        trackedChunks.Clear();
+        chunkQueue.Clear();
+        sapi.Logger.Notification("VS Director: server recording stopped ({0}), {1} MB in {2}",
+            reason, closing.Manifest.Bytes / (1024 * 1024), closing.Folder);
+        if (closing.LastWriteError is { } error) sapi.Logger.Warning("VS Director: server recording write error: {0}", error.Message);
+    }
+
+    private int Prune()
+    {
+        long cap = (long)Math.Max(0, config.ServerRecordingMaxTotalGb) * 1024 * 1024 * 1024;
+        var deleted = DirectorServerCaptureLibrary.Prune(root, Math.Max(0, config.ServerRecordingRetentionDays), cap, DateTimeOffset.UtcNow, recorder?.Folder);
+        foreach (string folder in deleted) sapi.Logger.Notification("VS Director: deleted old server recording {0}", folder);
+        return deleted.Count;
+    }
+
+    private DirectorReplayIdTable BuildIds()
+    {
+        var ids = new DirectorReplayIdTable();
+        foreach (Block block in sapi.World.Blocks)
+            if (block?.Code is not null) ids.Blocks[block.BlockId] = block.Code.ToString();
+        foreach (Item item in sapi.World.Items)
+            if (item?.Code is not null) ids.Items[item.ItemId] = item.Code.ToString();
+        return ids;
+    }
+
+    private void OnPlayerNowPlaying(IServerPlayer player)
+    {
+        if (recorder is not null && !string.IsNullOrWhiteSpace(config.ServerRecordingJoinNotice))
+            player.SendMessage(GlobalConstants.GeneralChatGroup, config.ServerRecordingJoinNotice, EnumChatType.Notification);
+    }
+
+    // ----- Tick -------------------------------------------------------------------------
+
+    private void OnTick(float dt)
+    {
+        while (mainThread.TryDequeue(out Action? work))
+        {
+            try { work(); }
+            catch (Exception exception) { sapi.Logger.Warning("VS Director: server replay task failed: {0}", exception.Message); }
+        }
+        SendPieces();
+        if (recorder is null) return;
+        try
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            DrainBlockChanges(now);
+            CaptureChunks(now);
+            if (now >= nextSample)
+            {
+                nextSample = Math.Max(nextSample + 1d / recorder.Manifest.SampleRate, now);
+                Sample(now);
+            }
+            recorder.Advance(now);
+            if (now >= config.ServerRecordingMaxHours * 3600d && config.ServerRecordingMaxHours > 0)
+            {
+                StopRecording("reached " + config.ServerRecordingMaxHours + " hours");
+                StartRecording(announce: false);
+            }
+            else if (now >= nextPrune)
+            {
+                nextPrune = now + 3600d;
+                Prune();
+            }
+        }
+        catch (Exception exception)
+        {
+            sapi.Logger.Error("VS Director: server recording failed and stopped: {0}", exception);
+            StopRecording("error");
+        }
+    }
+
+    private void Sample(double now)
+    {
+        var seen = new HashSet<long>();
+        float radius = Math.Clamp(config.ServerRecordingEntityRadius, 8, 256);
+        int chunkRadius = Math.Clamp(config.ServerRecordingChunkRadius, 1, 8);
+        foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+        {
+            if (player.ConnectionState != EnumClientState.Playing || player.Entity is not EntityPlayer entity) continue;
+            RecordEntity(entity, now, seen, player);
+            QueueChunksAround(entity);
+            if (seen.Count >= config.ServerRecordingMaxEntities) continue;
+            foreach (Entity near in sapi.World.GetEntitiesAround(entity.ServerPos.XYZ, radius, radius, e => e is not EntityPlayer))
+            {
+                if (seen.Count >= config.ServerRecordingMaxEntities) break;
+                if (!seen.Contains(near.EntityId)) RecordEntity(near, now, seen, null);
+            }
+            _ = chunkRadius;
+        }
+        foreach (var (id, item) in tracked.Where(pair => !seen.Contains(pair.Key) && now - pair.Value.LastSeen > 2d).ToList())
+        {
+            recorder!.AddGone(new DirectorServerCaptureGone { EntityId = id, TimeSeconds = now });
+            tracked.Remove(id);
+        }
+    }
+
+    private void RecordEntity(Entity entity, double now, HashSet<long> seen, IServerPlayer? player)
+    {
+        if (!entity.Alive && entity is not EntityPlayer) return;
+        if (!seen.Add(entity.EntityId)) return;
+        if (!tracked.TryGetValue(entity.EntityId, out Tracked? item))
+        {
+            item = new Tracked
+            {
+                Info = new DirectorServerCaptureEntity
+                {
+                    EntityId = entity.EntityId,
+                    Code = entity.Code?.ToString() ?? "",
+                    PlayerUid = player?.PlayerUID ?? "",
+                    PlayerName = player?.PlayerName ?? ""
+                },
+                NextStateRefresh = now + StateRefreshSeconds
+            };
+            tracked[entity.EntityId] = item;
+            if (!recorder!.HasEntityState(entity.EntityId))
+            {
+                byte[] state = Serialize(entity);
+                item.StateHash = Hash(state);
+                recorder.SaveEntityState(entity.EntityId, state);
+            }
+        }
+        item.LastSeen = now;
+        if (player is not null && now >= item.NextStateRefresh)
+        {
+            // Armor, clothes and held tools change the look; keep a copy when they do.
+            item.NextStateRefresh = now + StateRefreshSeconds;
+            byte[] state = Serialize(entity);
+            byte[] hash = Hash(state);
+            if (!hash.AsSpan().SequenceEqual(item.StateHash))
+            {
+                item.StateHash = hash;
+                recorder!.AddState(item.Info, new DirectorServerCaptureState { EntityId = entity.EntityId, TimeSeconds = now, Data = state });
+            }
+        }
+
+        EntityPos pos = entity.ServerPos;
+        var sample = new DirectorServerCaptureSample
+        {
+            TimeSeconds = now,
+            EntityId = entity.EntityId,
+            X = pos.X, Y = pos.Y, Z = pos.Z, Dimension = pos.Dimension,
+            Yaw = pos.Yaw, Pitch = pos.Pitch, HeadYaw = pos.HeadYaw, HeadPitch = pos.HeadPitch,
+            BodyYaw = entity is EntityAgent agentYaw ? agentYaw.BodyYaw : pos.Yaw,
+            Controls = entity is EntityAgent agent ? agent.Controls.ToInt() : 0,
+            Flags = (entity.OnGround ? DirectorServerCaptureSampleFlags.OnGround : 0)
+                | (entity.FeetInLiquid ? DirectorServerCaptureSampleFlags.FeetInLiquid : 0)
+                | (entity.Swimming ? DirectorServerCaptureSampleFlags.Swimming : 0),
+            Animations = entity.AnimManager?.ActiveAnimationsByAnimCode?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() ?? []
+        };
+        if (player is not null && entity is EntityAgent hands)
+        {
+            sample.RightHand = ItemBytes(hands.RightHandItemSlot?.Itemstack, ref item.Right, ref item.RightBytes);
+            sample.LeftHand = ItemBytes(hands.LeftHandItemSlot?.Itemstack, ref item.Left, ref item.LeftBytes);
+        }
+        recorder!.AddSample(item.Info, sample);
+    }
+
+    private static byte[] ItemBytes(ItemStack? stack, ref ItemStack? cached, ref byte[] cachedBytes)
+    {
+        if (stack is null) { cached = null; cachedBytes = []; return []; }
+        if (ReferenceEquals(stack, cached) && cachedBytes.Length > 0) return cachedBytes;
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream)) stack.ToBytes(writer);
+        cached = stack;
+        cachedBytes = stream.ToArray();
+        return cachedBytes;
+    }
+
+    private byte[] Serialize(Entity entity)
+    {
+        try { return DirectorReplaySerialization.SerializeEntity(entity, entity.EntityId, useThirdPersonPlayerAnimations: true); }
+        catch (Exception exception)
+        {
+            sapi.Logger.Debug("VS Director: server recording could not serialize entity {0}: {1}", entity.EntityId, exception.Message);
+            return [];
+        }
+    }
+
+    private static byte[] Hash(byte[] data) => data.Length == 0 ? [] : SHA256.HashData(data);
+
+    // ----- Terrain ------------------------------------------------------------------------
+
+    private void QueueChunksAround(EntityPlayer entity)
+    {
+        int radius = Math.Clamp(config.ServerRecordingChunkRadius, 1, 8);
+        EntityPos pos = entity.ServerPos;
+        int cx = (int)Math.Floor(pos.X / GlobalConstants.ChunkSize), cz = (int)Math.Floor(pos.Z / GlobalConstants.ChunkSize);
+        int cy = (int)Math.Floor(pos.Y / GlobalConstants.ChunkSize);
+        int maxY = Math.Max(0, sapi.World.BlockAccessor.MapSizeY / GlobalConstants.ChunkSize - 1);
+        for (int x = cx - radius; x <= cx + radius; x++)
+            for (int z = cz - radius; z <= cz + radius; z++)
+                for (int y = Math.Max(0, cy - 2); y <= Math.Min(maxY, cy + 2); y++)
+                    if (trackedChunks.Add((pos.Dimension, x, y, z))) chunkQueue.Enqueue((pos.Dimension, x, y, z));
+    }
+
+    private void CaptureChunks(double now)
+    {
+        for (int i = 0; i < ChunksPerTick && chunkQueue.TryDequeue(out var key); i++)
+        {
+            IWorldChunk? chunk = sapi.WorldManager.GetChunk(key.X, key.Y + key.Dim * GlobalConstants.DimensionSizeInChunks, key.Z);
+            if (chunk is null || chunk.Disposed)
+            {
+                // Not loaded yet: forget it so it is queued again while a player stays near.
+                trackedChunks.Remove(key);
+                continue;
+            }
+            if (!chunk.Unpack_ReadOnly() && chunk.Data is null) { trackedChunks.Remove(key); continue; }
+            IChunkBlocks? data = chunk.Data;
+            if (data is null) { trackedChunks.Remove(key); continue; }
+            int[] solid = new int[32768], fluid = new int[32768];
+            data.TakeBulkReadLock();
+            try
+            {
+                for (int index = 0; index < 32768; index++)
+                {
+                    solid[index] = data.GetBlockIdUnsafe(index);
+                    fluid[index] = data.GetFluid(index);
+                }
+            }
+            finally { data.ReleaseBulkReadLock(); }
+            var snapshot = new DirectorServerCaptureChunk
+            {
+                TimeSeconds = now, Dimension = key.Dim, ChunkX = key.X, ChunkY = key.Y, ChunkZ = key.Z,
+                SolidRuns = DirectorReplayChunkCodec.Encode(solid).ToList(),
+                FluidRuns = DirectorReplayChunkCodec.Encode(fluid).ToList()
+            };
+            foreach (BlockEntity blockEntity in DirectorGameCompatibility.BlockEntities(chunk))
+            {
+                try
+                {
+                    BlockPos position = blockEntity.Pos.Copy();
+                    position.dimension = key.Dim;
+                    position.Y %= BlockPos.DimensionBoundary;
+                    snapshot.BlockEntities.Add(DirectorReplaySerialization.CaptureBlockEntity(sapi, position, blockEntity));
+                }
+                catch (Exception exception)
+                {
+                    sapi.Logger.Debug("VS Director: server recording skipped block entity: {0}", exception.Message);
+                }
+            }
+            recorder!.AddChunk(snapshot);
+        }
+    }
+
+    private void DrainBlockChanges(double now)
+    {
+        IBlockAccessor access = sapi.World.BlockAccessor;
+        int budget = 20000;
+        while (budget-- > 0 && changedBlocks.TryDequeue(out BlockPos? position))
+        {
+            int cx = position.X >> 5, cy = position.Y >> 5, cz = position.Z >> 5;
+            if (!trackedChunks.Contains((position.dimension, cx, cy, cz))) continue;
+            var change = new DirectorServerCaptureBlock
+            {
+                TimeSeconds = now, X = position.X, Y = position.Y, Z = position.Z, Dimension = position.dimension,
+                SolidBlockId = access.GetBlock(position, BlockLayersAccess.Solid)?.Id ?? 0,
+                FluidBlockId = access.GetBlock(position, BlockLayersAccess.Fluid)?.Id ?? 0
+            };
+            if (access.GetBlockEntity(position) is BlockEntity blockEntity)
+            {
+                try
+                {
+                    var captured = DirectorReplaySerialization.CaptureBlockEntity(sapi, position, blockEntity);
+                    change.BlockEntityClass = captured.ClassName;
+                    change.BlockEntityData = captured.Data;
+                }
+                catch (Exception) { }
+            }
+            recorder!.AddBlock(change);
+        }
+    }
+
+    // ----- Staff access -------------------------------------------------------------------
+
+    private bool MayView(IServerPlayer player)
+        => DirectorPermissionServer.IsAdmin(player) || permissions.Has(player, DirectorPermission.ServerReplays);
+
+    private void OnListRequest(IServerPlayer player, ServerReplayListRequest request)
+    {
+        var reply = new ServerReplayList { Recording = recorder is not null };
+        if (!MayView(player))
+        {
+            reply.Error = "no-permission";
+            channel.SendPacket(reply, player);
+            return;
+        }
+        foreach (var (_, manifest) in DirectorServerCaptureLibrary.List(root).Take(50))
+        {
+            reply.Recordings.Add(new ServerReplayRecordingDto
+            {
+                SessionId = manifest.SessionId.ToString("N"),
+                Name = manifest.WorldName,
+                StartedUnixSeconds = manifest.StartedUtc.ToUnixTimeSeconds(),
+                DurationSeconds = manifest.DurationSeconds,
+                Status = manifest.Status,
+                Bytes = manifest.Bytes,
+                Players = manifest.Players.Select(p => new ServerReplayPlayerDto
+                    { Uid = p.Uid, Name = p.Name, FirstSeconds = p.FirstSeconds, LastSeconds = p.LastSeconds }).ToList()
+            });
+        }
+        channel.SendPacket(reply, player);
+    }
+
+    private void OnSliceRequest(IServerPlayer player, ServerReplaySliceRequest request)
+    {
+        void Fail(string error) => channel.SendPacket(new ServerReplaySlicePiece { RequestId = request.RequestId, Error = error }, player);
+        if (!MayView(player)) { Fail("no-permission"); return; }
+        var found = DirectorServerCaptureLibrary.List(root)
+            .FirstOrDefault(item => item.Manifest.SessionId.ToString("N") == request.SessionId);
+        if (found.Manifest is null) { Fail("recording-not-found"); return; }
+        if (request.ToSeconds - request.FromSeconds > 1800d || request.ToSeconds <= request.FromSeconds) { Fail("bad-range"); return; }
+        if (Interlocked.Increment(ref slicesRunning) > MaxConcurrentSlices)
+        {
+            Interlocked.Decrement(ref slicesRunning);
+            Fail("busy");
+            return;
+        }
+        channel.SendPacket(new ServerReplaySlicePiece { RequestId = request.RequestId, Status = "cutting" }, player);
+        string folder = found.Folder;
+        DirectorServerCaptureManifest manifest = found.Manifest;
+        sapi.Logger.Notification("VS Director: {0} opened server recording {1} ({2}, {3:0}-{4:0} s)",
+            player.PlayerName, request.SessionId, request.PlayerUid, request.FromSeconds, request.ToSeconds);
+        Task.Run(() =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "vsdirector-slice-" + Guid.NewGuid().ToString("N") + ".vsdreplay");
+            try
+            {
+                DirectorReplayDocument slice = DirectorServerCaptureSlice.Build(folder, manifest, request.FromSeconds, request.ToSeconds,
+                    request.PlayerUid, request.RadiusBlocks <= 0 ? DirectorServerCaptureSlice.DefaultRadiusBlocks : request.RadiusBlocks);
+                DirectorReplayIO.Save(temp, slice);
+                byte[] bytes = File.ReadAllBytes(temp);
+                string fileName = $"{slice.Name} {slice.Id.ToString("N")[..8]}.vsdreplay";
+                foreach (char bad in Path.GetInvalidFileNameChars()) fileName = fileName.Replace(bad, '-');
+                int total = Math.Max(1, (bytes.Length + DirectorServerReplayNetwork.PieceBytes - 1) / DirectorServerReplayNetwork.PieceBytes);
+                mainThread.Enqueue(() =>
+                {
+                    for (int i = 0; i < total; i++)
+                    {
+                        int offset = i * DirectorServerReplayNetwork.PieceBytes;
+                        int length = Math.Min(DirectorServerReplayNetwork.PieceBytes, bytes.Length - offset);
+                        outgoing.Enqueue((player, new ServerReplaySlicePiece
+                        {
+                            RequestId = request.RequestId, Index = i, Total = total, Data = bytes.AsSpan(offset, length).ToArray(),
+                            FileName = fileName, Open = request.Open
+                        }));
+                    }
+                });
+            }
+            catch (Exception exception)
+            {
+                string message = exception is InvalidDataException ? exception.Message : "slice-failed";
+                sapi.Logger.Warning("VS Director: server replay slice failed: {0}", exception);
+                mainThread.Enqueue(() => Fail(message));
+            }
+            finally
+            {
+                Interlocked.Decrement(ref slicesRunning);
+                try { File.Delete(temp); } catch (IOException) { }
+            }
+        });
+    }
+
+    private int pieceTick;
+
+    /// <summary>One 256 KB piece every third tick (~4 MB/s) so a big slice does not stall the connection.</summary>
+    private void SendPieces()
+    {
+        if (++pieceTick % 3 != 0) return;
+        for (int i = 0; i < 1 && outgoing.TryDequeue(out var item); i++)
+        {
+            if (item.Player.ConnectionState == EnumClientState.Offline) continue;
+            channel.SendPacket(item.Piece, item.Player);
+        }
+    }
+}

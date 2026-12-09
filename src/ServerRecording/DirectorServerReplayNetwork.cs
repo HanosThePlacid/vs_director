@@ -1,0 +1,87 @@
+using ProtoBuf;
+using Vintagestory.API.Common;
+
+namespace VSDirector.ServerRecording;
+
+/// <summary>
+/// Own channel so that clients without this feature (or older builds) keep a
+/// matching main "vsdirector" channel.
+/// </summary>
+public static class DirectorServerReplayNetwork
+{
+    public const string ChannelName = "vsdirector-serverreplays";
+    public const int PieceBytes = 256 * 1024;
+
+    public static void Register(ICoreAPI api)
+    {
+        api.Network.RegisterChannel(ChannelName)
+            .RegisterMessageType<ServerReplayListRequest>()
+            .RegisterMessageType<ServerReplayList>()
+            .RegisterMessageType<ServerReplayRecordingDto>()
+            .RegisterMessageType<ServerReplayPlayerDto>()
+            .RegisterMessageType<ServerReplaySliceRequest>()
+            .RegisterMessageType<ServerReplaySlicePiece>();
+    }
+}
+
+[ProtoContract]
+public sealed class ServerReplayListRequest
+{
+    [ProtoMember(1)] public int Unused;
+}
+
+[ProtoContract]
+public sealed class ServerReplayList
+{
+    [ProtoMember(1)] public string Error = string.Empty;
+    [ProtoMember(2)] public bool Recording;
+    [ProtoMember(3)] public List<ServerReplayRecordingDto> Recordings = new();
+}
+
+[ProtoContract]
+public sealed class ServerReplayRecordingDto
+{
+    [ProtoMember(1)] public string SessionId = string.Empty;
+    [ProtoMember(2)] public string Name = string.Empty;
+    [ProtoMember(3)] public long StartedUnixSeconds;
+    [ProtoMember(4)] public double DurationSeconds;
+    [ProtoMember(5)] public string Status = string.Empty;
+    [ProtoMember(6)] public long Bytes;
+    [ProtoMember(7)] public List<ServerReplayPlayerDto> Players = new();
+}
+
+[ProtoContract]
+public sealed class ServerReplayPlayerDto
+{
+    [ProtoMember(1)] public string Uid = string.Empty;
+    [ProtoMember(2)] public string Name = string.Empty;
+    [ProtoMember(3)] public double FirstSeconds;
+    [ProtoMember(4)] public double LastSeconds;
+}
+
+[ProtoContract]
+public sealed class ServerReplaySliceRequest
+{
+    [ProtoMember(1)] public int RequestId;
+    [ProtoMember(2)] public string SessionId = string.Empty;
+    [ProtoMember(3)] public string PlayerUid = string.Empty;
+    [ProtoMember(4)] public double FromSeconds;
+    [ProtoMember(5)] public double ToSeconds;
+    [ProtoMember(6)] public int RadiusBlocks;
+    /// <summary>Open the slice as soon as it arrives (watch); otherwise only save it (download).</summary>
+    [ProtoMember(7)] public bool Open;
+}
+
+[ProtoContract]
+public sealed class ServerReplaySlicePiece
+{
+    [ProtoMember(1)] public int RequestId;
+    [ProtoMember(2)] public int Index;
+    [ProtoMember(3)] public int Total;
+    [ProtoMember(4)] public byte[] Data = Array.Empty<byte>();
+    [ProtoMember(5)] public string Error = string.Empty;
+    [ProtoMember(6)] public string FileName = string.Empty;
+    [ProtoMember(7)] public bool Open;
+    /// <summary>Set on the first piece while the server is still cutting the slice.</summary>
+    [ProtoMember(8)] public string Status = string.Empty;
+}

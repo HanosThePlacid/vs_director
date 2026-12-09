@@ -222,6 +222,8 @@
   "creation-recording-countdown": "准备录制：{0}",
   "creation-recording-active": "正在录制表演 · Esc 停止",
   "creation-performance-add": "添加表演剪辑",
+  "permission-server-replays": "服务器录像",
+  "permission-server-replays-description": "列出服务器全局录像，并观看或下载其中的片段。",
   "permission-actor-recording": "表演录制",
   "permission-actor-recording-description": "允许临时移动玩家到演员位置并录制真实交互。",
   "creation-replay-actors": "从当前回放导入",

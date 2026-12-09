@@ -20,6 +20,8 @@ public enum DirectorPermission : long
     ActorRecording = 1L << 16,
     ModelOutlines = 1L << 17,
     ThroughWallOutlines = 1L << 18,
+    /// <summary>List and open server-wide recordings (staff).</summary>
+    ServerReplays = 1L << 19,
     All = OffscreenCurrentView
         | OffscreenSavedSources
         | FreeCamera
@@ -32,6 +34,7 @@ public enum DirectorPermission : long
         | ActorRecording
         | ModelOutlines
         | ThroughWallOutlines
+        | ServerReplays
 }
 
 public sealed record DirectorPermissionDefinition(
@@ -67,6 +70,7 @@ public static class DirectorPermissions
             Define(DirectorPermission.ActorRecording, "actor-recording"),
             Define(DirectorPermission.ModelOutlines, "model-outlines"),
             Define(DirectorPermission.ThroughWallOutlines, "through-wall-outlines"),
+            Define(DirectorPermission.ServerReplays, "server-replays"),
         };
 
     public static bool IsAdminRole(string? roleCode)

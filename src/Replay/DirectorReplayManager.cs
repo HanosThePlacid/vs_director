@@ -2150,6 +2150,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public DirectorReplayInfo? Resolve(string selector) => store?.Resolve(selector);
 
+    internal string? ReplayWorldDirectory => store?.WorldDirectory;
+
     public bool UpdateMetadata(
         Guid id,
         string name,

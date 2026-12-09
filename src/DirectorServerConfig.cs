@@ -9,4 +9,31 @@ public sealed class DirectorServerConfig
     public int ResendIntervalMs { get; set; } = 1000;
 
     public bool AllowCrossDimensionAnchors { get; set; } = true;
+
+    // ----- Server-wide recording (off until an admin runs /serverreplay on) -----
+
+    /// <summary>Kept across restarts: recording resumes when the server starts.</summary>
+    public bool ServerRecordingEnabled { get; set; }
+
+    public int ServerRecordingSampleRate { get; set; } = 10;
+
+    /// <summary>Creatures and items within this many blocks of a player are recorded.</summary>
+    public int ServerRecordingEntityRadius { get; set; } = 48;
+
+    /// <summary>Terrain within this many chunks of a player is kept.</summary>
+    public int ServerRecordingChunkRadius { get; set; } = 3;
+
+    public int ServerRecordingMaxEntities { get; set; } = 3000;
+
+    /// <summary>A recording is closed and a new one started after this many hours.</summary>
+    public int ServerRecordingMaxHours { get; set; } = 4;
+
+    /// <summary>Recordings older than this are deleted; 0 keeps them forever.</summary>
+    public int ServerRecordingRetentionDays { get; set; } = 14;
+
+    /// <summary>Oldest recordings are deleted beyond this total size; 0 means no cap.</summary>
+    public int ServerRecordingMaxTotalGb { get; set; } = 20;
+
+    /// <summary>Shown to every player who joins while recording is on.</summary>
+    public string ServerRecordingJoinNotice { get; set; } = "This server records gameplay (positions, actions, building) for staff review with VS Director.";
 }

@@ -224,6 +224,8 @@
   "creation-recording-countdown": "Recording in {0}",
   "creation-recording-active": "Recording performance · Esc to stop",
   "creation-performance-add": "Add performance clip",
+  "permission-server-replays": "Server recordings",
+  "permission-server-replays-description": "List server-wide recordings and watch or download slices of them.",
   "permission-actor-recording": "Performance recording",
   "permission-actor-recording-description": "Allow temporary player relocation and recording real interactions.",
   "creation-replay-actors": "Import from current replay",
