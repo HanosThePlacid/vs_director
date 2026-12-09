@@ -55,6 +55,8 @@ internal sealed partial class DirectorWorkspaceHud
         commands.Add(new("navigation", Lang.Get(layout.NavigationMode ? "vsdirector:workspace-edit-mode" : "vsdirector:workspace-navigate-mode"), () => ToggleNavigationMode()));
         commands.Add(new("hud", Lang.Get(owner.Config.HideHudOnCamera ? "vsdirector:workspace-show-hud" : "vsdirector:workspace-hide-hud"), () => ToggleCameraHud()));
         commands.Add(new("reset-layout", Lang.Get("vsdirector:workspace-reset-layout"), imGuiWorkspace.ResetLayout));
+        if (Runtime.DirectorReplayModSwitcher.HasBackup)
+            commands.Add(new("restore-mods", Lang.Get("vsdirector:replay-mods-restore"), owner.ShowRestoreReplayModsResult));
         commands.Add(new("about", Lang.Get("vsdirector:workspace-about"), OpenAbout));
         var form = DirectorWorkspaceMenus.Toolbar(commands);
         imGuiToolbarWindow ??= new DirectorImGuiWindow(capi, "workspace-menu", docked: true, escape: () => OnEscapePressed(), overlay: true, workspace: imGuiWorkspace);
