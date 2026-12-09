@@ -348,7 +348,7 @@ internal sealed partial class DirectorWorkspaceHud
         DirectorReplayElementTrack orbit = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity,
             "smart-death-replay", PlayerLabel(victim));
         double orbitStart = first == Guid.Empty ? at - 2d : at;
-        AddFollowInterval(c, orbit, victim, orbitStart, at + 4d - orbitStart, k =>
+        AddFollowInterval(c, orbit, victim, orbitStart, at + 6d - orbitStart, k =>
         {
             k.FollowWorldAligned = true; k.FollowOrbitAngleDegrees = c.Pose.Yaw;
             k.FollowDistance = 4d; k.FollowHeight = 1.2d; k.FollowSmoothTimeSeconds = 0.15d; k.FollowFov = 60f;
@@ -356,9 +356,9 @@ internal sealed partial class DirectorWorkspaceHud
         }, k => k.FollowOrbitAngleDegrees = NormalizeDegrees(c.Pose.Yaw + 200d), IEase);
 
         SpeedPreset(c, new(at - lead, 1, IEaseIn), new(at - 1.2d, 0.25, IHold), new(at + 0.2, 1));
-        TimeEffectPreset(c, at + 0.2, at + 3.2, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
+        TimeEffectPreset(c, at + 0.2, at + 5.2, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
         GradePreset(c, true, new GradeStep(at - lead), new GradeStep(at, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f),
-            new GradeStep(at + 3.2, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f), new GradeStep(at + 4.2));
+            new GradeStep(at + 5.2, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f), new GradeStep(at + 6.2));
         string label = PresetLang("vsdirector:replay-preset-marker-" + deaths[0].Kind) + " · " + PrettyActorName(victim);
         if (killer is DirectorReplayActorPathSource by) label += " ← " + PrettyActorName(by);
         c.AddedMarkers.Add(new DirectorReplayMarker { Label = label, TimeSeconds = death });
