@@ -202,9 +202,9 @@ internal static class DirectorHeldItemTip
             measuredLength = tip.DistanceTo(grip);
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
             // Long guns: a little higher, over the barrel.
-            if (ok && measuredGun && !IsSidearm) y += Config?.GunCameraLongHeight ?? 0.06d;
-            if (ok && IsSidearm) y += Config?.GunCameraSidearmHeight ?? -0.01d;
-            if (ok && IsSidearm && shot == CameraFollowAnchor.WeaponLockedTop) pitchDegrees += Config?.GunCameraSidearmTopTilt ?? 3d;
+            if (ok && measuredGun && !IsSidearm) y += Gun("LongHeight", 0.06d);
+            if (ok && IsSidearm) y += Gun("SidearmHeight", -0.01d);
+            if (ok && IsSidearm && shot == CameraFollowAnchor.WeaponLockedTop) pitchDegrees += Gun("SidearmTopTilt", 3d);
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
@@ -280,7 +280,7 @@ internal static class DirectorHeldItemTip
     }
 
     /// <summary>How far off the blade's flat side the locked camera sits, so it sees the flat, not the edge.</summary>
-    private static double FlatOffset => IsBlackguard ? 0.15d : IsSidearm ? (Config?.GunCameraSidearmSide ?? 0.1d) : measuredGun ? (Config?.GunCameraLongSide ?? 0.1d) : 0.4d;
+    private static double FlatOffset => IsBlackguard ? 0.15d : IsSidearm ? Gun("SidearmSide", 0.1d) : measuredGun ? Gun("LongSide", 0.1d) : 0.4d;
 
     private static bool IsBlackguard => measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase);
 
@@ -294,14 +294,22 @@ internal static class DirectorHeldItemTip
     private static float shotFov = 90f;
 
     /// <summary>Guns, FOV 90 as the benchmark: narrow lenses step back, wide ones come in (0.002 per degree).</summary>
-    private static double GunFovShift => measuredGun ? (90d - shotFov) * (Config?.GunCameraFovShift ?? 0.002d) : 0d;
+    private static double GunFovShift => 0d;
+
+    /// <summary>Gun tuning for the locked shot's lens: FOV 40, 90 or 115 set, by nearest.</summary>
+    private static double Gun(string name, double fallback)
+    {
+        if (Config is null) return fallback;
+        string prefix = shotFov < 65f ? "GunCamera" : shotFov < 102.5f ? "GunCamera90" : "GunCamera115";
+        return typeof(DirectorConfig).GetProperty(prefix + name)?.GetValue(Config) is double value ? value : fallback;
+    }
 
     /// <summary>Sidearms (short guns): the measured muzzle overshoots the drawn pistol by about 0.25.</summary>
     private static bool IsSidearm => measuredGun && measuredLength < 0.7d;
     private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
-    private static double PastTip => IsSidearm ? (Config?.GunCameraSidearmPast ?? -0.12d) + GunFovShift : measuredGun ? (Config?.GunCameraLongPast ?? 0.15d) + GunFovShift : IsBlackguard ? 0.02d : 0.35d;
+    private static double PastTip => IsSidearm ? Gun("SidearmPast", -0.12d) + GunFovShift : measuredGun ? Gun("LongPast", 0.15d) + GunFovShift : IsBlackguard ? 0.02d : 0.35d;
 
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;
