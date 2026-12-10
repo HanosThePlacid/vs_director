@@ -2473,6 +2473,7 @@
   "replay-element-help-time-of-day": "Sets the world time of day in hours and minutes. Interpolate between keyframes for a sunset or night fall.",
   "replay-element-help-freeze": "Freezes the world (entities, particles) at a keyframe while the camera can keep moving; add another keyframe with Frozen off to resume. Freeze delay waits that many ticks first.",
   "replay-preset-group-follow": "Follow",
+  "replay-preset-group-weapon": "Weapon",
   "replay-preset-group-shake": "Shake",
   "replay-preset-group-fov": "Field of view",
   "replay-preset-group-cinematic": "Cinematic",

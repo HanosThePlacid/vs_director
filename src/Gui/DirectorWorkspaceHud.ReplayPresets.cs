@@ -17,6 +17,7 @@ namespace VSDirector.Gui;
 internal sealed partial class DirectorWorkspaceHud
 {
     private const string PresetFollowGroup = "follow";
+    private const string PresetWeaponGroup = "weapon";
     private const string PresetTrackGroup = "track";
     private const string PresetOrbitGroup = "orbit";
     private const string PresetMoveGroup = "move";

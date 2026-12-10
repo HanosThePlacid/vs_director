@@ -108,6 +108,7 @@ internal static class DirectorHeldItemTip
                 double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
                 if (alen < 1e-6) return false;
                 flat = new Vec3d(ax / alen, ay / alen, az / alen);
+                measuredItem = stack.Collectible?.Code?.Path ?? string.Empty;
                 // Spears read better from the other flat face.
                 if (stack.Collectible?.Code?.Path?.Contains("spear", StringComparison.OrdinalIgnoreCase) == true) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
             }
@@ -259,6 +260,12 @@ internal static class DirectorHeldItemTip
     /// <summary>How far off the blade's flat side the locked camera sits, so it sees the flat, not the edge.</summary>
     private const double FlatOffset = 0.4d;
 
+    /// <summary>Item code path of the last measured weapon (render thread only).</summary>
+    private static string measuredItem = string.Empty;
+
+    /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
+    private static double PastTip => measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase) ? 0.15d : 0.35d;
+
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;
 
@@ -282,9 +289,9 @@ internal static class DirectorHeldItemTip
         fx /= flen; fy /= flen; fz /= flen;
         double reach = Math.Min(length, 1.1d);
         // Just past the tip and a little off the blade's flat side, looking back along it towards the hand.
-        x = grip.X + ux * (reach + 0.35d) + fx * FlatOffset;
-        y = grip.Y + uy * (reach + 0.35d) + fy * FlatOffset;
-        z = grip.Z + uz * (reach + 0.35d) + fz * FlatOffset;
+        x = grip.X + ux * (reach + PastTip) + fx * FlatOffset;
+        y = grip.Y + uy * (reach + PastTip) + fy * FlatOffset;
+        z = grip.Z + uz * (reach + PastTip) + fz * FlatOffset;
         double lx = grip.X + ux * 0.2d - x, ly = grip.Y + uy * 0.2d - y, lz = grip.Z + uz * 0.2d - z;
         double horizontal = Math.Sqrt(lx * lx + lz * lz);
         if (horizontal < 1e-6 && Math.Abs(ly) < 1e-6) return false;

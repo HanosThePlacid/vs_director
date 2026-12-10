@@ -11,13 +11,14 @@ internal sealed partial class DirectorWorkspaceHud
 {
     private static readonly string[] PresetGroupOrder =
     {
-        PresetFollowGroup, PresetTrackGroup, PresetOrbitGroup, PresetMoveGroup, PresetShakeGroup, PresetFovGroup,
+        PresetFollowGroup, PresetWeaponGroup, PresetTrackGroup, PresetOrbitGroup, PresetMoveGroup, PresetShakeGroup, PresetFovGroup,
         PresetTimeGroup, PresetWorldGroup, PresetCinematicGroup, PresetSmartGroup, PresetStyleGroup
     };
 
     private static string PresetGroupIcon(string group) => group switch
     {
         PresetFollowGroup => "walk",
+        PresetWeaponGroup => "flame",
         PresetTrackGroup => "focus-2",
         PresetOrbitGroup => "rotate-360",
         PresetMoveGroup => "route",
@@ -66,34 +67,22 @@ internal sealed partial class DirectorWorkspaceHud
         });
         // Weapon shots: the camera sits by the held item (sword, spear, modded gun) and frames the
         // face on one third with the weapon filling the other side. Empty hands fall back to the eyes.
-        foreach (var (id, name, description, anchor) in new[]
-        {
-            ("follow-weapon-tip", "Weapon: blade to face", "8 s past the blade tip, off to the side: the blade runs across the frame to the face.", CameraFollowAnchor.WeaponTip),
-            ("follow-weapon-down", "Weapon: down the blade", "8 s on the blade's line, looking straight down it at the face.", CameraFollowAnchor.WeaponDownBlade),
-            ("follow-weapon-low", "Weapon: low hero", "8 s below the blade, looking up along it at the face.", CameraFollowAnchor.WeaponLowHero),
-            ("follow-weapon-locked", "Weapon: locked to blade", "8 s with the camera bolted to the weapon: the weapon stays put on screen while the world swings around it.", CameraFollowAnchor.WeaponLocked)
-        })
-        {
-            Follow(id, name, description, k =>
+        // ----- Weapon shots ---------------------------------------------------------
+        void Weapon(string id, string name, string help, CameraFollowAnchor anchor, float fov)
+            => Add(id, PresetWeaponGroup, name, help, c => FollowPreset(c, id, k =>
             {
                 k.FollowViewMode = CameraFollowViewMode.FirstPerson;
                 k.FollowAnchor = anchor;
                 k.FollowMotionMode = CameraFollowMotionMode.Immediate;
-                k.FollowFov = 70f;
-            });
-        }
-        // FOV test variants of the locked shot (pick one, then drop the rest).
-        foreach (float fov in new[] { 40f, 55f, 85f, 100f, 115f })
-        {
-            Follow($"follow-weapon-locked-fov{fov:0}", $"Weapon: locked to blade (FOV {fov:0})",
-                $"Locked to blade with field of view {fov:0}.", k =>
-            {
-                k.FollowViewMode = CameraFollowViewMode.FirstPerson;
-                k.FollowAnchor = CameraFollowAnchor.WeaponLocked;
-                k.FollowMotionMode = CameraFollowMotionMode.Immediate;
                 k.FollowFov = fov;
-            });
-        }
+            }, 8d), PresetNeeds.Player);
+        Weapon("follow-weapon-tip", "Weapon: blade to face", "8 s past the blade tip, off to the side: the blade runs across the frame to the face.", CameraFollowAnchor.WeaponTip, 70f);
+        Weapon("follow-weapon-down", "Weapon: down the blade", "8 s on the blade's line, looking straight down it at the face.", CameraFollowAnchor.WeaponDownBlade, 70f);
+        Weapon("follow-weapon-low", "Weapon: low hero", "8 s below the blade, looking up along it at the face.", CameraFollowAnchor.WeaponLowHero, 70f);
+        foreach (float fov in new[] { 40f, 90f, 115f })
+            Weapon($"follow-weapon-locked-fov{fov:0}", $"Weapon: locked to blade (FOV {fov:0})",
+                $"8 s with the camera bolted to the weapon (field of view {fov:0}): the weapon stays put on screen while the world swings around it.",
+                CameraFollowAnchor.WeaponLocked, fov);
         Follow("follow-front", "Follow: face-on", "8 s in front of the player looking back.", k =>
         {
             k.FollowDistance = 3d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 180d;
