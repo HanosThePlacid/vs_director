@@ -103,6 +103,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private Guid? assignedRecordingTrackId;
     private DirectorLiveWorkflowRunner? liveWorkflowRunner;
     private DirectorReplayManager? replay;
+    private DirectorClientDiscoveryTracker? discoveryTracker;
     private Guid replayElementRuntimeReplayId;
     private double replayElementPreviousTime = -1d;
     private bool replayElementFovWasApplied;
@@ -1597,6 +1598,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         liveWorkflowRunner = new DirectorLiveWorkflowRunner(ApplyTimedRecordingTrack);
         DirectorLiveWorkflowRuntime.Runner = liveWorkflowRunner;
         permissionClient = new DirectorPermissionClient(api, OnPermissionSnapshot);
+        discoveryTracker = new DirectorClientDiscoveryTracker(api, replay);
         serverReplayClient = new VSDirector.ServerRecording.DirectorServerReplayClient(api,
             () => replay?.ReplayWorldDirectory,
             () => replay?.RefreshIndex(),
@@ -1762,6 +1764,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             replay.PlaybackStateChanged -= OnReplayPlaybackStateChanged;
             replay.RecordingSaveCompleted -= OnReplayRecordingSaveCompleted;
         }
+        discoveryTracker?.Dispose();
+        discoveryTracker = null;
         replay?.Dispose();
         replay = null;
         aegisVoiceCapture?.Dispose();

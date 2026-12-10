@@ -2642,6 +2642,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return true;
     }
 
+    /// <summary>Drops a marker at the current recording time; false when not recording.</summary>
+    public bool AddRecordingMarker(string label)
+        => recording is not null && AddMarker(label, recordingElapsedSeconds, out _, out _);
+
     public bool AddMarker(
         string label,
         double? requestedTime,

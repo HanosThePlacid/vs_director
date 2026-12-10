@@ -180,6 +180,19 @@ public sealed class DirectorServerCaptureVoice
     public byte[] Data { get; set; } = [];
 }
 
+/// <summary>A player's first copper, tin, clay, chest or trader (see DirectorDiscovery).</summary>
+public sealed class DirectorServerCaptureDiscovery
+{
+    public double TimeSeconds { get; set; }
+    public string PlayerUid { get; set; } = string.Empty;
+    public string PlayerName { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Z { get; set; }
+    public int Dimension { get; set; }
+}
+
 public sealed class DirectorServerCaptureState
 {
     public double TimeSeconds { get; set; }
@@ -205,6 +218,7 @@ public sealed class DirectorServerCaptureSegmentData
     public List<DirectorServerCaptureSound> Sounds { get; } = [];
     public List<DirectorServerCaptureParticle> Particles { get; } = [];
     public List<DirectorServerCaptureVoice> Voices { get; } = [];
+    public List<DirectorServerCaptureDiscovery> Discoveries { get; } = [];
 }
 
 internal enum DirectorServerCaptureTag : byte
@@ -217,7 +231,8 @@ internal enum DirectorServerCaptureTag : byte
     Gone = 6,
     Sound = 7,
     Particle = 8,
-    Voice = 9
+    Voice = 9,
+    Discovery = 10
 }
 
 /// <summary>Encodes one segment stream (actors or world) in memory.</summary>
@@ -373,6 +388,20 @@ public sealed class DirectorServerCaptureStreamWriter
         DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(voice.Z * 16d));
         DirectorServerCaptureVarInt.WriteSigned(writer, voice.Dimension);
         WriteBytes(voice.Data);
+        Records++;
+    }
+
+    public void WriteDiscovery(DirectorServerCaptureDiscovery discovery)
+    {
+        writer.Write((byte)DirectorServerCaptureTag.Discovery);
+        WriteTime(discovery.TimeSeconds);
+        WriteString(discovery.PlayerUid);
+        WriteString(discovery.PlayerName);
+        WriteString(discovery.Kind);
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(discovery.X * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(discovery.Y * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(discovery.Z * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, discovery.Dimension);
         Records++;
     }
 
@@ -660,6 +689,19 @@ public static class DirectorServerCaptureStreamReader
                         Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Data = ReadBytes()
+                    });
+                    break;
+                case DirectorServerCaptureTag.Discovery:
+                    into.Discoveries.Add(new DirectorServerCaptureDiscovery
+                    {
+                        TimeSeconds = ReadTime(),
+                        PlayerUid = ReadString(),
+                        PlayerName = ReadString(),
+                        Kind = ReadString(),
+                        X = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Dimension = (int)DirectorServerCaptureVarInt.ReadSigned(reader)
                     });
                     break;
                 case DirectorServerCaptureTag.Voice:

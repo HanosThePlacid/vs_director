@@ -13,6 +13,7 @@ internal static class ServerCaptureChecks
         Effects();
         AnimationCodes();
         Voices();
+        Discoveries();
         string root = Path.Combine(Path.GetTempPath(), "director-servercap-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -23,6 +24,34 @@ internal static class ServerCaptureChecks
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void Discoveries()
+    {
+        Expect(DirectorDiscovery.ClassifyResource("game:nugget-nativecopper") == DirectorDiscovery.Copper
+            && DirectorDiscovery.ClassifyResource("game:looseores-nativecopper-granite-free") == DirectorDiscovery.Copper
+            && DirectorDiscovery.ClassifyResource("game:ore-poor-cassiterite-granite") == DirectorDiscovery.Tin
+            && DirectorDiscovery.ClassifyResource("game:rawclay-blue-none") == DirectorDiscovery.Clay
+            && DirectorDiscovery.ClassifyResource("game:clay-fire") == DirectorDiscovery.Clay
+            && DirectorDiscovery.ClassifyResource("game:clayworkitem") is null
+            && DirectorDiscovery.ClassifyResource("game:soil-medium-none") is null,
+            "discovery classifier knows copper, tin and clay codes");
+        Expect(DirectorDiscovery.IsChest("game:chest-east") && DirectorDiscovery.IsChest("game:lootvessel-seed")
+            && DirectorDiscovery.IsChest("game:trunk-north") && !DirectorDiscovery.IsChest("game:storagevessel-fancy")
+            && DirectorDiscovery.IsTrader("game:humanoid-trader-commodities"), "chests and traders are recognised");
+
+        var book = new DirectorDiscoveryBook(null);
+        book.Seed("a", [DirectorDiscovery.Copper]);
+        Expect(!book.TryFirst("a", DirectorDiscovery.Copper) && book.TryFirst("a", DirectorDiscovery.Tin)
+            && !book.TryFirst("a", DirectorDiscovery.Tin), "what a player already carried is not a first; each first fires once");
+
+        var writer = new DirectorServerCaptureStreamWriter(0d);
+        writer.WriteDiscovery(new DirectorServerCaptureDiscovery { TimeSeconds = 12, PlayerUid = "a", PlayerName = "Ana", Kind = DirectorDiscovery.Trader, X = 5, Y = 70, Z = 6 });
+        var data = new DirectorServerCaptureSegmentData();
+        DirectorServerCaptureStreamReader.Read(new MemoryStream(writer.ToCompressed()), data);
+        Expect(data.Discoveries.Count == 1 && data.Discoveries[0].PlayerName == "Ana" && data.Discoveries[0].Kind == DirectorDiscovery.Trader,
+            "discoveries round-trip");
+        Expect(DirectorDiscovery.Label(DirectorDiscovery.Trader, "Ana") == "Ana · first trader met", "discovery marker label");
     }
 
     private static void Voices()

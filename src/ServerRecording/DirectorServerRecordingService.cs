@@ -89,6 +89,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
         tickListener = sapi.Event.RegisterGameTickListener(OnTick, 20);
         active = this;
         sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, AttachRpVoiceChat);
+        sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, StartDiscoveries);
         if (config.ServerRecordingEnabled)
             sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, () => StartRecording(announce: false));
     }
@@ -100,6 +101,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
         if (disposed) return;
         disposed = true;
         StopRecording("unload");
+        StopDiscoveries();
         sapi.Event.UnregisterGameTickListener(tickListener);
         sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
         if (ReferenceEquals(active, this)) active = null;

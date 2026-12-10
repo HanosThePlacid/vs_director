@@ -76,6 +76,13 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
         actors.WriteSound(sound);
     }
 
+    public void AddDiscovery(DirectorServerCaptureDiscovery discovery)
+    {
+        if (stopped) return;
+        Advance(discovery.TimeSeconds);
+        actors.WriteDiscovery(discovery);
+    }
+
     public void AddVoice(DirectorServerCaptureVoice voice)
     {
         if (stopped) return;
@@ -450,6 +457,19 @@ public static class DirectorServerCaptureSlice
                 EndedByDespawn = end < to - from
             });
             document.Actors.Add(track);
+        }
+
+        // ----- Discoveries become timeline markers ------------------------------------------
+        foreach (var discovery in actorData.Discoveries.OrderBy(d => d.TimeSeconds))
+        {
+            if (discovery.TimeSeconds < from || discovery.TimeSeconds > to) continue;
+            if (!(discovery.PlayerUid.Length > 0 && focusUids.Contains(discovery.PlayerUid))
+                && !Near(discovery.X, discovery.Z, discovery.Dimension, discovery.TimeSeconds)) continue;
+            document.Markers.Add(new DirectorReplayMarker
+            {
+                TimeSeconds = discovery.TimeSeconds - from,
+                Label = DirectorDiscovery.Label(discovery.Kind, discovery.PlayerName)
+            });
         }
 
         // ----- Voice (RP Voice Chat relayed by the server) -------------------------------
