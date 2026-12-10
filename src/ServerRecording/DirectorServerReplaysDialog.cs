@@ -24,6 +24,53 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
 
     private enum Mode { One, Several, Everyone }
 
+    private bool settingsLoaded;
+    private bool settingRecording;
+    private int settingDays, settingGb;
+    private string settingNotice = string.Empty;
+
+    private void DrawSettings(ServerReplayList list, float scale)
+    {
+        string used = $"{list.TotalBytes / (1024d * 1024 * 1024):0.00} GB used";
+        string keep = list.RetentionDays == 0 ? "kept forever" : $"kept {list.RetentionDays} days";
+        string cap = list.MaxTotalGb == 0 ? "no size cap" : $"cap {list.MaxTotalGb} GB";
+        if (!ImGui.CollapsingHeader($"Recording settings  ({used}, {keep}, {cap})###serverreplay-settings")) { settingsLoaded = false; return; }
+        if (!list.MayManage)
+        {
+            ImGui.TextDisabled("Only admins (controlserver) can change these.");
+            return;
+        }
+        if (!settingsLoaded)
+        {
+            settingsLoaded = true;
+            settingRecording = list.Recording;
+            settingDays = list.RetentionDays;
+            settingGb = list.MaxTotalGb;
+            settingNotice = list.JoinNotice;
+        }
+        ImGui.Checkbox("Record the server", ref settingRecording);
+        Hint("Records every player's movement, actions, building, sounds and (RP Voice Chat) voice to the server's disk.");
+        ImGui.SetNextItemWidth(120 * scale);
+        ImGui.InputInt("Keep for days (0 = forever)", ref settingDays);
+        settingDays = Math.Clamp(settingDays, 0, 3650);
+        ImGui.SetNextItemWidth(120 * scale);
+        ImGui.InputInt("Size cap in GB (0 = none)", ref settingGb);
+        settingGb = Math.Clamp(settingGb, 0, 100_000);
+        Hint("When all recordings together pass this size, the oldest are deleted first.");
+        ImGui.SetNextItemWidth(460 * scale);
+        ImGui.InputText("Notice players see", ref settingNotice, 300);
+        Hint("Shown in chat to everyone who joins while recording is on, and to everyone when it starts.");
+        if (ImGui.Button("Apply"))
+            client.SendSettings(new ServerReplaySettings
+                { Recording = settingRecording, RetentionDays = settingDays, MaxTotalGb = settingGb, JoinNotice = settingNotice });
+        ImGui.SameLine();
+        if (ImGui.Button("Apply and delete old now"))
+            client.SendSettings(new ServerReplaySettings
+                { Recording = settingRecording, RetentionDays = settingDays, MaxTotalGb = settingGb, JoinNotice = settingNotice, PruneNow = true });
+        Hint("Deletes recordings past the age or size limit right away instead of within the hour.");
+        ImGui.Separator();
+    }
+
     private static void Hint(string text)
     {
         if (ImGui.IsItemHovered()) ImGui.SetTooltip(text);
@@ -59,6 +106,7 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
             ImGui.TextColored(new System.Numerics.Vector4(1f, 0.35f, 0.35f, 1f), "● recording now");
         }
         if (client.Status.Length > 0) ImGui.TextWrapped(client.Status);
+        if (list is not null && list.Error.Length == 0) DrawSettings(list, scale);
         if (list is null || list.Recordings.Count == 0) return true;
 
         recordingIndex = Math.Clamp(recordingIndex, 0, list.Recordings.Count - 1);
@@ -173,6 +221,28 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
 
         double from = fromMinutes * 60d;
         double to = Math.Min(recording.DurationSeconds, from + lengthMinutes * 60d);
+        bool live = recording.Status == "recording";
+        if (live)
+        {
+            ImGui.TextColored(new System.Numerics.Vector4(1f, 0.35f, 0.35f, 1f), "● live");
+            Hint("This recording is still running; a slice reaches up to the moment you ask for it.");
+            foreach (int minutes in new[] { 5, 15, 30 })
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton($"Last {minutes} min"))
+                {
+                    client.RequestList();
+                    lengthMinutes = minutes;
+                    fromMinutes = (float)Math.Max(first, recording.DurationSeconds / 60d - minutes);
+                    from = fromMinutes * 60d;
+                    to = from + minutes * 60d; // ends near "now": the server moves it to the present
+                    if (chosen.Count > 0 && !client.Busy)
+                        client.RequestSlice(recording.SessionId, mode == Mode.Everyone ? Array.Empty<string>() : chosen.Select(p => p.Uid).ToList(),
+                            from, to, radiusBlocks, open: true);
+                }
+                Hint($"Open what the chosen players did in the last {minutes} minutes, up to now.");
+            }
+        }
 
         // ----- Summary ---------------------------------------------------------
         ImGui.Separator();

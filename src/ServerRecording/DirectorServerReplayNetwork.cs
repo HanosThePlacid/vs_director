@@ -20,7 +20,8 @@ public static class DirectorServerReplayNetwork
             .RegisterMessageType<ServerReplayRecordingDto>()
             .RegisterMessageType<ServerReplayPlayerDto>()
             .RegisterMessageType<ServerReplaySliceRequest>()
-            .RegisterMessageType<ServerReplaySlicePiece>();
+            .RegisterMessageType<ServerReplaySlicePiece>()
+            .RegisterMessageType<ServerReplaySettings>();
     }
 }
 
@@ -36,6 +37,23 @@ public sealed class ServerReplayList
     [ProtoMember(1)] public string Error = string.Empty;
     [ProtoMember(2)] public bool Recording;
     [ProtoMember(3)] public List<ServerReplayRecordingDto> Recordings = new();
+    [ProtoMember(4)] public int RetentionDays;
+    [ProtoMember(5)] public int MaxTotalGb;
+    [ProtoMember(6)] public string JoinNotice = string.Empty;
+    [ProtoMember(7)] public long TotalBytes;
+    /// <summary>The asking player may change retention, the notice and start/stop recording.</summary>
+    [ProtoMember(8)] public bool MayManage;
+}
+
+/// <summary>Staff change: recording on/off, retention and the notice players see.</summary>
+[ProtoContract]
+public sealed class ServerReplaySettings
+{
+    [ProtoMember(1)] public bool Recording;
+    [ProtoMember(2)] public int RetentionDays;
+    [ProtoMember(3)] public int MaxTotalGb;
+    [ProtoMember(4)] public string JoinNotice = string.Empty;
+    [ProtoMember(5)] public bool PruneNow;
 }
 
 [ProtoContract]

@@ -64,6 +64,12 @@ internal sealed class DirectorServerReplayClient
         return true;
     }
 
+    public void SendSettings(ServerReplaySettings settings)
+    {
+        if (channel.TrySendPacket(settings)) Status = "Saving server recording settings...";
+        else Status = "This server does not run VS Director Fork with server recordings.";
+    }
+
     /// <param name="playerUids">Players to follow; empty = everyone (no area filter).</param>
     public bool RequestSlice(string sessionId, IReadOnlyList<string> playerUids, double from, double to, int radiusBlocks, bool open)
     {

@@ -101,6 +101,16 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
 
     public bool HasEntityState(long entityId) => savedEntityStates.Contains(entityId);
 
+    /// <summary>
+    /// Closes the open segment early so a live slice can read everything up to
+    /// <paramref name="now"/>; the returned task finishes once it is on disk.
+    /// </summary>
+    public Task Flush(double now)
+    {
+        if (!stopped && now > segmentStart + 0.5d) Rotate(now);
+        return writes;
+    }
+
     public const string IdsFileName = "ids.json";
 
     /// <summary>Block and item id table, written once beside the manifest (it is large).</summary>

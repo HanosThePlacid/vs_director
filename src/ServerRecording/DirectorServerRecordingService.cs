@@ -81,7 +81,8 @@ internal sealed class DirectorServerRecordingService : IDisposable
         root = Path.Combine(GamePaths.DataPath, "ModData", "VSDirector", "ServerRecordings");
         channel = sapi.Network.GetChannel(DirectorServerReplayNetwork.ChannelName)
             .SetMessageHandler<ServerReplayListRequest>(OnListRequest)
-            .SetMessageHandler<ServerReplaySliceRequest>(OnSliceRequest);
+            .SetMessageHandler<ServerReplaySliceRequest>(OnSliceRequest)
+            .SetMessageHandler<ServerReplaySettings>(OnSettings);
         RegisterCommand();
         sapi.Event.PlayerNowPlaying += OnPlayerNowPlaying;
         sapi.Event.ServerRunPhase(EnumServerRunPhase.Shutdown, () => StopRecording("server shutdown"));
@@ -224,9 +225,9 @@ internal sealed class DirectorServerRecordingService : IDisposable
     {
         var parsers = sapi.ChatCommands.Parsers;
         sapi.ChatCommands.Create("serverreplay")
-            .WithDescription("VS Director server-wide recording: on, off, status, list, prune")
+            .WithDescription("VS Director server-wide recording: on, off, status, list, prune, keep <days|forever>, cap <GB|none>, notice <text>")
             .RequiresPrivilege(Privilege.controlserver)
-            .WithArgs(parsers.OptionalWord("action"))
+            .WithArgs(parsers.OptionalWord("action"), parsers.OptionalAll("value"))
             .HandleWith(args =>
             {
                 string action = (args[0] as string ?? "status").Trim().ToLowerInvariant();
@@ -243,7 +244,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
                     case "off":
                         config.ServerRecordingEnabled = false;
                         SaveConfig();
-                        StopRecording("turned off by " + (args.Caller.Player?.PlayerName ?? "console"));
+                        StopRecording("turned off by " + (args.Caller.Player?.PlayerName ?? "console"), announceStops: true);
                         return TextCommandResult.Success("Server recording off.");
                     case "list":
                         var list = DirectorServerCaptureLibrary.List(root);
@@ -254,6 +255,36 @@ internal sealed class DirectorServerRecordingService : IDisposable
                     case "prune":
                         int deleted = Prune();
                         return TextCommandResult.Success($"Deleted {deleted} old recording(s).");
+                    case "keep":
+                    {
+                        string value = (args[1] as string ?? string.Empty).Trim().ToLowerInvariant();
+                        if (value is "forever" or "0") config.ServerRecordingRetentionDays = 0;
+                        else if (int.TryParse(value.TrimEnd('d'), out int days) && days > 0) config.ServerRecordingRetentionDays = Math.Min(days, 3650);
+                        else return TextCommandResult.Error("Use /serverreplay keep <days> or /serverreplay keep forever.");
+                        SaveConfig();
+                        return TextCommandResult.Success(config.ServerRecordingRetentionDays == 0
+                            ? "Recordings are kept forever (size cap still applies)."
+                            : $"Recordings older than {config.ServerRecordingRetentionDays} days are deleted.");
+                    }
+                    case "cap":
+                    {
+                        string value = (args[1] as string ?? string.Empty).Trim().ToLowerInvariant();
+                        if (value is "none" or "0" or "off") config.ServerRecordingMaxTotalGb = 0;
+                        else if (int.TryParse(value.TrimEnd('b', 'g'), out int gb) && gb > 0) config.ServerRecordingMaxTotalGb = gb;
+                        else return TextCommandResult.Error("Use /serverreplay cap <GB> or /serverreplay cap none.");
+                        SaveConfig();
+                        return TextCommandResult.Success(config.ServerRecordingMaxTotalGb == 0
+                            ? "No size cap."
+                            : $"Oldest recordings are deleted beyond {config.ServerRecordingMaxTotalGb} GB in total.");
+                    }
+                    case "notice":
+                    {
+                        string value = (args[1] as string ?? string.Empty).Trim();
+                        if (value.Length == 0) return TextCommandResult.Success("Notice: " + config.ServerRecordingJoinNotice);
+                        config.ServerRecordingJoinNotice = value.Length > 300 ? value[..300] : value;
+                        SaveConfig();
+                        return TextCommandResult.Success("Players will see: " + config.ServerRecordingJoinNotice);
+                    }
                     default:
                         return TextCommandResult.Success(Status());
                 }
@@ -322,7 +353,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
         }
     }
 
-    private void StopRecording(string reason)
+    private void StopRecording(string reason, bool announceStops = false)
     {
         if (recorder is null) return;
         DirectorServerCaptureRecorder closing = recorder;
@@ -333,6 +364,9 @@ internal sealed class DirectorServerRecordingService : IDisposable
         tracked.Clear();
         trackedChunks.Clear();
         chunkQueue.Clear();
+        if (announceStops && !disposed)
+            foreach (IServerPlayer online in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+                online.SendMessage(GlobalConstants.GeneralChatGroup, "Server recording has stopped.", EnumChatType.Notification);
         sapi.Logger.Notification("VS Director: server recording stopped ({0}), {1} MB in {2}",
             reason, closing.Manifest.Bytes / (1024 * 1024), closing.Folder);
         if (closing.LastWriteError is { } error) sapi.Logger.Warning("VS Director: server recording write error: {0}", error.Message);
@@ -678,6 +712,9 @@ internal sealed class DirectorServerRecordingService : IDisposable
 
     // ----- Staff access -------------------------------------------------------------------
 
+    private static bool MayManage(IServerPlayer player)
+        => DirectorPermissionServer.IsAdmin(player) || player.HasPrivilege(Privilege.controlserver);
+
     private bool MayView(IServerPlayer player)
         => DirectorPermissionServer.IsAdmin(player) || permissions.Has(player, DirectorPermission.ServerReplays);
 
@@ -690,14 +727,21 @@ internal sealed class DirectorServerRecordingService : IDisposable
             channel.SendPacket(reply, player);
             return;
         }
+        reply.RetentionDays = config.ServerRecordingRetentionDays;
+        reply.MaxTotalGb = config.ServerRecordingMaxTotalGb;
+        reply.JoinNotice = config.ServerRecordingJoinNotice;
+        reply.MayManage = MayManage(player);
         foreach (var (_, manifest) in DirectorServerCaptureLibrary.List(root).Take(50))
         {
+            bool live = recorder is not null && recorder.Manifest.SessionId == manifest.SessionId;
+            reply.TotalBytes += manifest.Bytes;
             reply.Recordings.Add(new ServerReplayRecordingDto
             {
                 SessionId = manifest.SessionId.ToString("N"),
                 Name = manifest.WorldName,
                 StartedUnixSeconds = manifest.StartedUtc.ToUnixTimeSeconds(),
-                DurationSeconds = manifest.DurationSeconds,
+                // The manifest only grows per closed segment; a live recording reaches "now".
+                DurationSeconds = live ? Math.Max(manifest.DurationSeconds, clock.Elapsed.TotalSeconds) : manifest.DurationSeconds,
                 Status = manifest.Status,
                 Bytes = manifest.Bytes,
                 Players = manifest.Players.Select(p => new ServerReplayPlayerDto
@@ -707,6 +751,27 @@ internal sealed class DirectorServerRecordingService : IDisposable
         channel.SendPacket(reply, player);
     }
 
+    private void OnSettings(IServerPlayer player, ServerReplaySettings settings)
+    {
+        if (!MayManage(player)) return;
+        config.ServerRecordingRetentionDays = Math.Clamp(settings.RetentionDays, 0, 3650);
+        config.ServerRecordingMaxTotalGb = Math.Clamp(settings.MaxTotalGb, 0, 100_000);
+        string notice = (settings.JoinNotice ?? string.Empty).Trim();
+        if (notice.Length > 0) config.ServerRecordingJoinNotice = notice.Length > 300 ? notice[..300] : notice;
+        if (settings.Recording != (recorder is not null))
+        {
+            config.ServerRecordingEnabled = settings.Recording;
+            if (settings.Recording) StartRecording(announce: true);
+            else StopRecording("turned off by " + player.PlayerName, announceStops: true);
+        }
+        SaveConfig();
+        int deleted = settings.PruneNow ? Prune() : 0;
+        sapi.Logger.Notification("VS Director: {0} set server recording {1}, keep {2} days, cap {3} GB{4}",
+            player.PlayerName, recorder is null ? "off" : "on", config.ServerRecordingRetentionDays, config.ServerRecordingMaxTotalGb,
+            settings.PruneNow ? $", pruned {deleted}" : "");
+        OnListRequest(player, new ServerReplayListRequest());
+    }
+
     private void OnSliceRequest(IServerPlayer player, ServerReplaySliceRequest request)
     {
         void Fail(string error) => channel.SendPacket(new ServerReplaySlicePiece { RequestId = request.RequestId, Error = error }, player);
@@ -714,6 +779,18 @@ internal sealed class DirectorServerRecordingService : IDisposable
         var found = DirectorServerCaptureLibrary.List(root)
             .FirstOrDefault(item => item.Manifest.SessionId.ToString("N") == request.SessionId);
         if (found.Manifest is null) { Fail("recording-not-found"); return; }
+        bool liveSession = recorder is not null && recorder.Manifest.SessionId.ToString("N") == request.SessionId;
+        if (liveSession)
+        {
+            // A range ending near the present means "up to now": the staff list is a few seconds old.
+            double now = clock.Elapsed.TotalSeconds;
+            if (request.ToSeconds >= now - 120d)
+            {
+                double length = request.ToSeconds - request.FromSeconds;
+                request.ToSeconds = now;
+                request.FromSeconds = Math.Max(0d, now - Math.Min(1800d, length));
+            }
+        }
         if (request.ToSeconds - request.FromSeconds > 1800d || request.ToSeconds <= request.FromSeconds) { Fail("bad-range"); return; }
         if (Interlocked.Increment(ref slicesRunning) > MaxConcurrentSlices)
         {
@@ -724,6 +801,14 @@ internal sealed class DirectorServerRecordingService : IDisposable
         channel.SendPacket(new ServerReplaySlicePiece { RequestId = request.RequestId, Status = "cutting" }, player);
         string folder = found.Folder;
         DirectorServerCaptureManifest manifest = found.Manifest;
+        // Live recording: close the open segment so the slice reaches the present.
+        Task flushed = Task.CompletedTask;
+        if (recorder is not null && recorder.Manifest.SessionId == manifest.SessionId)
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            flushed = recorder.Flush(now);
+            request.ToSeconds = Math.Min(request.ToSeconds, now);
+        }
         sapi.Logger.Notification("VS Director: {0} opened server recording {1} ({2}, {3:0}-{4:0} s)",
             player.PlayerName, request.SessionId,
             request.Everyone ? "everyone" : request.PlayerUids is { Count: > 0 } many ? string.Join(",", many) : request.PlayerUid,
@@ -733,6 +818,8 @@ internal sealed class DirectorServerRecordingService : IDisposable
             string temp = Path.Combine(Path.GetTempPath(), "vsdirector-slice-" + Guid.NewGuid().ToString("N") + ".vsdreplay");
             try
             {
+                flushed.Wait(TimeSpan.FromSeconds(30));
+                manifest = DirectorServerCaptureLibrary.TryReadManifest(folder) ?? manifest;
                 IReadOnlyCollection<string> focus = request.Everyone ? Array.Empty<string>()
                     : request.PlayerUids is { Count: > 0 } uids ? uids
                     : new[] { request.PlayerUid };
