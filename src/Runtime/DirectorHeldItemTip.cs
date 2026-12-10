@@ -51,41 +51,20 @@ internal static class DirectorHeldItemTip
 
             // The grip is the attachment point itself.
             float[] hand = Transform(renderer.ModelMat, pose.AnimModelMatrix, (float)(point.PosX / 16d), (float)(point.PosY / 16d), (float)(point.PosZ / 16d));
+            float bestDistance = -1f;
+            float tx = 0f, ty = 0f, tz = 0f;
             float[] values = matrix.Values;
-            // Work in the item's own space, which is rigid with the weapon: the long axis of its
-            // bounding box is the handle/blade line, the end farthest from the hand is the tip, and the
-            // thinnest axis is the flat side. Nothing here can jump between frames as the weapon turns.
-            double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
-            double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
             for (int i = 0; i + 2 < vertices.Length; i += 3)
             {
-                minX = Math.Min(minX, vertices[i]); maxX = Math.Max(maxX, vertices[i]);
-                minY = Math.Min(minY, vertices[i + 1]); maxY = Math.Max(maxY, vertices[i + 1]);
-                minZ = Math.Min(minZ, vertices[i + 2]); maxZ = Math.Max(maxZ, vertices[i + 2]);
+                float vx = vertices[i], vy = vertices[i + 1], vz = vertices[i + 2];
+                float wx = values[0] * vx + values[4] * vy + values[8] * vz + values[12];
+                float wy = values[1] * vx + values[5] * vy + values[9] * vz + values[13];
+                float wz = values[2] * vx + values[6] * vy + values[10] * vz + values[14];
+                float d = (wx - hand[0]) * (wx - hand[0]) + (wy - hand[1]) * (wy - hand[1]) + (wz - hand[2]) * (wz - hand[2]);
+                if (d > bestDistance) { bestDistance = d; tx = wx; ty = wy; tz = wz; }
             }
-            if (!TryToLocal(values, hand[0], hand[1], hand[2], out double hx, out double hy, out double hz)) return false;
-            double[] lo = [minX, minY, minZ], hi = [maxX, maxY, maxZ], h = [hx, hy, hz];
-            int longAxis = 0, thinAxis = 0;
-            for (int axis = 1; axis < 3; axis++)
-            {
-                if (hi[axis] - lo[axis] > hi[longAxis] - lo[longAxis]) longAxis = axis;
-                if (hi[axis] - lo[axis] < hi[thinAxis] - lo[thinAxis]) thinAxis = axis;
-            }
-            if (thinAxis == longAxis) thinAxis = (longAxis + 1) % 3;
-            // Tip: on the hand's line through the item, at the far end of the long axis.
-            double[] tipLocal = [Math.Clamp(h[0], lo[0], hi[0]), Math.Clamp(h[1], lo[1], hi[1]), Math.Clamp(h[2], lo[2], hi[2])];
-            tipLocal[longAxis] = Math.Abs(hi[longAxis] - h[longAxis]) >= Math.Abs(lo[longAxis] - h[longAxis]) ? hi[longAxis] : lo[longAxis];
-            double tx = values[0] * tipLocal[0] + values[4] * tipLocal[1] + values[8] * tipLocal[2] + values[12];
-            double ty = values[1] * tipLocal[0] + values[5] * tipLocal[1] + values[9] * tipLocal[2] + values[13];
-            double tz = values[2] * tipLocal[0] + values[6] * tipLocal[1] + values[10] * tipLocal[2] + values[14];
-            double reachSq = (tx - hand[0]) * (tx - hand[0]) + (ty - hand[1]) * (ty - hand[1]) + (tz - hand[2]) * (tz - hand[2]);
-            if (reachSq < 0.01d) return false;
-            {
-                double ax = values[thinAxis * 4], ay = values[thinAxis * 4 + 1], az = values[thinAxis * 4 + 2];
-                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
-                if (alen < 1e-6) return false;
-                flat = new Vec3d(ax / alen, ay / alen, az / alen);
-            }
+            if (bestDistance < 0.01f) return false;
+            LogShape(capi, stack, vertices, values, hand, tx, ty, tz);
 
             // ModelMat was just rebuilt relative to the current camera position.
             Vec3d camera = capi.World.Player.Entity.CameraPos;
@@ -93,6 +72,17 @@ internal static class DirectorHeldItemTip
             double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
             grip = new Vec3d(baseX + hand[0], baseY + hand[1], baseZ + hand[2]);
             tip = new Vec3d(baseX + tx, baseY + ty, baseZ + tz);
+            // The item axis most across the blade: it turns with the weapon, so a locked camera can roll with it.
+            double bdx = tx - hand[0], bdy = ty - hand[1], bdz = tz - hand[2], blen = Math.Sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
+            double best = double.MaxValue;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
+                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
+                if (alen < 1e-6 || blen < 1e-6) continue;
+                double along = Math.Abs((ax * bdx + ay * bdy + az * bdz) / (alen * blen));
+                if (along < best) { best = along; flat = new Vec3d(ax / alen, ay / alen, az / alen); }
+            }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
         catch (Exception)
@@ -295,18 +285,22 @@ internal static class DirectorHeldItemTip
         return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(rollDegrees);
     }
 
-    /// <summary>World (model-space) point back into item space through the affine item matrix.</summary>
-    private static bool TryToLocal(float[] m, double wx, double wy, double wz, out double x, out double y, out double z)
+    private static readonly HashSet<string> loggedShapes = new();
+
+    /// <summary>Diagnostic: once per item, the mesh bounds in item space and where the hand and the far vertex sit.</summary>
+    private static void LogShape(ICoreClientAPI capi, ItemStack stack, float[] v, float[] m, float[] hand, float tx, float ty, float tz)
     {
-        x = y = z = 0d;
-        double a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], hh = m[6], i = m[10];
-        double det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g);
-        if (Math.Abs(det) < 1e-12) return false;
-        double px = wx - m[12], py = wy - m[13], pz = wz - m[14];
-        x = ((e * i - f * hh) * px - (b * i - c * hh) * py + (b * f - c * e) * pz) / det;
-        y = (-(d * i - f * g) * px + (a * i - c * g) * py - (a * f - c * d) * pz) / det;
-        z = ((d * hh - e * g) * px - (a * hh - b * g) * py + (a * e - b * d) * pz) / det;
-        return true;
+        string code = stack.Collectible?.Code?.ToString() ?? "?";
+        if (!loggedShapes.Add(code)) return;
+        float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+        for (int i = 0; i + 2 < v.Length; i += 3)
+        {
+            minX = Math.Min(minX, v[i]); maxX = Math.Max(maxX, v[i]);
+            minY = Math.Min(minY, v[i + 1]); maxY = Math.Max(maxY, v[i + 1]);
+            minZ = Math.Min(minZ, v[i + 2]); maxZ = Math.Max(maxZ, v[i + 2]);
+        }
+        capi.Logger.Notification(System.FormattableString.Invariant(
+            $"VS Director weapon-shape {code}: verts {v.Length / 3} bounds {minX:0.000},{minY:0.000},{minZ:0.000} .. {maxX:0.000},{maxY:0.000},{maxZ:0.000} hand(model) {hand[0]:0.000},{hand[1]:0.000},{hand[2]:0.000} far(model) {tx:0.000},{ty:0.000},{tz:0.000} m {m[0]:0.00},{m[1]:0.00},{m[2]:0.00} | {m[4]:0.00},{m[5]:0.00},{m[6]:0.00} | {m[8]:0.00},{m[9]:0.00},{m[10]:0.00} | {m[12]:0.000},{m[13]:0.000},{m[14]:0.000}"));
     }
 
     private static float[] Transform(float[] model, float[] anim, float x, float y, float z)
