@@ -10157,6 +10157,25 @@ internal sealed partial class DirectorReplayManager : IDisposable
             // reconciled by SyncReplayPlayerAnimations.
             RunReplayPlayerAnimationTick(replayPlayer, sample);
             SyncReplayPlayerAnimations(binding, replayPlayer, animationManager, sample);
+            // Server-recording slices give each action a replay-time frame; pin it so
+            // slow motion, freezes and seeks show the same pose (death replay).
+            List<DirectorReplayAnimationSample>? timed = null;
+            foreach (DirectorReplayAnimationSample state in sample.AnimationStates)
+            {
+                if (state.RecordedFrame is not null && !IsControlDrivenAnimation(replayPlayer, state))
+                {
+                    (timed ??= new()).Add(state);
+                }
+            }
+            if (timed is not null)
+            {
+                ApplyRecordedAnimationState(
+                    animationManager,
+                    timed,
+                    recalculatePose: false,
+                    onlyActive: true,
+                    applyRecordedRenderMetadata: false);
+            }
         }
         else
         {
