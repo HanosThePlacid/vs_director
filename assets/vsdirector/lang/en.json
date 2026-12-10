@@ -609,6 +609,7 @@
   "follow-anchor-weapondown": "Weapon: down the blade",
   "follow-anchor-weaponlow": "Weapon: low hero",
   "follow-anchor-weaponlocked": "Weapon: locked to blade",
+  "follow-anchor-weaponlockedtop": "Weapon: locked on top",
   "follow-clear-view": "Open Clear View",
   "follow-clear-view-unavailable": "VS Director: Clear View is not installed; this follow camera cannot be started.",
   "follow-offset-x": "Right offset",

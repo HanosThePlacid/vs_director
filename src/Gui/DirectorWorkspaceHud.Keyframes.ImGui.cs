@@ -382,7 +382,7 @@ internal sealed partial class DirectorWorkspaceHud
                 Text("entityActorKey", ImGuiLabel("replay-element-actor-key")); Text("entityId", ImGuiLabel("replay-element-entity-id"));
                 Select("followView", "follow-view-mode", ("first", "follow-view-first"), ("third", "follow-view-third"));
                 Select("followMotion", "follow-motion-mode", ("immediate", "follow-motion-immediate"), ("smooth", "follow-motion-smooth"), ("delayed", "follow-motion-delayed"));
-                Select("followAnchor", "follow-anchor", ("head", "follow-anchor-head"), ("body", "follow-anchor-body"), ("weapontip", "follow-anchor-weapontip"), ("weapondown", "follow-anchor-weapondown"), ("weaponlow", "follow-anchor-weaponlow"), ("weaponlocked", "follow-anchor-weaponlocked"));
+                Select("followAnchor", "follow-anchor", ("head", "follow-anchor-head"), ("body", "follow-anchor-body"), ("weapontip", "follow-anchor-weapontip"), ("weapondown", "follow-anchor-weapondown"), ("weaponlow", "follow-anchor-weaponlow"), ("weaponlocked", "follow-anchor-weaponlocked"), ("weaponlockedtop", "follow-anchor-weaponlockedtop"));
                 Check("followClearView", "follow-clear-view", true);
                 foreach (var field in new[] { ("followOffsetX", "offset-x"), ("followOffsetY", "offset-y"), ("followOffsetZ", "offset-z"),
                     ("followDistance", "distance"), ("followHeight", "height"), ("followOrbitAngle", "orbit-angle"), ("followOrbitSpeed", "orbit-speed"),

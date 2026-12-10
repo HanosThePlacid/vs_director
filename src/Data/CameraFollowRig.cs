@@ -32,7 +32,9 @@ public enum CameraFollowAnchor
     /// <summary>Weapon shot: low beside the weapon hand (no longer offered; kept so saved shots still load).</summary>
     WeaponHip,
     /// <summary>Weapon shot: camera bolted to the weapon; the weapon stays put on screen, the world moves.</summary>
-    WeaponLocked
+    WeaponLocked,
+    /// <summary>Weapon shot: bolted to the weapon, above it, looking down its top (gun sights).</summary>
+    WeaponLockedTop
 }
 
 public static class CameraFollowAnchors

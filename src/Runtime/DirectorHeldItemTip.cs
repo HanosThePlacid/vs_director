@@ -109,8 +109,22 @@ internal static class DirectorHeldItemTip
                 if (alen < 1e-6) return false;
                 flat = new Vec3d(ax / alen, ay / alen, az / alen);
                 measuredItem = stack.Collectible?.Code?.Path ?? string.Empty;
-                // Spears and the blackguard sword read better from the other flat face.
-                if (measuredItem.Contains("spear", StringComparison.OrdinalIgnoreCase) || measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase)) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
+                measuredGun = stack.Collectible?.Code?.Domain == "ricochet";
+                // Spears, the blackguard sword and guns read better from the other flat face.
+                if (measuredGun || measuredItem.Contains("spear", StringComparison.OrdinalIgnoreCase) || measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase)) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
+            }
+            {
+                // Top: the remaining item axis, pointing the way the weapon's far end sits from the hand
+                // (sights and barrel sit above the grip).
+                int midAxis = 3 - longAxis - thinAxis;
+                double ax = values[midAxis * 4], ay = values[midAxis * 4 + 1], az = values[midAxis * 4 + 2];
+                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
+                if (alen > 1e-6)
+                {
+                    ax /= alen; ay /= alen; az /= alen;
+                    if ((tx - hand[0]) * ax + (ty - hand[1]) * ay + (tz - hand[2]) * az < 0) { ax = -ax; ay = -ay; az = -az; }
+                    measuredTop = new Vec3d(ax, ay, az);
+                }
             }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
@@ -180,8 +194,9 @@ internal static class DirectorHeldItemTip
         x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
         if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip, out Vec3d flat)) return false;
         if (shot == CameraFollowAnchor.WeaponHip) shot = CameraFollowAnchor.WeaponTip;
-        if (shot == CameraFollowAnchor.WeaponLocked)
+        if (shot is CameraFollowAnchor.WeaponLocked or CameraFollowAnchor.WeaponLockedTop)
         {
+            if (shot == CameraFollowAnchor.WeaponLockedTop) flat = measuredTop;
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
             return ok;
         }
@@ -258,15 +273,17 @@ internal static class DirectorHeldItemTip
     }
 
     /// <summary>How far off the blade's flat side the locked camera sits, so it sees the flat, not the edge.</summary>
-    private static double FlatOffset => IsBlackguard ? 0.15d : 0.4d;
+    private static double FlatOffset => IsBlackguard ? 0.15d : measuredGun ? 0.1d : 0.4d;
 
     private static bool IsBlackguard => measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Item code path of the last measured weapon (render thread only).</summary>
     private static string measuredItem = string.Empty;
+    private static bool measuredGun;
+    private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
-    private static double PastTip => IsBlackguard ? 0.02d : 0.35d;
+    private static double PastTip => IsBlackguard || measuredGun ? 0.02d : 0.35d;
 
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;

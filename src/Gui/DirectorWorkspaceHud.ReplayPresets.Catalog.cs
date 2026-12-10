@@ -83,6 +83,10 @@ internal sealed partial class DirectorWorkspaceHud
             Weapon($"follow-weapon-locked-fov{fov:0}", $"Weapon: locked to blade (FOV {fov:0})",
                 $"8 s with the camera bolted to the weapon (field of view {fov:0}): the weapon stays put on screen while the world swings around it.",
                 CameraFollowAnchor.WeaponLocked, fov);
+        foreach (float fov in new[] { 40f, 90f, 115f })
+            Weapon($"follow-weapon-locked-top-fov{fov:0}", $"Weapon: locked on top (FOV {fov:0})",
+                $"8 s with the camera bolted on top of the weapon (field of view {fov:0}), looking down along it, like gun sights.",
+                CameraFollowAnchor.WeaponLockedTop, fov);
         Follow("follow-front", "Follow: face-on", "8 s in front of the player looking back.", k =>
         {
             k.FollowDistance = 3d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 180d;
