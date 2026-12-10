@@ -389,10 +389,11 @@ public static class DirectorServerCaptureSlice
                 InitialState = state
             };
             double lastHurt = double.NegativeInfinity;
+            var animationStarts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             foreach (var sample in samples)
             {
                 if ((sample.Flags & DirectorServerCaptureSampleFlags.Hurt) != 0) lastHurt = sample.TimeSeconds;
-                track.Samples.Add(ToReplaySample(sample, from, entity.IsPlayer, sample.TimeSeconds - lastHurt));
+                track.Samples.Add(ToReplaySample(sample, from, entity.IsPlayer, sample.TimeSeconds - lastHurt, animationStarts));
             }
             double end = actorData.Gone.Where(g => g.EntityId == entity.EntityId && g.TimeSeconds >= samples[^1].TimeSeconds)
                 .Select(g => g.TimeSeconds - from).DefaultIfEmpty(samples[^1].TimeSeconds - from).Min();
@@ -578,7 +579,7 @@ public static class DirectorServerCaptureSlice
     }
 
     internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player,
-        double secondsSinceHurt = double.PositiveInfinity)
+        double secondsSinceHurt = double.PositiveInfinity, Dictionary<string, double>? animationStarts = null)
     {
         var sample = new DirectorReplayActorSample
         {
@@ -593,7 +594,7 @@ public static class DirectorServerCaptureSlice
             ServerControls = s.Controls,
             BodyYawServer = s.BodyYaw,
             Animations = s.Animations.Select(DirectorServerCaptureAnimation.Name).ToList(),
-            AnimationStates = DirectorServerCaptureAnimation.ToStates(s.Animations),
+            AnimationStates = DirectorServerCaptureAnimation.ToStates(s.Animations, s.TimeSeconds, animationStarts),
             HasRenderColor = true,
             RenderColor = HurtTint(secondsSinceHurt)
         };
@@ -601,7 +602,7 @@ public static class DirectorServerCaptureSlice
         {
             sample.Animations.Clear();
             sample.Animations.Add("die");
-            sample.AnimationStates = DirectorServerCaptureAnimation.ToStates(["die"]);
+            sample.AnimationStates = DirectorServerCaptureAnimation.ToStates(["die"], s.TimeSeconds, animationStarts);
         }
         if (player)
         {
@@ -609,7 +610,9 @@ public static class DirectorServerCaptureSlice
             // head controller derives it on each client from look and body yaw.
             float body = s.BodyYaw == 0f ? s.Yaw : s.BodyYaw;
             float headYaw = Math.Clamp(AngleDistance(body, s.Yaw), -HeadYawLimit, HeadYawLimit);
-            float headPitch = Math.Clamp((s.Pitch - MathF.PI) * 0.75f, -HeadPitchLimit, HeadPitchLimit);
+            // Player pitch is centred on PI (level look) and the capture stores it wrapped
+            // to -PI..PI, so take the shortest distance from PI, never the raw difference.
+            float headPitch = Math.Clamp(AngleDistance(MathF.PI, s.Pitch) * 0.75f, -HeadPitchLimit, HeadPitchLimit);
             sample.HeadYaw = headYaw;
             sample.HeadPitch = headPitch;
             sample.HasThirdPersonPose = true;

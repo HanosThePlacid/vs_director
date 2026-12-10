@@ -484,7 +484,9 @@ internal sealed class DirectorServerRecordingService : IDisposable
             EntityId = entity.EntityId,
             X = pos.X, Y = pos.Y, Z = pos.Z, Dimension = pos.Dimension,
             Yaw = pos.Yaw, Pitch = pos.Pitch, HeadYaw = pos.HeadYaw, HeadPitch = pos.HeadPitch,
-            BodyYaw = entity is EntityAgent agentYaw ? agentYaw.BodyYaw : pos.Yaw,
+            // Players' body yaw on the server lives in BodyYawServer (sent by their client).
+            BodyYaw = entity is EntityPlayer playerYaw ? playerYaw.BodyYawServer
+                : entity is EntityAgent agentYaw ? agentYaw.BodyYaw : pos.Yaw,
             Controls = entity is EntityAgent agent ? agent.Controls.ToInt() : 0,
             Flags = (entity.OnGround ? DirectorServerCaptureSampleFlags.OnGround : 0)
                 | (entity.FeetInLiquid ? DirectorServerCaptureSampleFlags.FeetInLiquid : 0)

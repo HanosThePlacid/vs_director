@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace VSDirector.Data;
 
@@ -26,22 +27,41 @@ public static class DirectorServerCaptureAnimation
         return (animation, code, speed);
     }
 
-    public static List<DirectorReplayAnimationSample> ToStates(IEnumerable<string> values)
+    /// <summary>The game's animator advances 30 frames per second times the animation speed.</summary>
+    public const float FramesPerSecond = 30f;
+
+    /// <param name="starts">Per-actor start times by animation name, carried across samples so each
+    /// state gets the frame it had reached; playback otherwise pins every animation at frame 0.</param>
+    public static List<DirectorReplayAnimationSample> ToStates(IEnumerable<string> values, double time = 0d,
+        Dictionary<string, double>? starts = null)
     {
         var states = new List<DirectorReplayAnimationSample>();
+        var present = starts is null ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string value in values)
         {
             var (animation, code, speed) = Decode(value);
             if (animation.Length == 0) continue;
+            float? frame = null;
+            if (starts is not null)
+            {
+                present!.Add(animation);
+                if (!starts.TryGetValue(animation, out double start)) starts[animation] = start = time;
+                frame = (float)Math.Max(0d, time - start) * FramesPerSecond * speed;
+            }
             states.Add(new DirectorReplayAnimationSample
             {
                 Code = code,
                 StateCode = animation,
                 AnimationSpeed = speed,
+                RecordedFrame = frame,
                 Weight = 1f,
                 BlendedWeight = 1f,
                 EasingFactor = 1f
             });
+        }
+        if (starts is not null)
+        {
+            foreach (string ended in starts.Keys.Where(key => !present!.Contains(key)).ToList()) starts.Remove(ended);
         }
         return states;
     }

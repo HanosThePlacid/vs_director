@@ -11031,8 +11031,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
 
             int frameCount = Math.Max(1, running.Animation.QuantityFrames - 1);
+            // Server-recording slices carry time-based frames that run past the end of
+            // looping animations; wrap those instead of freezing on the last frame.
             running.CurrentFrame = state.RecordedFrame is float recordedFrame
-                ? Math.Clamp(recordedFrame, 0f, frameCount)
+                ? (recordedFrame > frameCount && running.Animation.OnAnimationEnd == EnumEntityAnimationEndHandling.Repeat
+                    ? recordedFrame % frameCount
+                    : Math.Clamp(recordedFrame, 0f, frameCount))
                 : Math.Clamp(state.Progress, 0f, 1f) * frameCount;
             running.EasingFactor = Math.Clamp(state.EasingFactor, 0f, 1f);
             running.BlendedWeight = Math.Max(0f, state.BlendedWeight);

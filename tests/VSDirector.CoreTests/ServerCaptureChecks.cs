@@ -35,6 +35,19 @@ internal static class ServerCaptureChecks
             && replay.AnimationStates[0].AnimationSpeed == 2.5f
             && replay.AnimationStates[1].Code == "idle" && replay.AnimationStates[1].AnimationSpeed == 1f,
             "AI-task animations replay with their shape name, code and speed");
+
+        var starts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var first = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 10, EntityId = 2,
+            Animations = ["die|die|1.25"] }, 0d, player: false, animationStarts: starts);
+        var later = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 11, EntityId = 2,
+            Animations = ["die|die|1.25"] }, 0d, player: false, animationStarts: starts);
+        Expect(first.AnimationStates[0].RecordedFrame == 0f && later.AnimationStates[0].RecordedFrame == 37.5f,
+            "server slice animations advance 30 frames a second times their speed");
+
+        // Pitch PI = level; the capture wraps 3.23 (slightly down) to -3.05.
+        var look = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 1, EntityId = 1,
+            Pitch = MathF.PI + 0.1f - 2f * MathF.PI }, 0d, player: true);
+        Expect(MathF.Abs(look.HeadPitch - 0.075f) < 0.001f, "wrapped player pitch gives a small head tilt, not a clamped one");
     }
 
     private static void Effects()
