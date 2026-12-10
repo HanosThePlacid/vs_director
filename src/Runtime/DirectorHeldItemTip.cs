@@ -108,6 +108,8 @@ internal static class DirectorHeldItemTip
                 double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
                 if (alen < 1e-6) return false;
                 flat = new Vec3d(ax / alen, ay / alen, az / alen);
+                // Spears read better from the other flat face.
+                if (stack.Collectible?.Code?.Path?.Contains("spear", StringComparison.OrdinalIgnoreCase) == true) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
             }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }

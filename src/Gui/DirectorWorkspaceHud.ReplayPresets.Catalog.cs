@@ -82,6 +82,18 @@ internal sealed partial class DirectorWorkspaceHud
                 k.FollowFov = 70f;
             });
         }
+        // FOV test variants of the locked shot (pick one, then drop the rest).
+        foreach (float fov in new[] { 40f, 55f, 85f, 100f, 115f })
+        {
+            Follow($"follow-weapon-locked-fov{fov:0}", $"Weapon: locked to blade (FOV {fov:0})",
+                $"Locked to blade with field of view {fov:0}.", k =>
+            {
+                k.FollowViewMode = CameraFollowViewMode.FirstPerson;
+                k.FollowAnchor = CameraFollowAnchor.WeaponLocked;
+                k.FollowMotionMode = CameraFollowMotionMode.Immediate;
+                k.FollowFov = fov;
+            });
+        }
         Follow("follow-front", "Follow: face-on", "8 s in front of the player looking back.", k =>
         {
             k.FollowDistance = 3d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 180d;
