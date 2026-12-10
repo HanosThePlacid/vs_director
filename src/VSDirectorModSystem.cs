@@ -7438,13 +7438,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
         double z;
         double yawRadians;
         double pitchRadians;
-        if (rig.Anchor == CameraFollowAnchor.WeaponTip && capi is not null
-            && DirectorHeldItemTip.TryResolve(capi, target, 0.12d, out x, out y, out z, out double tipYaw, out double tipPitch))
+        if (CameraFollowAnchors.IsWeapon(rig.Anchor) && capi is not null
+            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch))
         {
             yawRadians = tipYaw * Math.PI / 180d;
             pitchRadians = tipPitch * Math.PI / 180d;
         }
-        else if (rig.Anchor is CameraFollowAnchor.Head or CameraFollowAnchor.WeaponTip)
+        else if (rig.Anchor == CameraFollowAnchor.Head || CameraFollowAnchors.IsWeapon(rig.Anchor))
         {
             if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out x, out y, out z))
             {

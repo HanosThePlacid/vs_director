@@ -64,14 +64,24 @@ internal sealed partial class DirectorWorkspaceHud
             k.FollowMotionMode = CameraFollowMotionMode.Immediate;
             k.FollowFov = 80f;
         });
-        Follow("follow-weapon-tip", "Follow: weapon tip",
-            "8 s riding the tip of the player's held item (spear, sword, modded gun), looking back down the shaft; falls back to the eyes when the hand is empty.", k =>
+        // Weapon shots: the camera sits by the held item (sword, spear, modded gun) and frames the
+        // face on one third with the weapon filling the other side. Empty hands fall back to the eyes.
+        foreach (var (id, name, description, anchor) in new[]
         {
-            k.FollowViewMode = CameraFollowViewMode.FirstPerson;
-            k.FollowAnchor = CameraFollowAnchor.WeaponTip;
-            k.FollowMotionMode = CameraFollowMotionMode.Immediate;
-            k.FollowFov = 75f;
-        });
+            ("follow-weapon-tip", "Weapon: blade to face", "8 s past the blade tip, off to the side: the blade runs across the frame to the face.", CameraFollowAnchor.WeaponTip),
+            ("follow-weapon-down", "Weapon: down the blade", "8 s on the blade's line, looking straight down it at the face.", CameraFollowAnchor.WeaponDownBlade),
+            ("follow-weapon-low", "Weapon: low hero", "8 s below the blade, looking up along it at the face.", CameraFollowAnchor.WeaponLowHero),
+            ("follow-weapon-hip", "Weapon: hip low angle", "8 s low beside the weapon hand, looking up the body.", CameraFollowAnchor.WeaponHip)
+        })
+        {
+            Follow(id, name, description, k =>
+            {
+                k.FollowViewMode = CameraFollowViewMode.FirstPerson;
+                k.FollowAnchor = anchor;
+                k.FollowMotionMode = CameraFollowMotionMode.Immediate;
+                k.FollowFov = 70f;
+            });
+        }
         Follow("follow-front", "Follow: face-on", "8 s in front of the player looking back.", k =>
         {
             k.FollowDistance = 3d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 180d;

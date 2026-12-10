@@ -3,6 +3,7 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.MathTools;
 using Vintagestory.GameContent;
+using VSDirector.Data;
 
 namespace VSDirector.Runtime;
 
@@ -18,11 +19,10 @@ internal static class DirectorHeldItemTip
     private static readonly Dictionary<string, float[]?> meshes = new(StringComparer.Ordinal);
     private static readonly Matrixf matrix = new();
 
-    /// <summary>Camera at the tip (pushed out by <paramref name="outward"/>), looking back down the shaft at the grip.</summary>
-    public static bool TryResolve(ICoreClientAPI capi, Entity target, double outward,
-        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees)
+    /// <summary>World positions (local Y) of the grip and of the tip of the right-hand item.</summary>
+    private static bool TryMeasure(ICoreClientAPI capi, Entity target, out Vec3d grip, out Vec3d tip)
     {
-        x = y = z = yawDegrees = pitchDegrees = 0d;
+        grip = tip = new Vec3d();
         try
         {
             if (target is not EntityAgent agent || agent.RightHandItemSlot?.Itemstack is not { } stack) return false;
@@ -69,23 +69,111 @@ internal static class DirectorHeldItemTip
             Vec3d camera = capi.World.Player.Entity.CameraPos;
             // The matrix works in internal Y (dimension * 32768 + y); follow poses use local Y.
             double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
-            double length = Math.Sqrt(bestDistance);
-            double ox = (tx - hand[0]) / length, oy = (ty - hand[1]) / length, oz = (tz - hand[2]) / length;
-            x = baseX + tx + ox * outward;
-            y = baseY + ty + oy * outward;
-            z = baseZ + tz + oz * outward;
-            // Look from the tip back at the middle of the shaft.
-            double mx = baseX + (tx + hand[0]) / 2d, my = baseY + (ty + hand[1]) / 2d, mz = baseZ + (tz + hand[2]) / 2d;
-            double dx = mx - x, dy = my - y, dz = mz - z;
-            double horizontal = Math.Sqrt(dx * dx + dz * dz);
-            yawDegrees = Math.Atan2(-dx, -dz) * GameMath.RAD2DEG;
-            pitchDegrees = Math.Atan2(dy, horizontal) * GameMath.RAD2DEG;
-            return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z);
+            grip = new Vec3d(baseX + hand[0], baseY + hand[1], baseZ + hand[2]);
+            tip = new Vec3d(baseX + tx, baseY + ty, baseZ + tz);
+            return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    // ----- Weapon shots ---------------------------------------------------------------------
+
+    private sealed class Steady
+    {
+        public double X, Y, Z, BX, BY, BZ, Length;
+        public long LastMs;
+    }
+
+    private static readonly Dictionary<long, Steady> steady = new();
+    private const double SteadySeconds = 0.35d;
+    /// <summary>How far the face sits from the frame centre (towards a third), in degrees of yaw.</summary>
+    private const double ThirdsYawDegrees = 11d;
+
+    /// <summary>
+    /// Camera for one of the weapon shots. The weapon is measured in the body's own frame and
+    /// smoothed there (steady: the camera follows the arm loosely, so a swing sweeps the blade
+    /// through the frame instead of shaking the camera), then the camera is placed relative to
+    /// the blade and aimed at the eyes, turned so the face sits on one third and the weapon
+    /// fills the other side. Falls back (false) when the hand is empty.
+    /// </summary>
+    public static bool TryResolveShot(ICoreClientAPI capi, Entity target, CameraFollowAnchor shot,
+        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees)
+    {
+        x = y = z = yawDegrees = pitchDegrees = 0d;
+        if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip)) return false;
+        if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
+
+        // Body frame: yaw only, so walking and turning carry the camera without lag.
+        double bodyYaw = DirectorEntityViewResolver.ResolveBodyYaw(target);
+        double sin = Math.Sin(bodyYaw), cos = Math.Cos(bodyYaw);
+        (double, double, double) ToLocal(double wx, double wy, double wz)
+        {
+            double dx = wx - target.Pos.X, dz = wz - target.Pos.Z;
+            return (dx * cos - dz * sin, wy - target.Pos.Y, dx * sin + dz * cos);
+        }
+        (double, double, double) ToWorld(double lx, double ly, double lz)
+            => (target.Pos.X + lx * cos + lz * sin, target.Pos.Y + ly, target.Pos.Z - lx * sin + lz * cos);
+
+        double bx = tip.X - grip.X, by = tip.Y - grip.Y, bz = tip.Z - grip.Z;
+        double length = Math.Sqrt(bx * bx + by * by + bz * bz);
+        if (length < 0.1d) return false;
+        var (gx, gy, gz) = ToLocal(grip.X, grip.Y, grip.Z);
+        var (dirX, dirY, dirZ) = ToLocal(grip.X + bx / length, grip.Y + by / length, grip.Z + bz / length);
+        dirX -= gx; dirY -= gy; dirZ -= gz;
+
+        long now = capi.ElapsedMilliseconds;
+        if (!steady.TryGetValue(target.EntityId, out Steady? state) || now - state.LastMs > 500 || now < state.LastMs)
+        {
+            state = new Steady { X = gx, Y = gy, Z = gz, BX = dirX, BY = dirY, BZ = dirZ, Length = length };
+            steady[target.EntityId] = state;
+            if (steady.Count > 64) steady.Clear();
+        }
+        double blend = 1d - Math.Exp(-Math.Max(0d, now - state.LastMs) / 1000d / SteadySeconds);
+        state.LastMs = now;
+        state.X += (gx - state.X) * blend; state.Y += (gy - state.Y) * blend; state.Z += (gz - state.Z) * blend;
+        state.BX += (dirX - state.BX) * blend; state.BY += (dirY - state.BY) * blend; state.BZ += (dirZ - state.BZ) * blend;
+        state.Length += (length - state.Length) * blend;
+        double norm = Math.Sqrt(state.BX * state.BX + state.BY * state.BY + state.BZ * state.BZ);
+        if (norm < 1e-6) return false;
+
+        var (sgx, sgy, sgz) = ToWorld(state.X, state.Y, state.Z);
+        var (ex, ey, ez) = ToWorld(state.X + state.BX / norm, state.Y + state.BY / norm, state.Z + state.BZ / norm);
+        double ux = ex - sgx, uy = ey - sgy, uz = ez - sgz; // blade direction, unit
+        // Long weapons (spears): frame part of the shaft so the face does not end up far away.
+        double reach = Math.Min(state.Length, 1.1d);
+        double px = sgx + ux * reach, py = sgy + uy * reach, pz = sgz + uz * reach;
+
+        // Side vector: horizontal, across the blade (falls back to the body's right for vertical blades).
+        double sx = -uz, sz = ux, side = Math.Sqrt(sx * sx + sz * sz);
+        if (side < 0.2d) { sx = cos; sz = -sin; side = 1d; }
+        sx /= side; sz /= side;
+        // Put the camera on the side of the blade away from the face, so the blade leads to it.
+        if ((eyeX - px) * sx + (eyeZ - pz) * sz > 0) { sx = -sx; sz = -sz; }
+
+        (x, y, z) = shot switch
+        {
+            CameraFollowAnchor.WeaponDownBlade => (px + ux * 0.35d, py + uy * 0.35d + 0.04d, pz + uz * 0.35d),
+            CameraFollowAnchor.WeaponLowHero => (px + ux * 0.3d + sx * 0.15d, py + uy * 0.3d - 0.35d, pz + uz * 0.3d + sz * 0.15d),
+            // Low beside and slightly behind the weapon hand, looking up the body.
+            CameraFollowAnchor.WeaponHip => (sgx + sx * 0.45d - ux * 0.25d, sgy - 0.55d, sgz + sz * 0.45d - uz * 0.25d),
+            _ => (px + ux * 0.45d + sx * 0.35d, py + uy * 0.45d + 0.1d, pz + uz * 0.45d + sz * 0.35d)
+        };
+
+        double dx = eyeX - x, dy = eyeY - y, dz = eyeZ - z;
+        double horizontal = Math.Sqrt(dx * dx + dz * dz);
+        if (horizontal < 1e-4 && Math.Abs(dy) < 1e-4) return false;
+        yawDegrees = Math.Atan2(-dx, -dz) * GameMath.RAD2DEG;
+        pitchDegrees = Math.Atan2(dy, horizontal) * GameMath.RAD2DEG;
+
+        // Rule of thirds: turn towards the blade so the face sits on the far third.
+        double mx = sgx + ux * reach * 0.5d - x, mz = sgz + uz * reach * 0.5d - z;
+        double cross = dx * mz - dz * mx;
+        if (shot != CameraFollowAnchor.WeaponDownBlade && Math.Abs(cross) > 1e-6)
+            yawDegrees += Math.Sign(cross) * ThirdsYawDegrees;
+        return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(yawDegrees) && double.IsFinite(pitchDegrees);
     }
 
     private static float[] Transform(float[] model, float[] anim, float x, float y, float z)

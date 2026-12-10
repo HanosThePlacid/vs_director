@@ -23,8 +23,19 @@ public enum CameraFollowAnchor
 {
     Head,
     Body,
-    /// <summary>Tip of the right-hand item (spear, sword, gun), looking back down it.</summary>
-    WeaponTip
+    /// <summary>Weapon shot: past the blade tip, off to the side, blade running across the frame to the face.</summary>
+    WeaponTip,
+    /// <summary>Weapon shot: on the blade's line, looking straight down it at the face.</summary>
+    WeaponDownBlade,
+    /// <summary>Weapon shot: below the blade, looking up along it at the face.</summary>
+    WeaponLowHero,
+    /// <summary>Weapon shot: low beside the weapon hand, looking up the body.</summary>
+    WeaponHip
+}
+
+public static class CameraFollowAnchors
+{
+    public static bool IsWeapon(CameraFollowAnchor anchor) => anchor >= CameraFollowAnchor.WeaponTip;
 }
 
 /// <summary>
