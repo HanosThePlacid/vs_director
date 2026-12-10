@@ -106,6 +106,7 @@ internal static class ServerCaptureChecks
         var look = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 1, EntityId = 1,
             Pitch = MathF.PI + 0.1f - 2f * MathF.PI }, 0d, player: true);
         Expect(MathF.Abs(look.HeadPitch - 0.075f) < 0.001f, "wrapped player pitch gives a small head tilt, not a clamped one");
+        Expect(MathF.Abs(look.Pitch - (MathF.PI + 0.1f)) < 0.001f, "player pitch is unwrapped to the game's PI-centred range for first-person views");
     }
 
     private static void Effects()

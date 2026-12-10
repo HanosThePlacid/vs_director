@@ -744,6 +744,9 @@ public static class DirectorServerCaptureSlice
             float headPitch = Math.Clamp(AngleDistance(MathF.PI, s.Pitch) * 0.75f, -HeadPitchLimit, HeadPitchLimit);
             sample.HeadYaw = headYaw;
             sample.HeadPitch = headPitch;
+            // Back to the game's 0..2PI player pitch (PI = level): first-person views and
+            // aim read it as a native pitch, and a wrapped -3.05 fell back to the head tilt.
+            sample.Pitch = s.Pitch < 0f ? s.Pitch + 2f * MathF.PI : s.Pitch;
             sample.HasThirdPersonPose = true;
             sample.ThirdPersonBodyYaw = body;
             sample.ThirdPersonHeadYaw = headYaw;
