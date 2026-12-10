@@ -62,6 +62,7 @@ internal static class SmokeTests
         ("replays from another world are translated to this world's blocks and items", RunSync(ReplayRetargetChecks.Run)),
         ("replays keep their recorded mod list, readable from the header and compared with loaded mods", RunSync(ReplayModChecks.Run)),
         ("watching a replay drops world-changing client packets and nothing else", RunSync(ReplayWorldSafetyChecks.Run)),
+        ("binary actor sample pages are small, decode to the recorded poses and old JSON pages still read", RunSync(ReplaySampleCodecChecks.Run)),
         ("server-wide recording round-trips, slices around a player and keeps 100 players in budget", RunSync(ServerCaptureChecks.Run)),
         ("voice jitter holes are closed at capture, playback and export", RunSync(ReplayVoiceJoinChecks.Run)),
         ("continuous voice preserves packets at low FPS and handles pause, seek and silence", RunSync(ReplayVoiceStreamChecks.Run)),

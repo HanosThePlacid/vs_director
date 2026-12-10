@@ -126,12 +126,18 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
     }
 
     public const string IdsFileName = "ids.json";
+    public const string CompressedIdsFileName = "ids.json.gz";
 
-    /// <summary>Block and item id table, written once beside the manifest (it is large).</summary>
+    /// <summary>Block and item id table, written once beside the manifest, gzipped (~800 KB of JSON otherwise).</summary>
     public void SaveIds(DirectorReplayIdTable ids)
     {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(ids, DirectorServerJson.CompactOptions);
-        Queue(() => WriteAtomic(Path.Combine(folder, IdsFileName), bytes));
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(ids, DirectorServerJson.CompactOptions);
+        Queue(() =>
+        {
+            using var memory = new MemoryStream();
+            using (var gzip = new System.IO.Compression.GZipStream(memory, System.IO.Compression.CompressionLevel.Optimal, true)) gzip.Write(json);
+            WriteAtomic(Path.Combine(folder, CompressedIdsFileName), memory.ToArray());
+        });
     }
 
     /// <summary>Keeps the first appearance of an entity for slices that start before any state refresh.</summary>
@@ -597,8 +603,14 @@ public static class DirectorServerCaptureSlice
         if (manifest.BlockCodes.Count > 0 || manifest.ItemCodes.Count > 0)
             return new DirectorReplayIdTable { Blocks = new(manifest.BlockCodes), Items = new(manifest.ItemCodes) };
         string path = Path.Combine(folder, DirectorServerCaptureRecorder.IdsFileName);
+        string compressed = Path.Combine(folder, DirectorServerCaptureRecorder.CompressedIdsFileName);
         try
         {
+            if (File.Exists(compressed))
+            {
+                using var gzip = new System.IO.Compression.GZipStream(File.OpenRead(compressed), System.IO.Compression.CompressionMode.Decompress);
+                return JsonSerializer.Deserialize<DirectorReplayIdTable>(gzip, DirectorServerJson.Options) ?? new();
+            }
             return File.Exists(path)
                 ? JsonSerializer.Deserialize<DirectorReplayIdTable>(File.ReadAllBytes(path), DirectorServerJson.Options) ?? new()
                 : new();

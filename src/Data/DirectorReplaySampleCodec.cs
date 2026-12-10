@@ -83,7 +83,10 @@ internal static class DirectorReplaySampleCodec
 
     internal static DirectorReplayActorSample[] Read(Stream stream, double[] times)
     {
-        using var json = JsonDocument.Parse(stream);
+        int first = stream.ReadByte();
+        if (first == DirectorReplayBinaryPageCodec.Magic) return DirectorReplayBinaryPageCodec.Read<DirectorReplayActorSample>(stream, times);
+        if (first < 0) throw new InvalidDataException("Empty replay sample page.");
+        using var json = JsonDocument.Parse(new PrefixedStream((byte)first, stream));
         if (json.RootElement.GetArrayLength() != times.Length || times.Length == 0)
             throw new InvalidDataException("Replay segment length differs from its time index.");
         var result = new DirectorReplayActorSample[times.Length];
@@ -101,5 +104,34 @@ internal static class DirectorReplaySampleCodec
             result[i++] = sample;
         }
         return result;
+    }
+
+    internal static long WriteBinary(Stream output, DirectorReplayActorSample[] samples)
+        => DirectorReplayBinaryPageCodec.Write(output, samples, skipTime: true);
+
+    /// <summary>Puts back the byte read to detect the page format.</summary>
+    private sealed class PrefixedStream(byte first, Stream inner) : Stream
+    {
+        private bool pending = true;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (count == 0) return 0;
+            if (pending)
+            {
+                pending = false;
+                buffer[offset] = first;
+                return 1 + Math.Max(0, inner.Read(buffer, offset + 1, count - 1));
+            }
+            return inner.Read(buffer, offset, count);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

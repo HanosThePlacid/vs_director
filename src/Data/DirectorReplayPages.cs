@@ -294,7 +294,7 @@ public sealed class DirectorReplayPages
             : new GZipStream(memory, CompressionMode.Decompress);
         T[] values = header.Generation != Guid.Empty && typeof(T) == typeof(DirectorReplayActorSample)
             ? (T[])(object)DirectorReplaySampleCodec.Read(stream, entry.Times!)
-            : JsonSerializer.Deserialize<T[]>(stream, Options) ?? throw new InvalidDataException("Empty replay page.");
+            : ReadPage<T>(stream);
         lock (gate)
         {
             PagesRead++;
@@ -314,6 +314,19 @@ public sealed class DirectorReplayPages
         return values;
     }
 
+    /// <summary>JSON pages (older files) or binary pages (native payload 2), told apart by the first byte.</summary>
+    private static T[] ReadPage<T>(Stream stream)
+    {
+        int first = stream.ReadByte();
+        if (first == DirectorReplayBinaryPageCodec.Magic) return DirectorReplayBinaryPageCodec.Read<T>(stream, null);
+        if (first < 0) throw new InvalidDataException("Empty replay page.");
+        using var rest = new MemoryStream();
+        rest.WriteByte((byte)first);
+        stream.CopyTo(rest);
+        rest.Position = 0;
+        return JsonSerializer.Deserialize<T[]>(rest, Options) ?? throw new InvalidDataException("Empty replay page.");
+    }
+
     public static void Write(string sourcePath, DirectorReplayDocument document, string companionStamp = "", CancellationToken token = default,
         CompressionLevel compression = CompressionLevel.Fastest)
     {
@@ -331,7 +344,9 @@ public sealed class DirectorReplayPages
         {
             SchemaVersion = document.SchemaVersion, Id = document.Id, Name = document.Name, WorldId = document.WorldId,
             World = document.World, Ids = document.Ids,
-            RecordedGameVersion = document.RecordedGameVersion, NativePayloadVersion = document.NativePayloadVersion,
+            RecordedGameVersion = document.RecordedGameVersion,
+            // Pages written here use the current sample codec, whatever the source file had.
+            NativePayloadVersion = primary ? DirectorReplayDocument.CurrentNativePayloadVersion : document.NativePayloadVersion,
             CreatedUtc = document.CreatedUtc, SampleRate = document.SampleRate, DurationSeconds = document.DurationSeconds,
             CaptureScope = document.CaptureScope, ServerRecording = document.ServerRecording, ServerReplay = document.ServerReplay,
             SessionMerge = document.SessionMerge, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
@@ -386,7 +401,13 @@ public sealed class DirectorReplayPages
                             if (delta)
                             {
                                 using var buffer = new MemoryStream();
-                                decodedBytes = DirectorReplaySampleCodec.Write(buffer, (DirectorReplayActorSample[])(object)page);
+                                decodedBytes = DirectorReplaySampleCodec.WriteBinary(buffer, (DirectorReplayActorSample[])(object)page);
+                                output.Write(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)));
+                            }
+                            else if (primary && typeof(T).IsClass && typeof(T) != typeof(byte[]) && typeof(T) != typeof(string))
+                            {
+                                using var buffer = new MemoryStream();
+                                decodedBytes = DirectorReplayBinaryPageCodec.Write(buffer, page);
                                 output.Write(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)));
                             }
                             else

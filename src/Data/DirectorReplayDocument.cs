@@ -21,7 +21,8 @@ public sealed class DirectorReplayDocument
     public string RecordedGameVersion { get; set; } = string.Empty;
     // Zero identifies a recording made before the native payload layout was tagged.
     public int NativePayloadVersion { get; set; }
-    public const int CurrentNativePayloadVersion = 1;
+    // 2: actor sample pages in the binary delta codec (DirectorReplaySampleCodec.WriteBinary).
+    public const int CurrentNativePayloadVersion = 2;
 
     public Guid Id { get; set; }
 

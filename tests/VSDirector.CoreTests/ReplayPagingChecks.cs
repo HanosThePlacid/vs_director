@@ -56,6 +56,27 @@ internal static class ReplayPagingChecks
         finally { Directory.Delete(folder, true); }
     }
 
+    /// <summary>Numbers within the binary codec's precision (1/4096 block, 0.0001), everything else exact.</summary>
+    private static bool SameWithin(DirectorReplayActorSample left, DirectorReplayActorSample right)
+    {
+        DirectorReplayActorSample a = left.DeepClone(), b = right.DeepClone();
+        foreach (var property in typeof(DirectorReplayActorSample).GetProperties())
+        {
+            if (!property.CanWrite || property.Name == nameof(DirectorReplayActorSample.TimeSeconds)) continue;
+            if (property.PropertyType == typeof(double))
+            {
+                if (Math.Abs((double)property.GetValue(a)! - (double)property.GetValue(b)!) > 0.0005d) return false;
+                property.SetValue(a, 0d); property.SetValue(b, 0d);
+            }
+            else if (property.PropertyType == typeof(float))
+            {
+                if (Math.Abs((float)property.GetValue(a)! - (float)property.GetValue(b)!) > 0.0005f) return false;
+                property.SetValue(a, 0f); property.SetValue(b, 0f);
+            }
+        }
+        return a.TimeSeconds == b.TimeSeconds && System.Text.Json.JsonSerializer.Serialize(a) == System.Text.Json.JsonSerializer.Serialize(b);
+    }
+
     private static void CheckPrimary(string folder)
     {
         string path = Path.Combine(folder, "indexed.vsdreplay");
@@ -86,12 +107,13 @@ internal static class ReplayPagingChecks
         var loaded = DirectorReplayIO.LoadPagedAsync(path).GetAwaiter().GetResult();
         var pages = loaded.Pages!;
         pages.PrefetchEnabled = false;
-        Require(pages.PagesRead == 0 && loaded.RecordedGameVersion == doc.RecordedGameVersion && loaded.NativePayloadVersion == 1, "Index or recording origin differs.");
+        Require(pages.PagesRead == 0 && loaded.RecordedGameVersion == doc.RecordedGameVersion && loaded.NativePayloadVersion == DirectorReplayDocument.CurrentNativePayloadVersion, "Index or recording origin differs.");
         var track = loaded.Actors.Single();
         foreach (int i in new[] { 144, 79, 80, 63, 64, 89, 90, 0 }.Concat(Enumerable.Range(0, 145)))
         {
             var sample = track.Samples[i];
-            Require(System.Text.Json.JsonSerializer.Serialize(sample) == System.Text.Json.JsonSerializer.Serialize(expected.Actors[0].Samples[i]), $"Delta mismatch at {i}.");
+            // Binary pages keep positions to 1/4096 block and angles to 0.0001: compare at that precision.
+            Require(SameWithin(sample, expected.Actors[0].Samples[i]), $"Delta mismatch at {i}.");
             Require(DirectorReplayTimeSearch.LowerBound(track.Samples, sample.TimeSeconds, s => s.TimeSeconds) == i, "Time seek mismatch.");
         }
         track.Samples[0].RightHandItem[0] = 99;
