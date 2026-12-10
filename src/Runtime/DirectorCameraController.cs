@@ -510,9 +510,9 @@ internal sealed class DirectorCameraController : IDisposable
         ReplayFollowExportState next = previous is not null && previous.RigId == rig.Id
             && timeSeconds >= previous.TimeSeconds - 0.000001d
                 ? previous
-                : new ReplayFollowExportState(rig.Id, target, rig.ViewMode, timeSeconds, output);
+                : new ReplayFollowExportState(rig.Id, target, HiddenViewMode(rig), timeSeconds, output);
         next.Target = target;
-        next.ViewMode = rig.ViewMode;
+        next.ViewMode = HiddenViewMode(rig);
         next.TimeSeconds = timeSeconds;
         next.Pose = output;
         if (next.History.Count == 0)
@@ -1182,7 +1182,7 @@ internal sealed class DirectorCameraController : IDisposable
         bool renderLocalTarget = !IsFirstPersonFollowTarget(localEntity)
             && DirectorReplayRuntime.Manager?.IsLiveEntitySuppressed(localEntity) != true;
         localEntity.IsRendered = renderLocalTarget;
-        Entity? target = activeFollow is { Rig.ViewMode: CameraFollowViewMode.FirstPerson } follow
+        Entity? target = activeFollow is { } follow && HidesTarget(follow.Rig)
             ? ResolveFollowTarget(follow)
             : replayFollowExportState is { ViewMode: CameraFollowViewMode.FirstPerson } replayFollow
                 ? replayFollow.Target
@@ -1673,9 +1673,16 @@ internal sealed class DirectorCameraController : IDisposable
                 : desired;
     }
 
+    /// <summary>First-person follows hide the target's own model; weapon shots look at the player, so they never do.</summary>
+    private static bool HidesTarget(CameraFollowRig rig)
+        => rig.ViewMode == CameraFollowViewMode.FirstPerson && !CameraFollowAnchors.IsWeapon(rig.Anchor);
+
+    private static CameraFollowViewMode HiddenViewMode(CameraFollowRig rig)
+        => HidesTarget(rig) ? CameraFollowViewMode.FirstPerson : CameraFollowViewMode.ThirdPerson;
+
     private bool IsFirstPersonFollowTarget(Entity localEntity)
     {
-        return (activeFollow is { Rig.ViewMode: CameraFollowViewMode.FirstPerson } follow
+        return (activeFollow is { } follow && HidesTarget(follow.Rig)
                 && ReferenceEquals(ResolveFollowTarget(follow), localEntity))
             || (replayFollowExportState is { ViewMode: CameraFollowViewMode.FirstPerson } replayFollow
                 && ReferenceEquals(replayFollow.Target, localEntity));
