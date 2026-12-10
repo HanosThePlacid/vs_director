@@ -72,16 +72,42 @@ internal static class DirectorHeldItemTip
             double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
             grip = new Vec3d(baseX + hand[0], baseY + hand[1], baseZ + hand[2]);
             tip = new Vec3d(baseX + tx, baseY + ty, baseZ + tz);
-            // The item axis most across the blade: it turns with the weapon, so a locked camera can roll with it.
-            double bdx = tx - hand[0], bdy = ty - hand[1], bdz = tz - hand[2], blen = Math.Sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
-            double best = double.MaxValue;
-            for (int axis = 0; axis < 3; axis++)
+            // Weapon frame from the mesh's own bounding box (item space, rigid with the weapon):
+            // longest side = handle/blade line, thinnest side = normal of the flat of the blade.
+            float[] lo = [float.MaxValue, float.MaxValue, float.MaxValue], hi = [float.MinValue, float.MinValue, float.MinValue];
+            for (int i = 0; i + 2 < vertices.Length; i += 3)
+                for (int k = 0; k < 3; k++) { lo[k] = Math.Min(lo[k], vertices[i + k]); hi[k] = Math.Max(hi[k], vertices[i + k]); }
+            int longAxis = 0, thinAxis = 0;
+            for (int k = 1; k < 3; k++)
             {
-                double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
+                if (hi[k] - lo[k] > hi[longAxis] - lo[longAxis]) longAxis = k;
+                if (hi[k] - lo[k] < hi[thinAxis] - lo[thinAxis]) thinAxis = k;
+            }
+            if (thinAxis == longAxis) thinAxis = (longAxis + 1) % 3;
+            double lx = values[longAxis * 4], ly = values[longAxis * 4 + 1], lz = values[longAxis * 4 + 2];
+            double llen = Math.Sqrt(lx * lx + ly * ly + lz * lz);
+            if (llen < 1e-6) return false;
+            lx /= llen; ly /= llen; lz /= llen;
+            // Point it towards the far vertex (the blade end, not the butt).
+            if ((tx - hand[0]) * lx + (ty - hand[1]) * ly + (tz - hand[2]) * lz < 0) { lx = -lx; ly = -ly; lz = -lz; }
+            // Tip: on the hand's line, as far along it as the weapon reaches (axe heads and curved
+            // blades put the far vertex off that line).
+            double reachMax = 0d;
+            for (int i = 0; i + 2 < vertices.Length; i += 3)
+            {
+                float vx = vertices[i], vy = vertices[i + 1], vz = vertices[i + 2];
+                double wx = values[0] * vx + values[4] * vy + values[8] * vz + values[12] - hand[0];
+                double wy = values[1] * vx + values[5] * vy + values[9] * vz + values[13] - hand[1];
+                double wz = values[2] * vx + values[6] * vy + values[10] * vz + values[14] - hand[2];
+                reachMax = Math.Max(reachMax, wx * lx + wy * ly + wz * lz);
+            }
+            if (reachMax < 0.1d) return false;
+            tip = new Vec3d(grip.X + lx * reachMax, grip.Y + ly * reachMax, grip.Z + lz * reachMax);
+            {
+                double ax = values[thinAxis * 4], ay = values[thinAxis * 4 + 1], az = values[thinAxis * 4 + 2];
                 double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
-                if (alen < 1e-6 || blen < 1e-6) continue;
-                double along = Math.Abs((ax * bdx + ay * bdy + az * bdz) / (alen * blen));
-                if (along < best) { best = along; flat = new Vec3d(ax / alen, ay / alen, az / alen); }
+                if (alen < 1e-6) return false;
+                flat = new Vec3d(ax / alen, ay / alen, az / alen);
             }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
@@ -228,6 +254,9 @@ internal static class DirectorHeldItemTip
         return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(yawDegrees) && double.IsFinite(pitchDegrees);
     }
 
+    /// <summary>How far off the blade's flat side the locked camera sits, so it sees the flat, not the edge.</summary>
+    private const double FlatOffset = 0.4d;
+
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;
 
@@ -251,9 +280,9 @@ internal static class DirectorHeldItemTip
         fx /= flen; fy /= flen; fz /= flen;
         double reach = Math.Min(length, 1.1d);
         // Just past the tip and a little off the blade's flat side, looking back along it towards the hand.
-        x = grip.X + ux * (reach + 0.35d) + fx * 0.18d;
-        y = grip.Y + uy * (reach + 0.35d) + fy * 0.18d;
-        z = grip.Z + uz * (reach + 0.35d) + fz * 0.18d;
+        x = grip.X + ux * (reach + 0.35d) + fx * FlatOffset;
+        y = grip.Y + uy * (reach + 0.35d) + fy * FlatOffset;
+        z = grip.Z + uz * (reach + 0.35d) + fz * FlatOffset;
         double lx = grip.X + ux * 0.2d - x, ly = grip.Y + uy * 0.2d - y, lz = grip.Z + uz * 0.2d - z;
         double horizontal = Math.Sqrt(lx * lx + lz * lz);
         if (horizontal < 1e-6 && Math.Abs(ly) < 1e-6) return false;
