@@ -27,6 +27,11 @@ internal static class DirectorHeldItemTip
         {
             if (target is not EntityAgent agent || agent.RightHandItemSlot?.Itemstack is not { } stack) return false;
             if (target.Properties?.Client?.Renderer is not EntityShapeRenderer renderer || renderer.ModelMat is null) return false;
+            // ModelMat is relative to wherever the camera was at the last draw. With the camera riding
+            // the tip that origin moves every frame, and adding the current camera position fed the
+            // camera's own motion back in: it drifted off and the replay kept buffering terrain there.
+            // Rebuild it against the current camera first (shadow-pass mode: no step pitch or bobbing update).
+            renderer.loadModelMatrix(target, 0f, true);
             AttachmentPointAndPose? pose = target.AnimManager?.Animator?.GetAttachmentPointPose("RightHand");
             if (pose?.AttachPoint is not { } point || pose.AnimModelMatrix is null) return false;
             ItemRenderInfo? info = capi.Render.GetItemStackRenderInfo(agent.RightHandItemSlot, EnumItemRenderTarget.HandTp, 0f);
@@ -60,17 +65,17 @@ internal static class DirectorHeldItemTip
             }
             if (bestDistance < 0.01f) return false;
 
-            // ModelMat is relative to the local camera position (see EntityShapeRenderer.loadModelMatrix).
+            // ModelMat was just rebuilt relative to the current camera position.
             Vec3d camera = capi.World.Player.Entity.CameraPos;
+            // The matrix works in internal Y (dimension * 32768 + y); follow poses use local Y.
+            double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
             double length = Math.Sqrt(bestDistance);
             double ox = (tx - hand[0]) / length, oy = (ty - hand[1]) / length, oz = (tz - hand[2]) / length;
-            // The matrix works in internal Y (dimension * 32768 + y); follow poses use local Y.
-            double dimensionY = target.Pos.Dimension * 32768d;
-            x = camera.X + tx + ox * outward;
-            y = camera.Y + ty + oy * outward - dimensionY;
-            z = camera.Z + tz + oz * outward;
+            x = baseX + tx + ox * outward;
+            y = baseY + ty + oy * outward;
+            z = baseZ + tz + oz * outward;
             // Look from the tip back at the middle of the shaft.
-            double mx = camera.X + (tx + hand[0]) / 2d, my = camera.Y + (ty + hand[1]) / 2d - dimensionY, mz = camera.Z + (tz + hand[2]) / 2d;
+            double mx = baseX + (tx + hand[0]) / 2d, my = baseY + (ty + hand[1]) / 2d, mz = baseZ + (tz + hand[2]) / 2d;
             double dx = mx - x, dy = my - y, dz = mz - z;
             double horizontal = Math.Sqrt(dx * dx + dz * dz);
             yawDegrees = Math.Atan2(-dx, -dz) * GameMath.RAD2DEG;
