@@ -11,6 +11,7 @@ internal static class ServerCaptureChecks
     {
         RoundTrip();
         Effects();
+        AnimationCodes();
         string root = Path.Combine(Path.GetTempPath(), "director-servercap-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -21,6 +22,19 @@ internal static class ServerCaptureChecks
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void AnimationCodes()
+    {
+        var sample = new DirectorServerCaptureSample { TimeSeconds = 1, EntityId = 2,
+            Animations = ["Attack|attack|2.5", "idle"] };
+        var replay = DirectorServerCaptureSlice.ToReplaySample(sample, 0d, player: false);
+        Expect(replay.Animations.SequenceEqual(["Attack", "idle"]), "animation names drop the code and speed");
+        Expect(replay.AnimationStates.Count == 2
+            && replay.AnimationStates[0].StateCode == "Attack" && replay.AnimationStates[0].Code == "attack"
+            && replay.AnimationStates[0].AnimationSpeed == 2.5f
+            && replay.AnimationStates[1].Code == "idle" && replay.AnimationStates[1].AnimationSpeed == 1f,
+            "AI-task animations replay with their shape name, code and speed");
     }
 
     private static void Effects()

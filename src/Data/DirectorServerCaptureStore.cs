@@ -592,7 +592,8 @@ public static class DirectorServerCaptureSlice
             Controls = s.Controls,
             ServerControls = s.Controls,
             BodyYawServer = s.BodyYaw,
-            Animations = s.Animations.ToList(),
+            Animations = s.Animations.Select(DirectorServerCaptureAnimation.Name).ToList(),
+            AnimationStates = DirectorServerCaptureAnimation.ToStates(s.Animations),
             HasRenderColor = true,
             RenderColor = HurtTint(secondsSinceHurt)
         };
@@ -600,6 +601,7 @@ public static class DirectorServerCaptureSlice
         {
             sample.Animations.Clear();
             sample.Animations.Add("die");
+            sample.AnimationStates = DirectorServerCaptureAnimation.ToStates(["die"]);
         }
         if (player)
         {

@@ -139,6 +139,28 @@ internal sealed class DirectorServerRecordingService : IDisposable
         return false;
     }
 
+    // Keys are shape animation names. AI tasks start animations that are not in the
+    // entity's animation list (bear "Attack"), so the meta code and speed travel along
+    // as "animation|code|speed" whenever a plain name would not replay the same way.
+    private static string[] AnimationCodes(Entity entity)
+    {
+        var active = entity.AnimManager?.ActiveAnimationsByAnimCode;
+        if (active is null || active.Count == 0) return [];
+        var codes = new string[active.Count];
+        int i = 0;
+        foreach (var pair in active)
+        {
+            AnimationMetaData? meta = pair.Value;
+            string code = meta?.Code ?? pair.Key;
+            float speed = meta?.AnimationSpeed ?? 1f;
+            codes[i++] = string.Equals(code, pair.Key, StringComparison.OrdinalIgnoreCase) && speed == 1f
+                ? pair.Key
+                : DirectorServerCaptureAnimation.Encode(pair.Key, code, speed);
+        }
+        Array.Sort(codes, StringComparer.Ordinal);
+        return codes;
+    }
+
     private static void OnSound(AssetLocation location, double posx, double posy, double posz, float pitch, float range, float volume, EnumSoundType soundType)
     {
         try
@@ -449,7 +471,9 @@ internal sealed class DirectorServerRecordingService : IDisposable
             }
         }
 
-        EntityPos pos = entity.ServerPos;
+        // Player look arrives from the client into entity.Pos (ServerUdpNetwork.HandlePlayerPosition);
+        // ServerPos keeps a stale pitch, which left recorded heads looking straight up.
+        EntityPos pos = entity is EntityPlayer ? entity.Pos : entity.ServerPos;
         int hurtCounter = entity.WatchedAttributes.GetInt("onHurtCounter");
         bool hurt = item.HurtCounter >= 0 && hurtCounter != item.HurtCounter;
         item.HurtCounter = hurtCounter;
@@ -467,7 +491,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
                 | (entity.Swimming ? DirectorServerCaptureSampleFlags.Swimming : 0)
                 | (!entity.Alive ? DirectorServerCaptureSampleFlags.Dead : 0)
                 | (hurt ? DirectorServerCaptureSampleFlags.Hurt : 0),
-            Animations = entity.AnimManager?.ActiveAnimationsByAnimCode?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() ?? []
+            Animations = AnimationCodes(entity)
         };
         if (player is not null && entity is EntityAgent hands)
         {
