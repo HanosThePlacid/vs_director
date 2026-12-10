@@ -99,7 +99,7 @@ internal static class DirectorHeldItemTip
     }
 
     private static readonly Dictionary<long, Steady> steady = new();
-    private static long lastLockedLogMs;
+    private static readonly Dictionary<long, double> lockedRollSign = new();
     private const double SteadySeconds = 0.35d;
     /// <summary>How far the face sits from the frame centre (towards a third), in degrees of yaw.</summary>
     private const double ThirdsYawDegrees = 11d;
@@ -114,19 +114,45 @@ internal static class DirectorHeldItemTip
     public static bool TryResolveShot(ICoreClientAPI capi, Entity target, CameraFollowAnchor shot,
         out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
     {
+        if (!ResolveRaw(capi, target, shot, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees)) return false;
+        // Never inside terrain: slide the camera back towards the hand until it is in open air.
+        if (!TryMeasure(capi, target, out Vec3d grip, out _, out _)) return true;
+        IBlockAccessor blocks = capi.World.BlockAccessor;
+        int dimension = target.Pos.Dimension;
+        double sx = x, sy = y, sz = z;
+        for (int step = 0; step <= 20 && Solid(blocks, x, y, z, dimension); step++)
+        {
+            double t = step / 20d;
+            x = sx + (grip.X - sx) * t; y = sy + (grip.Y - sy) * t; z = sz + (grip.Z - sz) * t;
+        }
+        return true;
+    }
+
+    private static bool Solid(IBlockAccessor blocks, double x, double y, double z, int dimension)
+    {
+        BlockPos pos = new((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension);
+        Block block = blocks.GetBlock(pos);
+        Cuboidf[]? boxes = block?.GetCollisionBoxes(blocks, pos);
+        if (boxes is null) return false;
+        double lx = x - pos.X, ly = y - pos.Y, lz = z - pos.Z;
+        const double pad = 0.12d; // near plane margin
+        foreach (Cuboidf box in boxes)
+        {
+            if (lx > box.X1 - pad && lx < box.X2 + pad && ly > box.Y1 - pad && ly < box.Y2 + pad && lz > box.Z1 - pad && lz < box.Z2 + pad)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ResolveRaw(ICoreClientAPI capi, Entity target, CameraFollowAnchor shot,
+        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
+    {
         x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
         if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip, out Vec3d flat)) return false;
         if (shot == CameraFollowAnchor.WeaponHip) shot = CameraFollowAnchor.WeaponTip;
         if (shot == CameraFollowAnchor.WeaponLocked)
         {
-            bool ok = Locked(grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
-            long logNow = capi.ElapsedMilliseconds;
-            if (logNow - lastLockedLogMs > 500)
-            {
-                lastLockedLogMs = logNow;
-                capi.Logger.Notification(System.FormattableString.Invariant(
-                    $"VS Director weapon-lock: entity {target.Pos.X:0.00},{target.Pos.Y:0.00},{target.Pos.Z:0.00} grip {grip.X:0.00},{grip.Y:0.00},{grip.Z:0.00} tip {tip.X:0.00},{tip.Y:0.00},{tip.Z:0.00} flat {flat.X:0.00},{flat.Y:0.00},{flat.Z:0.00} cam {x:0.00},{y:0.00},{z:0.00} yaw {yawDegrees:0.0} pitch {pitchDegrees:0.0} roll {rollDegrees:0.0} camPos {capi.World.Player.Entity.CameraPos.X:0.00},{capi.World.Player.Entity.CameraPos.Y:0.00},{capi.World.Player.Entity.CameraPos.Z:0.00} ok {ok}"));
-            }
+            bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
@@ -208,7 +234,7 @@ internal static class DirectorHeldItemTip
     /// Camera bolted to the weapon: placed and aimed in the weapon's own frame with no smoothing,
     /// so the weapon stays put on screen and the world moves around it.
     /// </summary>
-    private static bool Locked(Vec3d grip, Vec3d tip, Vec3d flat,
+    private static bool Locked(long entityId, Vec3d grip, Vec3d tip, Vec3d flat,
         out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
     {
         x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
@@ -242,8 +268,16 @@ internal static class DirectorHeldItemTip
         double upX = dy * rz, upY = dx * rz - dz * rx, upZ = -dy * rx;   // screen up with no roll (forward x right)
         double ulen = Math.Sqrt(upX * upX + upY * upY + upZ * upZ);
         if (ulen > 1e-6) { upX /= ulen; upY /= ulen; upZ /= ulen; }
-        // Desired up: perpendicular to the view, in the plane of the blade and its flat side.
-        double wx = fx, wy = fy, wz = fz;
+        // Desired up: the weapon's own "up" (across both the blade and its flat side). Its sign is
+        // fixed once per entity so a level weapon starts level, and never flips mid-swing.
+        double cx = uy * fz - uz * fy, cy = uz * fx - ux * fz, cz = ux * fy - uy * fx;
+        if (!lockedRollSign.TryGetValue(entityId, out double sign))
+        {
+            sign = cy >= 0 ? 1d : -1d;
+            if (lockedRollSign.Count > 256) lockedRollSign.Clear();
+            lockedRollSign[entityId] = sign;
+        }
+        double wx = cx * sign, wy = cy * sign, wz = cz * sign;
         double wd = wx * dx + wy * dy + wz * dz;
         wx -= dx * wd; wy -= dy * wd; wz -= dz * wd;
         rollDegrees = RollSign * Math.Atan2(wx * rx + wz * rz, wx * upX + wy * upY + wz * upZ) * GameMath.RAD2DEG;
