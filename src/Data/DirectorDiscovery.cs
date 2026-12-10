@@ -58,6 +58,24 @@ public static class DirectorDiscovery
         return string.IsNullOrWhiteSpace(playerName) ? what : $"{playerName} · {what}";
     }
 
+    /// <summary>Reads a discovery marker label back ("Ana · first copper" -> Ana, copper).</summary>
+    public static bool TryParseLabel(string? label, out string playerName, out string kind)
+    {
+        playerName = string.Empty;
+        kind = string.Empty;
+        if (string.IsNullOrWhiteSpace(label)) return false;
+        int dot = label.LastIndexOf(" · ", StringComparison.Ordinal);
+        string what = dot >= 0 ? label[(dot + 3)..] : label;
+        foreach (string candidate in Kinds)
+        {
+            if (!string.Equals(Label(candidate, string.Empty), what, StringComparison.Ordinal)) continue;
+            kind = candidate;
+            playerName = dot >= 0 ? label[..dot] : string.Empty;
+            return true;
+        }
+        return false;
+    }
+
     private static string Path(string code)
     {
         int colon = code.IndexOf(':');

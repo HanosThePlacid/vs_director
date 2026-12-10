@@ -46,6 +46,32 @@ internal sealed partial class DirectorWorkspaceHud
                 return OrbitPreset(c, "smart-base-orbit", found.Center,
                     new(0d, c.Pose.Yaw, -28, distance), new(30d, c.Pose.Yaw + 360d, -28, distance));
             });
+        add("smart-discovery-cuts", PresetSmartGroup, "Smart: discovery cuts",
+            "Over the whole recording, cuts to a player for 5 s whenever they find their first copper, tin or clay, open their first chest or meet their first trader (uses the discovery markers).",
+            c =>
+            {
+                var shots = new List<SmartShot>();
+                if (c.Document is not null)
+                {
+                    List<DirectorReplayActorPathSource> players = c.Hud.owner.ReplayActorPathSources.Where(source => source.IsPlayer).ToList();
+                    double lastEnd = double.NegativeInfinity;
+                    foreach (DirectorReplayMarker marker in c.Document.Markers.OrderBy(m => m.TimeSeconds))
+                    {
+                        if (!DirectorDiscovery.TryParseLabel(marker.Label, out string name, out _)) continue;
+                        DirectorReplayActorPathSource? who = players.FirstOrDefault(p =>
+                            string.Equals(PrettyActorName(p), name, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(p.DisplayName, name, StringComparison.OrdinalIgnoreCase));
+                        if (who is null && players.Count == 1) who = players[0];
+                        if (who is not DirectorReplayActorPathSource player) continue;
+                        double start = Math.Max(Math.Max(0d, marker.TimeSeconds - 1d), lastEnd);
+                        double end = Math.Min(c.Duration, marker.TimeSeconds + 4d);
+                        if (end - start < 1d) continue;
+                        shots.Add(new SmartShot(start, end - start, player, RigFaceOn));
+                        lastEnd = end;
+                    }
+                }
+                return SmartCuts(c, "smart-discovery-cuts", shots, "replay-preset-no-discoveries", allowGaps: true);
+            });
         add("smart-mob-chase", PresetSmartGroup, "Smart: mob chase",
             "Finds the next creature running at or away from a player after the playhead and follows it from behind until the chase ends (at most 20 s).",
             c =>

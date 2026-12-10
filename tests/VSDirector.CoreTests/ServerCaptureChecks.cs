@@ -52,6 +52,8 @@ internal static class ServerCaptureChecks
         Expect(data.Discoveries.Count == 1 && data.Discoveries[0].PlayerName == "Ana" && data.Discoveries[0].Kind == DirectorDiscovery.Trader,
             "discoveries round-trip");
         Expect(DirectorDiscovery.Label(DirectorDiscovery.Trader, "Ana") == "Ana · first trader met", "discovery marker label");
+        Expect(DirectorDiscovery.TryParseLabel("Ana · first copper", out string who, out string what) && who == "Ana" && what == DirectorDiscovery.Copper
+            && !DirectorDiscovery.TryParseLabel("Kill · Bob", out _, out _), "discovery markers are read back for presets");
     }
 
     private static void Voices()
