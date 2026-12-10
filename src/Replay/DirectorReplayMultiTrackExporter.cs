@@ -280,8 +280,15 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         CameraPreset? restorePose = controller.CurrentPose;
         string root = ResolveOutputRoot(options.OutputDirectory);
         string exportId = Guid.NewGuid().ToString("N")[..8];
-        string folderName = $"{startedUtc.ToLocalTime():yyyy-MM-dd_HH-mm-ss-fff}_Replay_{DirectorRecordingFiles.SanitizeFilePart(replayName, "Replay")}_{exportId}";
+        string chosenName = string.IsNullOrWhiteSpace(options.FileName) ? string.Empty
+            : DirectorRecordingFiles.SanitizeFilePart(Path.GetFileNameWithoutExtension(options.FileName.Trim()), "Replay");
+        string folderName = chosenName.Length > 0
+            ? chosenName
+            : $"{startedUtc.ToLocalTime():yyyy-MM-dd_HH-mm-ss-fff}_Replay_{DirectorRecordingFiles.SanitizeFilePart(replayName, "Replay")}_{exportId}";
         string folder = Path.Combine(root, folderName);
+        // A chosen name never overwrites an earlier export: "name (2)", "name (3)", ...
+        for (int copy = 2; chosenName.Length > 0 && Directory.Exists(folder); copy++)
+            folder = Path.Combine(root, $"{chosenName} ({copy})");
         List<ExportTrack> tracks = new(requestedTracks.Count);
         DirectorReplayAudioExportPlan? audioPlan = null;
         try
@@ -321,7 +328,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
                     fps);
                 track.ExportStartSeconds = trackStart;
                 track.ExportEndSeconds = trackEnd;
-                string stem = $"{index + 1:00}_{DirectorRecordingFiles.SanitizeFilePart(track.Name, "Shot")}";
+                string stem = chosenName.Length == 0
+                    ? $"{index + 1:00}_{DirectorRecordingFiles.SanitizeFilePart(track.Name, "Shot")}"
+                    : requestedTracks.Count == 1 ? Path.GetFileName(folder) : $"{Path.GetFileName(folder)}_{index + 1:00}";
                 string outputPath = Path.Combine(folder, stem + ".mp4");
                 DirectorOffscreenFfmpegSink sink = new(capi, new DirectorOffscreenFfmpegOptions
                 {

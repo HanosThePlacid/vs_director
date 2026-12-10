@@ -21,7 +21,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
     private string widthText = "1920", heightText = "1080", qualityText = "18", bitrateText = "0";
     private bool includeAudio = true;
     private bool uncapFrameRate = true;
-    private string audioBitrateText = "192", settleText = "1", outputText = "", ffmpegText = "ffmpeg";
+    private string audioBitrateText = "192", settleText = "1", outputText = "", ffmpegText = "ffmpeg", fileNameText = "";
     private string validationText = "";
     private Task<string>? codecProbe;
     private CancellationTokenSource? probeCancellation;
@@ -77,6 +77,8 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         Input(L("offscreen-bitrate"), "##bitrate", ref bitrateText);
         Combo(L("settings-preset"), preset, PresetCodes, value => preset = value);
         Input(L("replay-export-output"), "##output", ref outputText);
+        Input(L("replay-export-file-name"), "##filename", ref fileNameText);
+        ImGui.TextDisabled(L("replay-export-file-name-hint"));
         Input(L("replay-export-ffmpeg-path"), "##ffmpeg", ref ffmpegText);
         ImGui.Checkbox(L("replay-export-audio"), ref includeAudio);
         ImGui.Checkbox(L("replay-export-uncap-fps"), ref uncapFrameRate);
@@ -176,7 +178,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         if (!BeginField(label, id)) return;
         try
         {
-            if (id is "##output" or "##ffmpeg") ImGui.InputText(id, ref value, 2048, flags);
+            if (id is "##output" or "##ffmpeg" or "##filename") ImGui.InputText(id, ref value, 2048, flags);
             else
             {
                 bool fractional = id is "##start" or "##end" or "##scale";
@@ -258,7 +260,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         {
             Backend = DirectorReplayExportBackend.Ffmpeg, FramesPerSecond = fps, Width = width, Height = height, Encoder = encoder,
             VideoQuality = quality, VideoBitrateKbps = bitrate, IncludeAudio = includeAudio, AudioBitrateKbps = audioBitrate,
-            SoftwarePreset = preset, OutputDirectory = outputText.Trim(), FfmpegPath = ffmpegText.Trim(),
+            SoftwarePreset = preset, OutputDirectory = outputText.Trim(), FileName = fileNameText.Trim(), FfmpegPath = ffmpegText.Trim(),
             SettleFrames = settle, UncapFrameRate = uncapFrameRate
         };
         return true;

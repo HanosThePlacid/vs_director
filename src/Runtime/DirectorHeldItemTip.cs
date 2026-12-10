@@ -20,9 +20,9 @@ internal static class DirectorHeldItemTip
     private static readonly Matrixf matrix = new();
 
     /// <summary>World positions (local Y) of the grip and of the tip of the right-hand item.</summary>
-    private static bool TryMeasure(ICoreClientAPI capi, Entity target, out Vec3d grip, out Vec3d tip)
+    private static bool TryMeasure(ICoreClientAPI capi, Entity target, out Vec3d grip, out Vec3d tip, out Vec3d flat)
     {
-        grip = tip = new Vec3d();
+        grip = tip = flat = new Vec3d();
         try
         {
             if (target is not EntityAgent agent || agent.RightHandItemSlot?.Itemstack is not { } stack) return false;
@@ -71,6 +71,17 @@ internal static class DirectorHeldItemTip
             double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
             grip = new Vec3d(baseX + hand[0], baseY + hand[1], baseZ + hand[2]);
             tip = new Vec3d(baseX + tx, baseY + ty, baseZ + tz);
+            // The item axis most across the blade: it turns with the weapon, so a locked camera can roll with it.
+            double bdx = tx - hand[0], bdy = ty - hand[1], bdz = tz - hand[2], blen = Math.Sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
+            double best = double.MaxValue;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
+                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
+                if (alen < 1e-6 || blen < 1e-6) continue;
+                double along = Math.Abs((ax * bdx + ay * bdy + az * bdz) / (alen * blen));
+                if (along < best) { best = along; flat = new Vec3d(ax / alen, ay / alen, az / alen); }
+            }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
         catch (Exception)
@@ -100,10 +111,12 @@ internal static class DirectorHeldItemTip
     /// fills the other side. Falls back (false) when the hand is empty.
     /// </summary>
     public static bool TryResolveShot(ICoreClientAPI capi, Entity target, CameraFollowAnchor shot,
-        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees)
+        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
     {
-        x = y = z = yawDegrees = pitchDegrees = 0d;
-        if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip)) return false;
+        x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
+        if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip, out Vec3d flat)) return false;
+        if (shot == CameraFollowAnchor.WeaponHip) shot = CameraFollowAnchor.WeaponTip;
+        if (shot == CameraFollowAnchor.WeaponLocked) return Locked(grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
 
         // Body frame: yaw only, so walking and turning carry the camera without lag.
@@ -174,6 +187,55 @@ internal static class DirectorHeldItemTip
         if (shot != CameraFollowAnchor.WeaponDownBlade && Math.Abs(cross) > 1e-6)
             yawDegrees += Math.Sign(cross) * ThirdsYawDegrees;
         return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(yawDegrees) && double.IsFinite(pitchDegrees);
+    }
+
+    /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
+    private const double RollSign = 1d;
+
+    /// <summary>
+    /// Camera bolted to the weapon: placed and aimed in the weapon's own frame with no smoothing,
+    /// so the weapon stays put on screen and the world moves around it.
+    /// </summary>
+    private static bool Locked(Vec3d grip, Vec3d tip, Vec3d flat,
+        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
+    {
+        x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
+        double ux = tip.X - grip.X, uy = tip.Y - grip.Y, uz = tip.Z - grip.Z;
+        double length = Math.Sqrt(ux * ux + uy * uy + uz * uz);
+        if (length < 0.1d) return false;
+        ux /= length; uy /= length; uz /= length;
+        // Make "flat" exactly perpendicular to the blade.
+        double along = flat.X * ux + flat.Y * uy + flat.Z * uz;
+        double fx = flat.X - ux * along, fy = flat.Y - uy * along, fz = flat.Z - uz * along;
+        double flen = Math.Sqrt(fx * fx + fy * fy + fz * fz);
+        if (flen < 1e-6) return false;
+        fx /= flen; fy /= flen; fz /= flen;
+        double reach = Math.Min(length, 1.1d);
+        // Just past the tip and a little off the blade's flat side, looking back along it towards the hand.
+        x = grip.X + ux * (reach + 0.35d) + fx * 0.18d;
+        y = grip.Y + uy * (reach + 0.35d) + fy * 0.18d;
+        z = grip.Z + uz * (reach + 0.35d) + fz * 0.18d;
+        double lx = grip.X + ux * 0.2d - x, ly = grip.Y + uy * 0.2d - y, lz = grip.Z + uz * 0.2d - z;
+        double horizontal = Math.Sqrt(lx * lx + lz * lz);
+        if (horizontal < 1e-6 && Math.Abs(ly) < 1e-6) return false;
+        double yaw = Math.Atan2(-lx, -lz), pitch = Math.Atan2(ly, horizontal);
+        yawDegrees = yaw * GameMath.RAD2DEG;
+        pitchDegrees = pitch * GameMath.RAD2DEG;
+        // Roll so the blade's flat side keeps the same screen direction.
+        double len = Math.Sqrt(lx * lx + ly * ly + lz * lz);
+        double dx = lx / len, dy = ly / len, dz = lz / len;
+        double rx = -dz, rz = dx, rlen = Math.Sqrt(rx * rx + rz * rz);   // camera right with no roll (horizontal)
+        if (rlen < 1e-6) return double.IsFinite(x);
+        rx /= rlen; rz /= rlen;
+        double upX = dy * rz, upY = dx * rz - dz * rx, upZ = -dy * rx;   // screen up with no roll (forward x right)
+        double ulen = Math.Sqrt(upX * upX + upY * upY + upZ * upZ);
+        if (ulen > 1e-6) { upX /= ulen; upY /= ulen; upZ /= ulen; }
+        // Desired up: perpendicular to the view, in the plane of the blade and its flat side.
+        double wx = fx, wy = fy, wz = fz;
+        double wd = wx * dx + wy * dy + wz * dz;
+        wx -= dx * wd; wy -= dy * wd; wz -= dz * wd;
+        rollDegrees = RollSign * Math.Atan2(wx * rx + wz * rz, wx * upX + wy * upY + wz * upZ) * GameMath.RAD2DEG;
+        return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(rollDegrees);
     }
 
     private static float[] Transform(float[] model, float[] anim, float x, float y, float z)

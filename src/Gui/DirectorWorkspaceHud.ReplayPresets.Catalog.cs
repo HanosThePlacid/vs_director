@@ -71,7 +71,7 @@ internal sealed partial class DirectorWorkspaceHud
             ("follow-weapon-tip", "Weapon: blade to face", "8 s past the blade tip, off to the side: the blade runs across the frame to the face.", CameraFollowAnchor.WeaponTip),
             ("follow-weapon-down", "Weapon: down the blade", "8 s on the blade's line, looking straight down it at the face.", CameraFollowAnchor.WeaponDownBlade),
             ("follow-weapon-low", "Weapon: low hero", "8 s below the blade, looking up along it at the face.", CameraFollowAnchor.WeaponLowHero),
-            ("follow-weapon-hip", "Weapon: hip low angle", "8 s low beside the weapon hand, looking up the body.", CameraFollowAnchor.WeaponHip)
+            ("follow-weapon-locked", "Weapon: locked to blade", "8 s with the camera bolted to the weapon: the weapon stays put on screen while the world swings around it.", CameraFollowAnchor.WeaponLocked)
         })
         {
             Follow(id, name, description, k =>

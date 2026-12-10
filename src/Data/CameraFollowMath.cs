@@ -6,7 +6,8 @@ public readonly record struct CameraFollowTargetPose(
     double Z,
     int Dimension,
     double YawDegrees,
-    double PitchDegrees);
+    double PitchDegrees,
+    double RollDegrees = 0d);
 
 public readonly record struct CameraFollowPose(
     double X,
@@ -80,7 +81,7 @@ public static class CameraFollowMath
                 target.Dimension,
                 yaw,
                 pitch,
-                NormalizeDegrees(FiniteOr(rig.RollDegrees, 0d)),
+                NormalizeDegrees(FiniteOr(rig.RollDegrees, 0d) + FiniteOr(target.RollDegrees, 0d)),
                 fov);
         }
 

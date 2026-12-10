@@ -13,6 +13,9 @@ public sealed class DirectorReplayExportOptions
 
     public int FramesPerSecond { get; set; } = 30;
 
+    /// <summary>Optional name for the exported video (and its folder). Empty keeps the automatic date/replay/shot names.</summary>
+    public string FileName { get; set; } = string.Empty;
+
     public int Width { get; set; } = 1920;
 
     public int Height { get; set; } = 1080;

@@ -1612,11 +1612,13 @@ internal sealed class DirectorCameraController : IDisposable
         double z;
         double yawRadians;
         double pitchRadians;
+        double rollDegrees = 0d;
         if (CameraFollowAnchors.IsWeapon(rig.Anchor)
-            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch))
+            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll))
         {
             yawRadians = tipYaw * RadiansPerDegree;
             pitchRadians = tipPitch * RadiansPerDegree;
+            rollDegrees = tipRoll;
         }
         else if (rig.Anchor == CameraFollowAnchor.Head || CameraFollowAnchors.IsWeapon(rig.Anchor))
         {
@@ -1655,7 +1657,8 @@ internal sealed class DirectorCameraController : IDisposable
             z,
             target.Pos.Dimension,
             yawRadians * DegreesPerRadian,
-            pitchRadians * DegreesPerRadian);
+            pitchRadians * DegreesPerRadian,
+            rollDegrees);
         return true;
     }
 

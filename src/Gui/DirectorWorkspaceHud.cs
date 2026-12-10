@@ -7221,7 +7221,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             Lang.Get("vsdirector:follow-motion-smooth"),
             Lang.Get("vsdirector:follow-motion-delayed")
         };
-        string[] anchorCodes = { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponhip" };
+        string[] anchorCodes = { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponlocked" };
         string[] anchorNames = anchorCodes.Select(code => Lang.Get("vsdirector:follow-anchor-" + code)).ToArray();
         double panelWidth = layout.Panel("inspector").Width;
         double labelWidth = Math.Clamp(panelWidth * 0.32d, 90d, 150d);
@@ -11728,7 +11728,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         CameraFollowAnchor.WeaponTip => "weapontip",
         CameraFollowAnchor.WeaponDownBlade => "weapondown",
         CameraFollowAnchor.WeaponLowHero => "weaponlow",
-        CameraFollowAnchor.WeaponHip => "weaponhip",
+        CameraFollowAnchor.WeaponHip => "weapontip",
+        CameraFollowAnchor.WeaponLocked => "weaponlocked",
         _ => "head"
     };
 
@@ -11738,7 +11739,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         "weapontip" => CameraFollowAnchor.WeaponTip,
         "weapondown" => CameraFollowAnchor.WeaponDownBlade,
         "weaponlow" => CameraFollowAnchor.WeaponLowHero,
-        "weaponhip" => CameraFollowAnchor.WeaponHip,
+        "weaponhip" => CameraFollowAnchor.WeaponTip,
+        "weaponlocked" => CameraFollowAnchor.WeaponLocked,
         _ => CameraFollowAnchor.Head
     };
 
@@ -11748,7 +11750,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         CameraFollowAnchor.WeaponTip => 2,
         CameraFollowAnchor.WeaponDownBlade => 3,
         CameraFollowAnchor.WeaponLowHero => 4,
-        CameraFollowAnchor.WeaponHip => 5,
+        CameraFollowAnchor.WeaponHip => 2,
+        CameraFollowAnchor.WeaponLocked => 5,
         _ => 0
     };
 
@@ -14623,8 +14626,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         AddReplayElementDropDown(composer, small,
             Lang.Get("vsdirector:follow-anchor"),
             "followAnchor",
-            new[] { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponhip" },
-            new[] { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponhip" }
+            new[] { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponlocked" },
+            new[] { "head", "body", "weapontip", "weapondown", "weaponlow", "weaponlocked" }
                 .Select(code => Lang.Get("vsdirector:follow-anchor-" + code)).ToArray(),
             ReplayElementField("followAnchor", "head"), ref y);
         AddReplayElementSwitch(composer, small, Lang.Get("vsdirector:follow-clear-view"),

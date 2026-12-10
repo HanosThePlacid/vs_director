@@ -7438,11 +7438,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
         double z;
         double yawRadians;
         double pitchRadians;
+        double rollDegrees = 0d;
         if (CameraFollowAnchors.IsWeapon(rig.Anchor) && capi is not null
-            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch))
+            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll))
         {
             yawRadians = tipYaw * Math.PI / 180d;
             pitchRadians = tipPitch * Math.PI / 180d;
+            rollDegrees = tipRoll;
         }
         else if (rig.Anchor == CameraFollowAnchor.Head || CameraFollowAnchors.IsWeapon(rig.Anchor))
         {
@@ -7484,7 +7486,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             z,
             target.Pos.Dimension,
             yawRadians * degreesPerRadian,
-            pitchRadians * degreesPerRadian);
+            pitchRadians * degreesPerRadian,
+            rollDegrees);
         return true;
     }
 
