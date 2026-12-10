@@ -31,6 +31,9 @@ public sealed class DirectorServerConfig
     /// <summary>Recordings older than this are deleted; 0 keeps them forever.</summary>
     public int ServerRecordingRetentionDays { get; set; } = 14;
 
+    /// <summary>Butterflies are decoration only and cost a lot of recording space; off by default.</summary>
+    public bool ReplayCaptureButterflies { get; set; }
+
     /// <summary>Oldest recordings are deleted beyond this total size; 0 means no cap.</summary>
     public int ServerRecordingMaxTotalGb { get; set; } = 20;
 

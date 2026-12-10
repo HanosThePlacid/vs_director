@@ -1980,6 +1980,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         PendingReplaySave active = pendingSave!;
         try
         {
+            active.TrimTerrain();
             string path = active.Store.Save(active.Document, active.Compression);
             info = CompletePendingSave(active, path);
             return true;
@@ -2061,6 +2062,18 @@ internal sealed partial class DirectorReplayManager : IDisposable
             TaskScheduler.Default);
     }
 
+    private bool[] OpaqueBlockTable()
+    {
+        var blocks = capi.World.Blocks;
+        bool[] opaque = new bool[blocks.Count];
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            Block? block = blocks[i];
+            opaque[i] = block is not null && block.Id == i && block.AllSidesOpaque;
+        }
+        return opaque;
+    }
+
     private bool TryFreezeRecording(out string error)
     {
         error = string.Empty;
@@ -2092,7 +2105,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
                         active,
                         activeStore,
                         config.ReplayCompression,
-                        wasPaused);
+                        wasPaused,
+                        config.ReplayTrimHiddenTerrain ? OpaqueBlockTable() : null);
                     ClearRecordingState();
                 }
             }
@@ -6203,7 +6217,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         if (entity is null
             || entity.EntityId < 0
-            || (!config.ReplayIncludeNonCreatures && !entity.IsCreature && entity is not EntityPlayer))
+            || (!config.ReplayIncludeNonCreatures && !entity.IsCreature && entity is not EntityPlayer)
+            || (!config.ReplayCaptureButterflies && DirectorReplayMath.IsButterfly(entity.Code?.Path)))
         {
             return false;
         }
@@ -11169,6 +11184,44 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private static bool UsesDeterministicParticleTimeline(Playback active)
         => active.Document.ParticleCaptureVersion >= DirectorReplayDocument.CurrentParticleCaptureVersion;
 
+    private const double CreatureSampleSpacing = 0.1d;
+
+    private static bool ThinCreatureSample(DirectorReplayActorTrack track, DirectorReplayActorSample sample)
+    {
+        if (track.PlayerUid.Length > 0 || sample.HasPlayerState || track.Samples.Count < 2)
+        {
+            return false;
+        }
+        DirectorReplayActorSample last = track.Samples[^1], before = track.Samples[^2];
+        if (last.TimeSeconds - before.TimeSeconds >= CreatureSampleSpacing - TimeEpsilon
+            || sample.TimeSeconds - last.TimeSeconds > CreatureSampleSpacing)
+        {
+            return false;
+        }
+        // Keep the moment an animation starts or stops, and any visible state change.
+        return SameAnimationSet(last, sample) && SameAnimationSet(before, last)
+            && last.OnGround == sample.OnGround
+            && ItemDataEquals(last.RightHandItem, sample.RightHandItem)
+            && ItemDataEquals(last.LeftHandItem, sample.LeftHandItem);
+    }
+
+    private static bool SameAnimationSet(DirectorReplayActorSample a, DirectorReplayActorSample b)
+    {
+        if (a.AnimationStates.Count != b.AnimationStates.Count || a.Animations.Count != b.Animations.Count)
+        {
+            return false;
+        }
+        for (int i = 0; i < a.AnimationStates.Count; i++)
+        {
+            if (!string.Equals(a.AnimationStates[i]?.Code, b.AnimationStates[i]?.Code, StringComparison.Ordinal)
+                || a.AnimationStates[i]?.Iterations != b.AnimationStates[i]?.Iterations)
+            {
+                return false;
+            }
+        }
+        return a.Animations.SequenceEqual(b.Animations, StringComparer.Ordinal);
+    }
+
     private static void AddOrReplaceSample(
         DirectorReplayActorTrack track,
         DirectorReplayActorSample sample)
@@ -11189,6 +11242,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (track.Samples.Count > 0
             && Math.Abs(track.Samples[^1].TimeSeconds - sample.TimeSeconds) <= TimeEpsilon)
         {
+            track.Samples[^1] = sample;
+        }
+        else if (ThinCreatureSample(track, sample))
+        {
+            // Mobs and items keep about ten samples a second: the newest sample slides
+            // forward until it is a tenth of a second past the one before. Playback blends
+            // positions and animation frames between samples, so this does not show.
             track.Samples[^1] = sample;
         }
         else
@@ -11855,14 +11915,32 @@ internal sealed partial class DirectorReplayManager : IDisposable
             DirectorReplayDocument document,
             DirectorReplayStore store,
             DirectorReplayCompressionProfile compression,
-            bool wasPaused)
+            bool wasPaused,
+            bool[]? trimOpaque = null)
         {
             Document = document;
             Store = store;
             Compression = compression;
             WasPaused = wasPaused;
+            this.trimOpaque = trimOpaque;
             Operation = new DirectorRetryableAsyncSave<string>(
-                () => Store.SaveAsync(Document, Compression));
+                async () =>
+                {
+                    await Task.Run(TrimTerrain).ConfigureAwait(false);
+                    return await Store.SaveAsync(Document, Compression).ConfigureAwait(false);
+                });
+        }
+
+        private bool[]? trimOpaque;
+
+        /// <summary>Runs the optional hidden-terrain trim once, before the first save attempt.</summary>
+        public void TrimTerrain()
+        {
+            bool[]? opaque = Interlocked.Exchange(ref trimOpaque, null);
+            if (opaque is not null)
+            {
+                DirectorReplayTerrainTrim.Trim(Document.WorldSnapshot, Document.BlockEvents, opaque);
+            }
         }
 
         public DirectorReplayDocument Document { get; }

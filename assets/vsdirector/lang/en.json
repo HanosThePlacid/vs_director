@@ -725,6 +725,8 @@
   "terrain-capture-viewdistance": "Everything in view distance (server limit)",
   "settings-snapshot-radius": "World snapshot radius (chunks; first capture, and the area in radius mode)",
   "settings-particles": "Capture particle events",
+  "settings-trim-terrain": "Trim hidden terrain when saving (smaller files; buried ore and caves you never saw become plain rock)",
+  "settings-butterflies": "Capture butterflies (decoration only, large share of replay size)",
   "settings-sounds": "Capture in-game sound events",
   "settings-voice-replay": "Capture voice-mod audio",
   "settings-noncreatures": "Capture items and other non-creature entities",

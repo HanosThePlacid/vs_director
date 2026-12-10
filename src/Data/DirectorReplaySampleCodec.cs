@@ -84,7 +84,7 @@ internal static class DirectorReplaySampleCodec
     internal static DirectorReplayActorSample[] Read(Stream stream, double[] times)
     {
         int first = stream.ReadByte();
-        if (first == DirectorReplayBinaryPageCodec.Magic) return DirectorReplayBinaryPageCodec.Read<DirectorReplayActorSample>(stream, times);
+        if (DirectorReplayBinaryPageCodec.IsMagic(first)) return DirectorReplayBinaryPageCodec.Read<DirectorReplayActorSample>(stream, times, first);
         if (first < 0) throw new InvalidDataException("Empty replay sample page.");
         using var json = JsonDocument.Parse(new PrefixedStream((byte)first, stream));
         if (json.RootElement.GetArrayLength() != times.Length || times.Length == 0)

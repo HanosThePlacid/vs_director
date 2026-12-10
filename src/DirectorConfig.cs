@@ -186,6 +186,12 @@ public sealed class DirectorConfig
 
     public bool ReplayCaptureParticles { get; set; } = true;
 
+    /// <summary>Butterflies are decoration with no gameplay, yet a big share of recorded movement.</summary>
+    public bool ReplayCaptureButterflies { get; set; }
+
+    /// <summary>Replace terrain nobody can see (buried in solid ground) with plain rock when saving. Smaller files; a free camera underground sees plain rock.</summary>
+    public bool ReplayTrimHiddenTerrain { get; set; }
+
     public bool ReplayCaptureSounds { get; set; } = true;
 
     public bool ReplayCaptureVoiceModAudio { get; set; } = true;
@@ -376,6 +382,8 @@ public sealed class DirectorConfig
         ReplayTheaterTeleport = source.ReplayTheaterTeleport;
         ReplayVoiceCaptureRadiusChunks = source.ReplayVoiceCaptureRadiusChunks;
         ReplayCaptureParticles = source.ReplayCaptureParticles;
+        ReplayCaptureButterflies = source.ReplayCaptureButterflies;
+        ReplayTrimHiddenTerrain = source.ReplayTrimHiddenTerrain;
         ReplayCaptureSounds = source.ReplayCaptureSounds;
         ReplayCaptureVoiceModAudio = source.ReplayCaptureVoiceModAudio;
         ReplayCaptureAegisVoice = source.ReplayCaptureAegisVoice;

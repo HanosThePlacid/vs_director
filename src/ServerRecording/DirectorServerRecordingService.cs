@@ -256,6 +256,12 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
                         return TextCommandResult.Success(string.Join("\n", list.Take(20).Select((item, i) =>
                             $"{i + 1}. {item.Manifest.StartedUtc.ToLocalTime():yyyy-MM-dd HH:mm} {Duration(item.Manifest.DurationSeconds)}, "
                             + $"{item.Manifest.Players.Count} players, {item.Manifest.Bytes / (1024 * 1024)} MB, {item.Manifest.Status}")));
+                    case "butterflies":
+                    {
+                        string value = (args[1] as string ?? string.Empty).Trim().ToLowerInvariant();
+                        if (value is "on" or "off") { config.ReplayCaptureButterflies = value == "on"; SaveConfig(); }
+                        return TextCommandResult.Success("Butterflies are " + (config.ReplayCaptureButterflies ? "recorded." : "not recorded."));
+                    }
                     case "prune":
                         int deleted = Prune();
                         return TextCommandResult.Success($"Deleted {deleted} old recording(s).");
@@ -457,7 +463,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
             RecordEntity(entity, now, seen, player);
             QueueChunksAround(entity);
             if (seen.Count >= config.ServerRecordingMaxEntities) continue;
-            foreach (Entity near in sapi.World.GetEntitiesAround(entity.ServerPos.XYZ, radius, radius, e => e is not EntityPlayer))
+            foreach (Entity near in sapi.World.GetEntitiesAround(entity.ServerPos.XYZ, radius, radius, e => e is not EntityPlayer && (config.ReplayCaptureButterflies || !DirectorReplayMath.IsButterfly(e.Code?.Path))))
             {
                 if (seen.Count >= config.ServerRecordingMaxEntities) break;
                 if (!seen.Contains(near.EntityId)) RecordEntity(near, now, seen, null);

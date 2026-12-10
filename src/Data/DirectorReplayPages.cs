@@ -318,7 +318,7 @@ public sealed class DirectorReplayPages
     private static T[] ReadPage<T>(Stream stream)
     {
         int first = stream.ReadByte();
-        if (first == DirectorReplayBinaryPageCodec.Magic) return DirectorReplayBinaryPageCodec.Read<T>(stream, null);
+        if (DirectorReplayBinaryPageCodec.IsMagic(first)) return DirectorReplayBinaryPageCodec.Read<T>(stream, null, first);
         if (first < 0) throw new InvalidDataException("Empty replay page.");
         using var rest = new MemoryStream();
         rest.WriteByte((byte)first);

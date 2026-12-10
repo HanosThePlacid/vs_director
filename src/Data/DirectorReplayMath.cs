@@ -8,6 +8,9 @@ public readonly record struct DirectorReplayActorPosition(
 
 public static class DirectorReplayMath
 {
+    /// <summary>Butterfly entity codes (vanilla butterfly-* and modded variants).</summary>
+    public static bool IsButterfly(string? code) => code is not null && code.Contains("butterfly", StringComparison.OrdinalIgnoreCase);
+
     private const double TimeEpsilon = 0.000001d;
     private const int ChunkBlockCount = 32 * 32 * 32;
 
