@@ -200,6 +200,8 @@ internal static class DirectorHeldItemTip
             if (shot == CameraFollowAnchor.WeaponLockedTop) flat = measuredTop;
             measuredLength = tip.DistanceTo(grip);
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
+            // Long guns: a little higher, over the barrel.
+            if (ok && measuredGun && !IsSidearm) y += 0.06d;
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
@@ -289,7 +291,7 @@ internal static class DirectorHeldItemTip
     private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
-    private static double PastTip => IsSidearm ? -0.25d : IsBlackguard || measuredGun ? 0.02d : 0.35d;
+    private static double PastTip => IsSidearm ? -0.12d : IsBlackguard || measuredGun ? 0.02d : 0.35d;
 
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;
