@@ -64,6 +64,14 @@ internal sealed partial class DirectorWorkspaceHud
             k.FollowMotionMode = CameraFollowMotionMode.Immediate;
             k.FollowFov = 80f;
         });
+        Follow("follow-weapon-tip", "Follow: weapon tip",
+            "8 s riding the tip of the player's held item (spear, sword, modded gun), looking back down the shaft; falls back to the eyes when the hand is empty.", k =>
+        {
+            k.FollowViewMode = CameraFollowViewMode.FirstPerson;
+            k.FollowAnchor = CameraFollowAnchor.WeaponTip;
+            k.FollowMotionMode = CameraFollowMotionMode.Immediate;
+            k.FollowFov = 75f;
+        });
         Follow("follow-front", "Follow: face-on", "8 s in front of the player looking back.", k =>
         {
             k.FollowDistance = 3d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 180d;

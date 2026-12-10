@@ -1612,7 +1612,13 @@ internal sealed class DirectorCameraController : IDisposable
         double z;
         double yawRadians;
         double pitchRadians;
-        if (rig.Anchor == CameraFollowAnchor.Head)
+        if (rig.Anchor == CameraFollowAnchor.WeaponTip
+            && DirectorHeldItemTip.TryResolve(capi, target, 0.12d, out x, out y, out z, out double tipYaw, out double tipPitch))
+        {
+            yawRadians = tipYaw * RadiansPerDegree;
+            pitchRadians = tipPitch * RadiansPerDegree;
+        }
+        else if (rig.Anchor is CameraFollowAnchor.Head or CameraFollowAnchor.WeaponTip)
         {
             if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out x, out y, out z))
             {

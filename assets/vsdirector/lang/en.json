@@ -605,6 +605,7 @@
   "follow-anchor": "Lock point",
   "follow-anchor-head": "Head",
   "follow-anchor-body": "Body",
+  "follow-anchor-weapontip": "Weapon tip",
   "follow-clear-view": "Open Clear View",
   "follow-clear-view-unavailable": "VS Director: Clear View is not installed; this follow camera cannot be started.",
   "follow-offset-x": "Right offset",

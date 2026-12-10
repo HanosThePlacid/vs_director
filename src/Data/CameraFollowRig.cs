@@ -22,7 +22,9 @@ public enum CameraFollowMotionMode
 public enum CameraFollowAnchor
 {
     Head,
-    Body
+    Body,
+    /// <summary>Tip of the right-hand item (spear, sword, gun), looking back down it.</summary>
+    WeaponTip
 }
 
 /// <summary>

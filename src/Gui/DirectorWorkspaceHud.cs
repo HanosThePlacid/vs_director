@@ -7221,8 +7221,9 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             Lang.Get("vsdirector:follow-motion-smooth"),
             Lang.Get("vsdirector:follow-motion-delayed")
         };
-        string[] anchorCodes = { "head", "body" };
-        string[] anchorNames = { Lang.Get("vsdirector:follow-anchor-head"), Lang.Get("vsdirector:follow-anchor-body") };
+        string[] anchorCodes = { "head", "body", "weapontip" };
+        string[] anchorNames = { Lang.Get("vsdirector:follow-anchor-head"), Lang.Get("vsdirector:follow-anchor-body"),
+            Lang.Get("vsdirector:follow-anchor-weapontip") };
         double panelWidth = layout.Panel("inspector").Width;
         double labelWidth = Math.Clamp(panelWidth * 0.32d, 90d, 150d);
         double inputX = 16d + labelWidth;
@@ -7269,7 +7270,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         composer
             .AddStaticText(Lang.Get("vsdirector:follow-anchor"), small,
                 ElementBounds.Fixed(10, y + 6, labelWidth, 22))
-            .AddDropDown(anchorCodes, anchorNames, rig.Anchor == CameraFollowAnchor.Body ? 1 : 0,
+            .AddDropDown(anchorCodes, anchorNames, AnchorIndex(rig.Anchor),
                 OnFollowAnchorChanged,
                 ElementBounds.Fixed(inputX, y, inputWidth, 28), "followAnchor");
         y += 36;
@@ -11722,11 +11723,32 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         }
     }
 
+    private static string AnchorCode(CameraFollowAnchor anchor) => anchor switch
+    {
+        CameraFollowAnchor.Body => "body",
+        CameraFollowAnchor.WeaponTip => "weapontip",
+        _ => "head"
+    };
+
+    private static CameraFollowAnchor AnchorFromCode(string? code) => code switch
+    {
+        "body" => CameraFollowAnchor.Body,
+        "weapontip" => CameraFollowAnchor.WeaponTip,
+        _ => CameraFollowAnchor.Head
+    };
+
+    private static int AnchorIndex(CameraFollowAnchor anchor) => anchor switch
+    {
+        CameraFollowAnchor.Body => 1,
+        CameraFollowAnchor.WeaponTip => 2,
+        _ => 0
+    };
+
     private void OnFollowAnchorChanged(string value, bool selected)
     {
         if (!suppressFollowPreview && selected && followEdit is not null)
         {
-            followEdit.Anchor = value == "body" ? CameraFollowAnchor.Body : CameraFollowAnchor.Head;
+            followEdit.Anchor = AnchorFromCode(value);
             owner.TryPreviewFollowRig(followEdit);
             QueueAutoSave(AutoSaveTarget.Follow);
         }
@@ -12859,9 +12881,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
                 CameraFollowMotionMode.Delayed => "vsdirector:follow-motion-delayed",
                 _ => "vsdirector:follow-motion-smooth"
             }),
-            Lang.Get(rig.Anchor == CameraFollowAnchor.Body
-                ? "vsdirector:follow-anchor-body"
-                : "vsdirector:follow-anchor-head"),
+            Lang.Get("vsdirector:follow-anchor-" + AnchorCode(rig.Anchor)),
             rig.QuickSlot is int slot && QuickSlots.IsValid(slot)
                 ? owner.QuickSlotHotkeyLabel(slot)
                 : Lang.Get("vsdirector:no-slot"));
@@ -14595,11 +14615,12 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         AddReplayElementDropDown(composer, small,
             Lang.Get("vsdirector:follow-anchor"),
             "followAnchor",
-            new[] { "head", "body" },
+            new[] { "head", "body", "weapontip" },
             new[]
             {
                 Lang.Get("vsdirector:follow-anchor-head"),
-                Lang.Get("vsdirector:follow-anchor-body")
+                Lang.Get("vsdirector:follow-anchor-body"),
+                Lang.Get("vsdirector:follow-anchor-weapontip")
             },
             ReplayElementField("followAnchor", "head"), ref y);
         AddReplayElementSwitch(composer, small, Lang.Get("vsdirector:follow-clear-view"),
@@ -14715,8 +14736,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             CameraFollowMotionMode.Delayed => "delayed",
             _ => "smooth"
         };
-        replayElementFieldValues["followAnchor"] = keyframe.FollowAnchor
-            == CameraFollowAnchor.Body ? "body" : "head";
+        replayElementFieldValues["followAnchor"] = AnchorCode(keyframe.FollowAnchor);
         replayElementFieldValues["followClearView"] = keyframe.FollowOpenClearView ? "true" : "false";
         Number("followOffsetX", keyframe.FollowOffsetX);
         Number("followOffsetY", keyframe.FollowOffsetY);
@@ -15060,9 +15080,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             "delayed" => CameraFollowMotionMode.Delayed,
             _ => CameraFollowMotionMode.Smooth
         };
-        keyframe.FollowAnchor = ReplayElementField("followAnchor", "head") == "body"
-            ? CameraFollowAnchor.Body
-            : CameraFollowAnchor.Head;
+        keyframe.FollowAnchor = AnchorFromCode(ReplayElementField("followAnchor", "head"));
         keyframe.FollowOpenClearView = ReplayElementField("followClearView") == "true";
         keyframe.FollowOffsetX = offsetX;
         keyframe.FollowOffsetY = offsetY;
