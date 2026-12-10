@@ -2537,6 +2537,8 @@
   "replay-preset-no-death": "VS Director: nobody dies or goes down after the playhead.",
   "replay-preset-no-highlights": "VS Director: found no deaths, fights, speech or building bursts.",
   "replay-preset-no-building": "VS Director: no block edits in the next 10 minutes.",
+  "replay-preset-no-build-site": "VS Director: this recording has no building site or place players stayed.",
+  "replay-preset-no-chase": "VS Director: no creature runs at or from a player after the playhead.",
   "replay-preset-nothing-boring": "VS Director: no long quiet stretches found, nothing to speed up.",
   "replay-preset-highlights-added": "VS Director: highlight markers added:",
   "replay-preset-boss-subtitle": "approaches",

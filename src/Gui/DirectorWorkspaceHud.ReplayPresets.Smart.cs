@@ -25,6 +25,7 @@ internal sealed partial class DirectorWorkspaceHud
 
     private static void AddSmartPresets(PresetAdder add)
     {
+        AddWorldSmartPresets(add);
         add("smart-speaker-cam", PresetSmartGroup, "Smart: speaker cam",
             "Reads recorded voice chat for the next 3 minutes and cuts to a face-on close-up of whoever is talking.",
             c =>
