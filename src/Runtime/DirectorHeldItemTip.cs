@@ -203,6 +203,7 @@ internal static class DirectorHeldItemTip
             // Long guns: a little higher, over the barrel.
             if (ok && measuredGun && !IsSidearm) y += 0.06d;
             if (ok && IsSidearm) y -= 0.01d;
+            if (ok && IsSidearm && shot == CameraFollowAnchor.WeaponLockedTop) pitchDegrees += 3d;
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
