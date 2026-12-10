@@ -310,7 +310,9 @@ internal static class DirectorHeldItemTip
         double wx = cx * sign, wy = cy * sign, wz = cz * sign;
         double wd = wx * dx + wy * dy + wz * dz;
         wx -= dx * wd; wy -= dy * wd; wz -= dz * wd;
-        rollDegrees = RollSign * Math.Atan2(wx * rx + wz * rz, wx * upX + wy * upY + wz * upZ) * GameMath.RAD2DEG;
+        // The game's camera roll is not a turn about the view axis: any large roll swung the whole
+        // view off the weapon (pre.4, pre.7, pre.9 all showed sky). Keep the horizon level instead.
+        rollDegrees = 0d * RollSign * Math.Atan2(wx * rx + wz * rz, wx * upX + wy * upY + wz * upZ) * GameMath.RAD2DEG;
         return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(rollDegrees);
     }
 
