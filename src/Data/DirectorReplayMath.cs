@@ -1614,7 +1614,8 @@ public static class DirectorReplayMath
         destination.StateCode = amount < 0.5d ? left.StateCode : right.StateCode;
         destination.Progress = LerpAnimationProgress(left, right, amount);
         destination.RecordedFrame = left.RecordedFrame is float lf && right.RecordedFrame is float rf
-            ? left.Iterations == right.Iterations ? (float)Lerp(lf, rf, amount) : amount < 0.5 ? lf : rf
+            // A frame that goes backwards is a restart (a repeated attack): switch, never play it in reverse.
+            ? left.Iterations == right.Iterations && rf >= lf ? (float)Lerp(lf, rf, amount) : amount < 0.5 ? lf : rf
             : null;
         destination.AnimationSpeed = (float)Lerp(left.AnimationSpeed, right.AnimationSpeed, amount);
         destination.EasingFactor = (float)Lerp(left.EasingFactor, right.EasingFactor, amount);

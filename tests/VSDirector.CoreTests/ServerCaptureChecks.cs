@@ -96,7 +96,7 @@ internal static class ServerCaptureChecks
             && replay.AnimationStates[1].Code == "idle" && replay.AnimationStates[1].AnimationSpeed == 1f,
             "AI-task animations replay with their shape name, code and speed");
 
-        var starts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var starts = new Dictionary<string, (double Time, int Start)>(StringComparer.OrdinalIgnoreCase);
         var first = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 10, EntityId = 2,
             Animations = ["die|die|1.25"] }, 0d, player: false, animationStarts: starts);
         var later = DirectorServerCaptureSlice.ToReplaySample(new DirectorServerCaptureSample { TimeSeconds = 11, EntityId = 2,

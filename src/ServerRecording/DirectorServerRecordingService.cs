@@ -112,6 +112,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
     internal static void Patch(Harmony harmony, ILogger logger)
     {
         patchHarmony = harmony;
+        PatchAnimations(harmony, logger);
         try
         {
             var many = AccessTools.Method(typeof(ServerMain), "SendSetBlocksPacket", [typeof(List<BlockPos>), typeof(int)]);
@@ -158,9 +159,10 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
             AnimationMetaData? meta = pair.Value;
             string code = meta?.Code ?? pair.Key;
             float speed = meta?.AnimationSpeed ?? 1f;
-            codes[i++] = string.Equals(code, pair.Key, StringComparison.OrdinalIgnoreCase) && speed == 1f
+            int starts = AnimationStartCount(entity.EntityId, pair.Key);
+            codes[i++] = string.Equals(code, pair.Key, StringComparison.OrdinalIgnoreCase) && speed == 1f && starts <= 1
                 ? pair.Key
-                : DirectorServerCaptureAnimation.Encode(pair.Key, code, speed);
+                : DirectorServerCaptureAnimation.Encode(pair.Key, code, speed, starts <= 1 ? 0 : starts);
         }
         Array.Sort(codes, StringComparer.Ordinal);
         return codes;
@@ -474,6 +476,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
         {
             recorder!.AddGone(new DirectorServerCaptureGone { EntityId = id, TimeSeconds = now });
             tracked.Remove(id);
+            foreach (var key in animationStartCounts.Keys.Where(key => key.Entity == id).ToList()) animationStartCounts.TryRemove(key, out _);
         }
     }
 

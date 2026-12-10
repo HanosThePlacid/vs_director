@@ -7,14 +7,24 @@ namespace VSDirector.Data;
 
 /// <summary>
 /// Server recordings store each active animation as its shape animation name, or as
-/// "animation|code|speed" when the meta code or speed differ from the defaults.
+/// "animation|code|speed[|start]" when the meta code or speed differ from the defaults or the
+/// animation has been (re)started more than once. The start count lets a slice restart an attack
+/// that a mod replays faster than the server samples (it never leaves the active list).
 /// </summary>
 public static class DirectorServerCaptureAnimation
 {
-    public static string Encode(string animation, string code, float speed)
-        => string.Concat(animation, "|", code, "|", speed.ToString("R", CultureInfo.InvariantCulture));
+    public static string Encode(string animation, string code, float speed, int start = 0)
+        => start > 0
+            ? string.Concat(animation, "|", code, "|", speed.ToString("R", CultureInfo.InvariantCulture), "|", start.ToString(CultureInfo.InvariantCulture))
+            : string.Concat(animation, "|", code, "|", speed.ToString("R", CultureInfo.InvariantCulture));
 
     public static (string Animation, string Code, float Speed) Decode(string value)
+    {
+        var (animation, code, speed, _) = DecodeWithStart(value);
+        return (animation, code, speed);
+    }
+
+    public static (string Animation, string Code, float Speed, int Start) DecodeWithStart(string value)
     {
         string[] parts = (value ?? string.Empty).Split('|');
         string animation = parts[0];
@@ -24,7 +34,8 @@ public static class DirectorServerCaptureAnimation
             && float.IsFinite(parsed) && parsed > 0f
                 ? parsed
                 : 1f;
-        return (animation, code, speed);
+        int start = parts.Length > 3 && int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : 0;
+        return (animation, code, speed, start);
     }
 
     /// <summary>The game's animator advances 30 frames per second times the animation speed.</summary>
@@ -33,19 +44,20 @@ public static class DirectorServerCaptureAnimation
     /// <param name="starts">Per-actor start times by animation name, carried across samples so each
     /// state gets the frame it had reached; playback otherwise pins every animation at frame 0.</param>
     public static List<DirectorReplayAnimationSample> ToStates(IEnumerable<string> values, double time = 0d,
-        Dictionary<string, double>? starts = null)
+        Dictionary<string, (double Time, int Start)>? starts = null)
     {
         var states = new List<DirectorReplayAnimationSample>();
         var present = starts is null ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string value in values)
         {
-            var (animation, code, speed) = Decode(value);
+            var (animation, code, speed, serial) = DecodeWithStart(value);
             if (animation.Length == 0) continue;
             float? frame = null;
             if (starts is not null)
             {
                 present!.Add(animation);
-                if (!starts.TryGetValue(animation, out double start)) starts[animation] = start = time;
+                if (!starts.TryGetValue(animation, out var known) || known.Start != serial) starts[animation] = known = (time, serial);
+                double start = known.Time;
                 frame = (float)Math.Max(0d, time - start) * FramesPerSecond * speed;
             }
             states.Add(new DirectorReplayAnimationSample

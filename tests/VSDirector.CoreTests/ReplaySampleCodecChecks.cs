@@ -54,6 +54,11 @@ internal static class ReplaySampleCodecChecks
         Expect(back[2].AnimationStates[0].ElementWeights["Head"] == 0.25f, "decoded animations do not share mutable state");
 
         TrimChecks();
+        var starts = new Dictionary<string, (double Time, int Start)>(StringComparer.OrdinalIgnoreCase);
+        DirectorServerCaptureAnimation.ToStates(["swing"], 1d, starts);
+        float held = DirectorServerCaptureAnimation.ToStates(["swing"], 3d, starts)[0].RecordedFrame!.Value;
+        float restarted = DirectorServerCaptureAnimation.ToStates([DirectorServerCaptureAnimation.Encode("swing", "swing", 1f, 2)], 3.5d, starts)[0].RecordedFrame!.Value;
+        Expect(held == 60f && restarted == 0f, "a repeated attack restarts its animation in server slices");
         Expect(DirectorSafeFileName.Clean("Server 2026-12-10 19:05 Bob|x?.vsdreplay") == "Server 2026-12-10 19-05 Bob-x-.vsdreplay", "slice names from Linux servers are valid on Windows");
 
         json.Position = 0;

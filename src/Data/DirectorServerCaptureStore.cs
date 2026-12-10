@@ -448,7 +448,7 @@ public static class DirectorServerCaptureSlice
                 InitialState = state
             };
             double lastHurt = double.NegativeInfinity;
-            var animationStarts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var animationStarts = new Dictionary<string, (double Time, int Start)>(StringComparer.OrdinalIgnoreCase);
             foreach (var sample in samples)
             {
                 if ((sample.Flags & DirectorServerCaptureSampleFlags.Hurt) != 0) lastHurt = sample.TimeSeconds;
@@ -720,7 +720,7 @@ public static class DirectorServerCaptureSlice
     }
 
     internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player,
-        double secondsSinceHurt = double.PositiveInfinity, Dictionary<string, double>? animationStarts = null)
+        double secondsSinceHurt = double.PositiveInfinity, Dictionary<string, (double Time, int Start)>? animationStarts = null)
     {
         var sample = new DirectorReplayActorSample
         {
