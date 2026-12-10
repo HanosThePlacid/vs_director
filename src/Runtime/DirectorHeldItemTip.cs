@@ -109,8 +109,8 @@ internal static class DirectorHeldItemTip
                 if (alen < 1e-6) return false;
                 flat = new Vec3d(ax / alen, ay / alen, az / alen);
                 measuredItem = stack.Collectible?.Code?.Path ?? string.Empty;
-                // Spears read better from the other flat face.
-                if (stack.Collectible?.Code?.Path?.Contains("spear", StringComparison.OrdinalIgnoreCase) == true) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
+                // Spears and the blackguard sword read better from the other flat face.
+                if (measuredItem.Contains("spear", StringComparison.OrdinalIgnoreCase) || measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase)) flat = new Vec3d(-flat.X, -flat.Y, -flat.Z);
             }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
@@ -258,13 +258,15 @@ internal static class DirectorHeldItemTip
     }
 
     /// <summary>How far off the blade's flat side the locked camera sits, so it sees the flat, not the edge.</summary>
-    private const double FlatOffset = 0.4d;
+    private static double FlatOffset => IsBlackguard ? 0.15d : 0.4d;
+
+    private static bool IsBlackguard => measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Item code path of the last measured weapon (render thread only).</summary>
     private static string measuredItem = string.Empty;
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
-    private static double PastTip => measuredItem.Contains("blackguard", StringComparison.OrdinalIgnoreCase) ? 0.15d : 0.35d;
+    private static double PastTip => IsBlackguard ? 0.02d : 0.35d;
 
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;
