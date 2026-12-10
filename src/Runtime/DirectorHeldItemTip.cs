@@ -99,6 +99,7 @@ internal static class DirectorHeldItemTip
     }
 
     private static readonly Dictionary<long, Steady> steady = new();
+    private static long lastLockedLogMs;
     private const double SteadySeconds = 0.35d;
     /// <summary>How far the face sits from the frame centre (towards a third), in degrees of yaw.</summary>
     private const double ThirdsYawDegrees = 11d;
@@ -116,7 +117,18 @@ internal static class DirectorHeldItemTip
         x = y = z = yawDegrees = pitchDegrees = rollDegrees = 0d;
         if (!TryMeasure(capi, target, out Vec3d grip, out Vec3d tip, out Vec3d flat)) return false;
         if (shot == CameraFollowAnchor.WeaponHip) shot = CameraFollowAnchor.WeaponTip;
-        if (shot == CameraFollowAnchor.WeaponLocked) return Locked(grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
+        if (shot == CameraFollowAnchor.WeaponLocked)
+        {
+            bool ok = Locked(grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
+            long logNow = capi.ElapsedMilliseconds;
+            if (logNow - lastLockedLogMs > 500)
+            {
+                lastLockedLogMs = logNow;
+                capi.Logger.Notification(System.FormattableString.Invariant(
+                    $"VS Director weapon-lock: entity {target.Pos.X:0.00},{target.Pos.Y:0.00},{target.Pos.Z:0.00} grip {grip.X:0.00},{grip.Y:0.00},{grip.Z:0.00} tip {tip.X:0.00},{tip.Y:0.00},{tip.Z:0.00} flat {flat.X:0.00},{flat.Y:0.00},{flat.Z:0.00} cam {x:0.00},{y:0.00},{z:0.00} yaw {yawDegrees:0.0} pitch {pitchDegrees:0.0} roll {rollDegrees:0.0} camPos {capi.World.Player.Entity.CameraPos.X:0.00},{capi.World.Player.Entity.CameraPos.Y:0.00},{capi.World.Player.Entity.CameraPos.Z:0.00} ok {ok}"));
+            }
+            return ok;
+        }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
 
         // Body frame: yaw only, so walking and turning carry the camera without lag.
