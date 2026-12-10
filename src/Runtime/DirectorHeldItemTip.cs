@@ -64,6 +64,34 @@ internal static class DirectorHeldItemTip
                 if (d > bestDistance) { bestDistance = d; tx = wx; ty = wy; tz = wz; }
             }
             if (bestDistance < 0.01f) return false;
+            // Curved blades and axe heads put the farthest corner off the weapon's line. Take the
+            // item's own axis that points most towards it, and the end as the farthest point along it.
+            {
+                double fdx = tx - hand[0], fdy = ty - hand[1], fdz = tz - hand[2];
+                double bestDot = 0d; double lx = 0, ly = 0, lz = 0;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
+                    double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
+                    if (alen < 1e-6) continue;
+                    ax /= alen; ay /= alen; az /= alen;
+                    double dot = ax * fdx + ay * fdy + az * fdz;
+                    if (Math.Abs(dot) > Math.Abs(bestDot)) { bestDot = dot; double sgn = Math.Sign(dot); lx = ax * sgn; ly = ay * sgn; lz = az * sgn; }
+                }
+                if (Math.Abs(bestDot) > 0.05d)
+                {
+                    double reachMax = 0d;
+                    for (int i = 0; i + 2 < vertices.Length; i += 3)
+                    {
+                        float vx = vertices[i], vy = vertices[i + 1], vz = vertices[i + 2];
+                        double wx = values[0] * vx + values[4] * vy + values[8] * vz + values[12] - hand[0];
+                        double wy = values[1] * vx + values[5] * vy + values[9] * vz + values[13] - hand[1];
+                        double wz = values[2] * vx + values[6] * vy + values[10] * vz + values[14] - hand[2];
+                        reachMax = Math.Max(reachMax, wx * lx + wy * ly + wz * lz);
+                    }
+                    tx = (float)(hand[0] + lx * reachMax); ty = (float)(hand[1] + ly * reachMax); tz = (float)(hand[2] + lz * reachMax);
+                }
+            }
 
             // ModelMat was just rebuilt relative to the current camera position.
             Vec3d camera = capi.World.Player.Entity.CameraPos;
