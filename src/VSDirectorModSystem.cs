@@ -1561,6 +1561,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 exception.Message);
         }
         config = LoadConfig(api);
+        DirectorHeldItemTip.Config = config;
         vsmc2FileWatcher = new DirectorVsmc2FileWatcher(OnVsmc2FileChanged);
         presetStore = new DirectorPresetStore(api);
         actionStore = new DirectorActionStore(api);

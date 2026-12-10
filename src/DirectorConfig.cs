@@ -192,6 +192,24 @@ public sealed class DirectorConfig
     /// <summary>Replace terrain nobody can see (buried in solid ground) with plain rock when saving. Smaller files; a free camera underground sees plain rock.</summary>
     public bool ReplayTrimHiddenTerrain { get; set; }
 
+    // Locked weapon shots with Ricochet guns (blocks; tilt in degrees).
+    public double GunCameraLongPast { get; set; } = 0.15d;
+
+    public double GunCameraLongSide { get; set; } = 0.1d;
+
+    public double GunCameraLongHeight { get; set; } = 0.06d;
+
+    public double GunCameraSidearmPast { get; set; } = -0.12d;
+
+    public double GunCameraSidearmSide { get; set; } = 0.1d;
+
+    public double GunCameraSidearmHeight { get; set; } = -0.01d;
+
+    public double GunCameraSidearmTopTilt { get; set; } = 3.0d;
+
+    public double GunCameraFovShift { get; set; } = 0.002d;
+
+
     public bool ReplayCaptureSounds { get; set; } = true;
 
     public bool ReplayCaptureVoiceModAudio { get; set; } = true;
@@ -286,6 +304,14 @@ public sealed class DirectorConfig
             : 2d;
         ReplayMaxWorldEvents = Math.Clamp(ReplayMaxWorldEvents, 1000, 5000000);
         ReplayWorldOperationsPerFrame = Math.Clamp(ReplayWorldOperationsPerFrame, 4096, 262144);
+        GunCameraLongPast = double.IsFinite(GunCameraLongPast) ? Math.Clamp(GunCameraLongPast, -2d, 2d) : 0.15d;
+        GunCameraLongSide = double.IsFinite(GunCameraLongSide) ? Math.Clamp(GunCameraLongSide, -2d, 2d) : 0.1d;
+        GunCameraLongHeight = double.IsFinite(GunCameraLongHeight) ? Math.Clamp(GunCameraLongHeight, -2d, 2d) : 0.06d;
+        GunCameraSidearmPast = double.IsFinite(GunCameraSidearmPast) ? Math.Clamp(GunCameraSidearmPast, -2d, 2d) : -0.12d;
+        GunCameraSidearmSide = double.IsFinite(GunCameraSidearmSide) ? Math.Clamp(GunCameraSidearmSide, -2d, 2d) : 0.1d;
+        GunCameraSidearmHeight = double.IsFinite(GunCameraSidearmHeight) ? Math.Clamp(GunCameraSidearmHeight, -2d, 2d) : -0.01d;
+        GunCameraSidearmTopTilt = double.IsFinite(GunCameraSidearmTopTilt) ? Math.Clamp(GunCameraSidearmTopTilt, -45d, 45d) : 3.0d;
+        GunCameraFovShift = double.IsFinite(GunCameraFovShift) ? Math.Clamp(GunCameraFovShift, -2d, 2d) : 0.002d;
         ReplayFreeCameraSpeed = double.IsFinite(ReplayFreeCameraSpeed)
             ? Math.Clamp(ReplayFreeCameraSpeed, 0.1d, 256d)
             : 12d;
@@ -384,6 +410,14 @@ public sealed class DirectorConfig
         ReplayCaptureParticles = source.ReplayCaptureParticles;
         ReplayCaptureButterflies = source.ReplayCaptureButterflies;
         ReplayTrimHiddenTerrain = source.ReplayTrimHiddenTerrain;
+        GunCameraLongPast = source.GunCameraLongPast;
+        GunCameraLongSide = source.GunCameraLongSide;
+        GunCameraLongHeight = source.GunCameraLongHeight;
+        GunCameraSidearmPast = source.GunCameraSidearmPast;
+        GunCameraSidearmSide = source.GunCameraSidearmSide;
+        GunCameraSidearmHeight = source.GunCameraSidearmHeight;
+        GunCameraSidearmTopTilt = source.GunCameraSidearmTopTilt;
+        GunCameraFovShift = source.GunCameraFovShift;
         ReplayCaptureSounds = source.ReplayCaptureSounds;
         ReplayCaptureVoiceModAudio = source.ReplayCaptureVoiceModAudio;
         ReplayCaptureAegisVoice = source.ReplayCaptureAegisVoice;
