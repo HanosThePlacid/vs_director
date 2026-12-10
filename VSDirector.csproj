@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>VSDirectorFork</AssemblyName>
     <RootNamespace>VSDirector</RootNamespace>
-    <Version>1.5.4-pre.25</Version>
+    <Version>1.5.4-pre.26</Version>
     <!-- Merge VSImGui, its ImGui.NET bindings and the cimgui native libraries into the single
          VSDirectorFork.dll (tools/ImGuiMerge). false builds against a separate vsimgui mod. -->
     <MergeVSImGui Condition="'$(MergeVSImGui)' == ''">true</MergeVSImGui>
