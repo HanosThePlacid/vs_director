@@ -7440,7 +7440,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         double pitchRadians;
         double rollDegrees = 0d;
         if (CameraFollowAnchors.IsWeapon(rig.Anchor) && capi is not null
-            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll))
+            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll, rig.Fov))
         {
             yawRadians = tipYaw * Math.PI / 180d;
             pitchRadians = tipPitch * Math.PI / 180d;

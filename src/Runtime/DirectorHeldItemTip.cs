@@ -157,8 +157,9 @@ internal static class DirectorHeldItemTip
     /// fills the other side. Falls back (false) when the hand is empty.
     /// </summary>
     public static bool TryResolveShot(ICoreClientAPI capi, Entity target, CameraFollowAnchor shot,
-        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees)
+        out double x, out double y, out double z, out double yawDegrees, out double pitchDegrees, out double rollDegrees, float fov = 90f)
     {
+        shotFov = float.IsFinite(fov) && fov > 0 ? fov : 90f;
         if (!ResolveRaw(capi, target, shot, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees)) return false;
         // Never inside terrain: slide the camera back towards the hand until it is in open air.
         if (!TryMeasure(capi, target, out Vec3d grip, out _, out _)) return true;
@@ -287,13 +288,17 @@ internal static class DirectorHeldItemTip
     private static string measuredItem = string.Empty;
     private static bool measuredGun;
     private static double measuredLength;
+    private static float shotFov = 90f;
+
+    /// <summary>Guns, FOV 90 as the benchmark: narrow lenses step back, wide ones come in (0.002 per degree).</summary>
+    private static double GunFovShift => measuredGun ? (90d - shotFov) * 0.002d : 0d;
 
     /// <summary>Sidearms (short guns): the measured muzzle overshoots the drawn pistol by about 0.25.</summary>
     private static bool IsSidearm => measuredGun && measuredLength < 0.7d;
     private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
-    private static double PastTip => IsSidearm ? -0.12d : measuredGun ? 0.15d : IsBlackguard ? 0.02d : 0.35d;
+    private static double PastTip => IsSidearm ? -0.12d + GunFovShift : measuredGun ? 0.15d + GunFovShift : IsBlackguard ? 0.02d : 0.35d;
 
     /// <summary>Roll sign of the game camera; flip if the locked shot rolls the wrong way.</summary>
     private const double RollSign = 1d;

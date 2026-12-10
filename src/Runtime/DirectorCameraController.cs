@@ -1614,7 +1614,7 @@ internal sealed class DirectorCameraController : IDisposable
         double pitchRadians;
         double rollDegrees = 0d;
         if (CameraFollowAnchors.IsWeapon(rig.Anchor)
-            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll))
+            && DirectorHeldItemTip.TryResolveShot(capi, target, rig.Anchor, out x, out y, out z, out double tipYaw, out double tipPitch, out double tipRoll, rig.Fov))
         {
             yawRadians = tipYaw * RadiansPerDegree;
             pitchRadians = tipPitch * RadiansPerDegree;
