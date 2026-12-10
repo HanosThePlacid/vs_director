@@ -1,3 +1,4 @@
+using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
@@ -197,6 +198,13 @@ internal static class DirectorHeldItemTip
         if (shot is CameraFollowAnchor.WeaponLocked or CameraFollowAnchor.WeaponLockedTop)
         {
             if (shot == CameraFollowAnchor.WeaponLockedTop) flat = measuredTop;
+            if (measuredGun && capi.ElapsedMilliseconds - lastGunLogMs > 1000)
+            {
+                lastGunLogMs = capi.ElapsedMilliseconds;
+                Vec3d eye = target.Pos.XYZ.Add(target.LocalEyePos);
+                capi.Logger.Notification(System.FormattableString.Invariant(
+                    $"VS Director gun-lock {measuredItem}: grip-eye {grip.DistanceTo(eye):0.000} tip-grip {tip.DistanceTo(grip):0.000} grip {grip.X:0.000},{grip.Y:0.000},{grip.Z:0.000} tip {tip.X:0.000},{tip.Y:0.000},{tip.Z:0.000} eye {eye.X:0.000},{eye.Y:0.000},{eye.Z:0.000} anim {target.AnimManager?.ActiveAnimationsByAnimCode?.Keys.Aggregate(string.Empty, (a, b) => a + b + ' ')}"));
+            }
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
             return ok;
         }
@@ -280,6 +288,7 @@ internal static class DirectorHeldItemTip
     /// <summary>Item code path of the last measured weapon (render thread only).</summary>
     private static string measuredItem = string.Empty;
     private static bool measuredGun;
+    private static long lastGunLogMs;
     private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
