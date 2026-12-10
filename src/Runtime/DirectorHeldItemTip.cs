@@ -51,46 +51,40 @@ internal static class DirectorHeldItemTip
 
             // The grip is the attachment point itself.
             float[] hand = Transform(renderer.ModelMat, pose.AnimModelMatrix, (float)(point.PosX / 16d), (float)(point.PosY / 16d), (float)(point.PosZ / 16d));
-            float bestDistance = -1f;
-            float tx = 0f, ty = 0f, tz = 0f;
             float[] values = matrix.Values;
+            // Work in the item's own space, which is rigid with the weapon: the long axis of its
+            // bounding box is the handle/blade line, the end farthest from the hand is the tip, and the
+            // thinnest axis is the flat side. Nothing here can jump between frames as the weapon turns.
+            double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
             for (int i = 0; i + 2 < vertices.Length; i += 3)
             {
-                float vx = vertices[i], vy = vertices[i + 1], vz = vertices[i + 2];
-                float wx = values[0] * vx + values[4] * vy + values[8] * vz + values[12];
-                float wy = values[1] * vx + values[5] * vy + values[9] * vz + values[13];
-                float wz = values[2] * vx + values[6] * vy + values[10] * vz + values[14];
-                float d = (wx - hand[0]) * (wx - hand[0]) + (wy - hand[1]) * (wy - hand[1]) + (wz - hand[2]) * (wz - hand[2]);
-                if (d > bestDistance) { bestDistance = d; tx = wx; ty = wy; tz = wz; }
+                minX = Math.Min(minX, vertices[i]); maxX = Math.Max(maxX, vertices[i]);
+                minY = Math.Min(minY, vertices[i + 1]); maxY = Math.Max(maxY, vertices[i + 1]);
+                minZ = Math.Min(minZ, vertices[i + 2]); maxZ = Math.Max(maxZ, vertices[i + 2]);
             }
-            if (bestDistance < 0.01f) return false;
-            // Curved blades and axe heads put the farthest corner off the weapon's line. Take the
-            // item's own axis that points most towards it, and the end as the farthest point along it.
+            if (!TryToLocal(values, hand[0], hand[1], hand[2], out double hx, out double hy, out double hz)) return false;
+            double[] lo = [minX, minY, minZ], hi = [maxX, maxY, maxZ], h = [hx, hy, hz];
+            int longAxis = 0, thinAxis = 0;
+            for (int axis = 1; axis < 3; axis++)
             {
-                double fdx = tx - hand[0], fdy = ty - hand[1], fdz = tz - hand[2];
-                double bestDot = 0d; double lx = 0, ly = 0, lz = 0;
-                for (int axis = 0; axis < 3; axis++)
-                {
-                    double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
-                    double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
-                    if (alen < 1e-6) continue;
-                    ax /= alen; ay /= alen; az /= alen;
-                    double dot = ax * fdx + ay * fdy + az * fdz;
-                    if (Math.Abs(dot) > Math.Abs(bestDot)) { bestDot = dot; double sgn = Math.Sign(dot); lx = ax * sgn; ly = ay * sgn; lz = az * sgn; }
-                }
-                if (Math.Abs(bestDot) > 0.05d)
-                {
-                    double reachMax = 0d;
-                    for (int i = 0; i + 2 < vertices.Length; i += 3)
-                    {
-                        float vx = vertices[i], vy = vertices[i + 1], vz = vertices[i + 2];
-                        double wx = values[0] * vx + values[4] * vy + values[8] * vz + values[12] - hand[0];
-                        double wy = values[1] * vx + values[5] * vy + values[9] * vz + values[13] - hand[1];
-                        double wz = values[2] * vx + values[6] * vy + values[10] * vz + values[14] - hand[2];
-                        reachMax = Math.Max(reachMax, wx * lx + wy * ly + wz * lz);
-                    }
-                    tx = (float)(hand[0] + lx * reachMax); ty = (float)(hand[1] + ly * reachMax); tz = (float)(hand[2] + lz * reachMax);
-                }
+                if (hi[axis] - lo[axis] > hi[longAxis] - lo[longAxis]) longAxis = axis;
+                if (hi[axis] - lo[axis] < hi[thinAxis] - lo[thinAxis]) thinAxis = axis;
+            }
+            if (thinAxis == longAxis) thinAxis = (longAxis + 1) % 3;
+            // Tip: on the hand's line through the item, at the far end of the long axis.
+            double[] tipLocal = [Math.Clamp(h[0], lo[0], hi[0]), Math.Clamp(h[1], lo[1], hi[1]), Math.Clamp(h[2], lo[2], hi[2])];
+            tipLocal[longAxis] = Math.Abs(hi[longAxis] - h[longAxis]) >= Math.Abs(lo[longAxis] - h[longAxis]) ? hi[longAxis] : lo[longAxis];
+            double tx = values[0] * tipLocal[0] + values[4] * tipLocal[1] + values[8] * tipLocal[2] + values[12];
+            double ty = values[1] * tipLocal[0] + values[5] * tipLocal[1] + values[9] * tipLocal[2] + values[13];
+            double tz = values[2] * tipLocal[0] + values[6] * tipLocal[1] + values[10] * tipLocal[2] + values[14];
+            double reachSq = (tx - hand[0]) * (tx - hand[0]) + (ty - hand[1]) * (ty - hand[1]) + (tz - hand[2]) * (tz - hand[2]);
+            if (reachSq < 0.01d) return false;
+            {
+                double ax = values[thinAxis * 4], ay = values[thinAxis * 4 + 1], az = values[thinAxis * 4 + 2];
+                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
+                if (alen < 1e-6) return false;
+                flat = new Vec3d(ax / alen, ay / alen, az / alen);
             }
 
             // ModelMat was just rebuilt relative to the current camera position.
@@ -99,17 +93,6 @@ internal static class DirectorHeldItemTip
             double baseX = camera.X, baseY = camera.Y - target.Pos.Dimension * 32768d, baseZ = camera.Z;
             grip = new Vec3d(baseX + hand[0], baseY + hand[1], baseZ + hand[2]);
             tip = new Vec3d(baseX + tx, baseY + ty, baseZ + tz);
-            // The item axis most across the blade: it turns with the weapon, so a locked camera can roll with it.
-            double bdx = tx - hand[0], bdy = ty - hand[1], bdz = tz - hand[2], blen = Math.Sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
-            double best = double.MaxValue;
-            for (int axis = 0; axis < 3; axis++)
-            {
-                double ax = values[axis * 4], ay = values[axis * 4 + 1], az = values[axis * 4 + 2];
-                double alen = Math.Sqrt(ax * ax + ay * ay + az * az);
-                if (alen < 1e-6 || blen < 1e-6) continue;
-                double along = Math.Abs((ax * bdx + ay * bdy + az * bdz) / (alen * blen));
-                if (along < best) { best = along; flat = new Vec3d(ax / alen, ay / alen, az / alen); }
-            }
             return double.IsFinite(tip.X) && double.IsFinite(tip.Y) && double.IsFinite(tip.Z);
         }
         catch (Exception)
@@ -310,6 +293,20 @@ internal static class DirectorHeldItemTip
         wx -= dx * wd; wy -= dy * wd; wz -= dz * wd;
         rollDegrees = RollSign * Math.Atan2(wx * rx + wz * rz, wx * upX + wy * upY + wz * upZ) * GameMath.RAD2DEG;
         return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z) && double.IsFinite(rollDegrees);
+    }
+
+    /// <summary>World (model-space) point back into item space through the affine item matrix.</summary>
+    private static bool TryToLocal(float[] m, double wx, double wy, double wz, out double x, out double y, out double z)
+    {
+        x = y = z = 0d;
+        double a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], hh = m[6], i = m[10];
+        double det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g);
+        if (Math.Abs(det) < 1e-12) return false;
+        double px = wx - m[12], py = wy - m[13], pz = wz - m[14];
+        x = ((e * i - f * hh) * px - (b * i - c * hh) * py + (b * f - c * e) * pz) / det;
+        y = (-(d * i - f * g) * px + (a * i - c * g) * py - (a * f - c * d) * pz) / det;
+        z = ((d * hh - e * g) * px - (a * hh - b * g) * py + (a * e - b * d) * pz) / det;
+        return true;
     }
 
     private static float[] Transform(float[] model, float[] anim, float x, float y, float z)
