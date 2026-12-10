@@ -10373,7 +10373,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         foreach (string code in animationManager.ActiveAnimationsByAnimCode.Keys)
         {
             if (desiredExplicitKeys.Contains(code)
-                || animationManager.ActiveAnimationsByAnimCode[code].TriggeredBy is not null)
+                || IsReplayTriggered(animationManager.ActiveAnimationsByAnimCode[code]))
             {
                 continue;
             }
@@ -10391,7 +10391,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (animationManager.Animator?.Animations is { } runningAnimations)
             foreach (RunningAnimation running in runningAnimations)
             {
-                if ((!running.Active && !running.Running) || running.meta?.TriggeredBy is not null) continue;
+                if ((!running.Active && !running.Running) || IsReplayTriggered(running.meta)) continue;
                 bool recorded = sample.AnimationStates.Any(state => !IsControlDrivenAnimation(player, state)
                     && (string.Equals(AnimationStateKey(state), running.Animation?.Code, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(AnimationStateKey(state), running.meta?.Animation, StringComparison.OrdinalIgnoreCase)
@@ -10553,8 +10553,14 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
     }
 
+    // Replay ghosts are always alive, so animations triggered by the Dead activity
+    // (player "die") never fire on their own; replay them like any recorded action.
     private static bool IsControlDrivenAnimation(Entity entity, DirectorReplayAnimationSample state)
-        => FindAnimationMetadata(entity, state)?.TriggeredBy is not null;
+        => IsReplayTriggered(FindAnimationMetadata(entity, state));
+
+    private static bool IsReplayTriggered(AnimationMetaData? metadata)
+        => metadata?.TriggeredBy is { } trigger
+            && !(trigger.OnControls?.Contains(EnumEntityActivity.Dead) ?? false);
 
     private static bool ShouldApplyRecordedAnimationRenderMetadata(Entity entity)
         => entity is not EntityPlayer;
