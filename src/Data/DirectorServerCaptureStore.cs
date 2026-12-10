@@ -421,7 +421,7 @@ public static class DirectorServerCaptureSlice
             : focusNames.Count == 0 ? "player"
             : focusNames.Count <= 3 ? string.Join(", ", focusNames)
             : $"{focusNames.Count} players";
-        document.Name = $"Server {manifest.StartedUtc.AddSeconds(from).ToLocalTime():yyyy-MM-dd HH:mm} {focusName}";
+        document.Name = $"Server {manifest.StartedUtc.AddSeconds(from).ToLocalTime():yyyy-MM-dd HH-mm} {focusName}";
 
         // ----- Actors ------------------------------------------------------------
         long nextGhostId = -2_000_000_000L;

@@ -155,7 +155,8 @@ internal sealed class DirectorServerReplayClient
         {
             string directory = Path.Combine(folder, "Server recordings");
             Directory.CreateDirectory(directory);
-            string name = Path.GetFileName(done.FileName);
+            // Servers older than 1.5.2 on Linux send names with ':'; clean them here too.
+            string name = DirectorSafeFileName.Clean(Path.GetFileName(done.FileName.Replace('\\', '/')));
             if (!name.EndsWith(DirectorReplayPages.PrimaryExtension, StringComparison.OrdinalIgnoreCase)) name += DirectorReplayPages.PrimaryExtension;
             string path = Path.Combine(directory, name);
             using (FileStream file = File.Create(path))

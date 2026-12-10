@@ -128,7 +128,7 @@ internal sealed class DirectorReplayStore : IDisposable
             int replays;
             try
             {
-                replays = Directory.EnumerateFiles(folder, "*.vsdreplay.gz", SearchOption.AllDirectories).Count();
+                replays = ReplayFiles(folder).Count();
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -514,6 +514,11 @@ internal sealed class DirectorReplayStore : IDisposable
     /// They stay where they are: only their edits and cached details are kept
     /// in this world's folder.
     /// </summary>
+    /// <summary>Old gzip replays and current indexed (.vsdreplay) replays alike.</summary>
+    private static IEnumerable<string> ReplayFiles(string folder)
+        => Directory.EnumerateFiles(folder, "*.vsdreplay*", SearchOption.AllDirectories)
+            .Where(path => DirectorReplayPages.IsPrimary(path) || path.EndsWith(".vsdreplay.gz", StringComparison.OrdinalIgnoreCase));
+
     private void IndexOtherWorlds(CancellationToken token)
     {
         string current = Path.GetFullPath(directory);
@@ -528,7 +533,7 @@ internal sealed class DirectorReplayStore : IDisposable
             string[] files;
             try
             {
-                files = Directory.EnumerateFiles(folder, "*.vsdreplay.gz", SearchOption.AllDirectories).ToArray();
+                files = ReplayFiles(folder).ToArray();
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -560,7 +565,8 @@ internal sealed class DirectorReplayStore : IDisposable
                         ?? TryReadMetadataFile(path + ".meta.json", path, anyWorld: true);
                     if (info is null)
                     {
-                        DirectorReplayDocument replay = DirectorReplayIO.Load(path);
+                        DirectorReplayDocument replay = DirectorReplayPages.IsPrimary(path)
+                            ? DirectorReplayPages.TryOpen(path)! : DirectorReplayIO.Load(path);
                         info = ToInfo(path, replay) with { WorldId = replay.WorldId };
                         WriteMetadata(path, info);
                     }

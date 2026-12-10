@@ -54,6 +54,7 @@ internal static class ReplaySampleCodecChecks
         Expect(back[2].AnimationStates[0].ElementWeights["Head"] == 0.25f, "decoded animations do not share mutable state");
 
         TrimChecks();
+        Expect(DirectorSafeFileName.Clean("Server 2026-12-10 19:05 Bob|x?.vsdreplay") == "Server 2026-12-10 19-05 Bob-x-.vsdreplay", "slice names from Linux servers are valid on Windows");
 
         json.Position = 0;
         var legacy = DirectorReplaySampleCodec.Read(json, times);

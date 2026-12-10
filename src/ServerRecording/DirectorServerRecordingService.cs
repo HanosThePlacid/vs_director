@@ -840,7 +840,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
                 DirectorReplayIO.Save(temp, slice);
                 byte[] bytes = File.ReadAllBytes(temp);
                 string fileName = $"{slice.Name} {slice.Id.ToString("N")[..8]}.vsdreplay";
-                foreach (char bad in Path.GetInvalidFileNameChars()) fileName = fileName.Replace(bad, '-');
+                fileName = DirectorSafeFileName.Clean(fileName);
                 int total = Math.Max(1, (bytes.Length + DirectorServerReplayNetwork.PieceBytes - 1) / DirectorServerReplayNetwork.PieceBytes);
                 mainThread.Enqueue(() =>
                 {
