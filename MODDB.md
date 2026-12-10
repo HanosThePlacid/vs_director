@@ -1,4 +1,4 @@
-# VS Director Fork 1.5.3
+# VS Director Fork 1.5.4
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
@@ -43,6 +43,7 @@ Install the mod on the server and it can record **every player at once**, all th
 Replays automatically get markers for each player's **first copper, first tin, first clay, first loose chest and first trader**. Jump straight to those moments from the timeline.
 
 ### Fixes in 1.5.x
+- The weapon tip camera no longer drifts away and keeps the replay loading.
 - Repeated attacks with modded weapons now animate every time in server slices (before, only the first attack played).
 - Server slices downloaded from Linux servers now save correctly on Windows.
 - Replays from other worlds show up again in the replay list (newer replays were missing).
