@@ -160,6 +160,26 @@ public sealed class DirectorServerCaptureChunk
     public List<DirectorReplayBlockEntitySnapshot> BlockEntities { get; set; } = [];
 }
 
+/// <summary>One voice packet relayed by the server (RP Voice Chat), still encoded.</summary>
+public sealed class DirectorServerCaptureVoice
+{
+    public double TimeSeconds { get; set; }
+    public string PlayerUid { get; set; } = string.Empty;
+    public string PlayerName { get; set; } = string.Empty;
+    /// <summary>"Opus" or "Dummy" (raw PCM16), as the voice mod names it.</summary>
+    public string Codec { get; set; } = string.Empty;
+    public int Frequency { get; set; }
+    public int Channels { get; set; } = 1;
+    /// <summary>Audible distance in blocks (whisper / talk / shout).</summary>
+    public float Range { get; set; }
+    /// <summary>Speaker position; Y is dimension-local.</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Z { get; set; }
+    public int Dimension { get; set; }
+    public byte[] Data { get; set; } = [];
+}
+
 public sealed class DirectorServerCaptureState
 {
     public double TimeSeconds { get; set; }
@@ -184,6 +204,7 @@ public sealed class DirectorServerCaptureSegmentData
     public List<DirectorServerCaptureChunk> Chunks { get; } = [];
     public List<DirectorServerCaptureSound> Sounds { get; } = [];
     public List<DirectorServerCaptureParticle> Particles { get; } = [];
+    public List<DirectorServerCaptureVoice> Voices { get; } = [];
 }
 
 internal enum DirectorServerCaptureTag : byte
@@ -195,7 +216,8 @@ internal enum DirectorServerCaptureTag : byte
     State = 5,
     Gone = 6,
     Sound = 7,
-    Particle = 8
+    Particle = 8,
+    Voice = 9
 }
 
 /// <summary>Encodes one segment stream (actors or world) in memory.</summary>
@@ -333,6 +355,24 @@ public sealed class DirectorServerCaptureStreamWriter
         DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(particle.Y * 16d));
         DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(particle.Z * 16d));
         WriteBytes(particle.Data);
+        Records++;
+    }
+
+    public void WriteVoice(DirectorServerCaptureVoice voice)
+    {
+        writer.Write((byte)DirectorServerCaptureTag.Voice);
+        WriteTime(voice.TimeSeconds);
+        WriteString(voice.PlayerUid);
+        WriteString(voice.PlayerName);
+        WriteString(voice.Codec);
+        DirectorServerCaptureVarInt.WriteSigned(writer, voice.Frequency);
+        writer.Write((byte)Math.Clamp(voice.Channels, 1, 2));
+        writer.Write(voice.Range);
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(voice.X * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(voice.Y * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, (long)Math.Round(voice.Z * 16d));
+        DirectorServerCaptureVarInt.WriteSigned(writer, voice.Dimension);
+        WriteBytes(voice.Data);
         Records++;
     }
 
@@ -619,6 +659,23 @@ public static class DirectorServerCaptureStreamReader
                         X = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Data = ReadBytes()
+                    });
+                    break;
+                case DirectorServerCaptureTag.Voice:
+                    into.Voices.Add(new DirectorServerCaptureVoice
+                    {
+                        TimeSeconds = ReadTime(),
+                        PlayerUid = ReadString(),
+                        PlayerName = ReadString(),
+                        Codec = ReadString(),
+                        Frequency = (int)DirectorServerCaptureVarInt.ReadSigned(reader),
+                        Channels = reader.ReadByte(),
+                        Range = reader.ReadSingle(),
+                        X = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
+                        Dimension = (int)DirectorServerCaptureVarInt.ReadSigned(reader),
                         Data = ReadBytes()
                     });
                     break;

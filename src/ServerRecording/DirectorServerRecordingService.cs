@@ -23,7 +23,7 @@ namespace VSDirector.ServerRecording;
 /// privilege) list recordings in game and receive slices around one player as
 /// ordinary replays.
 /// </summary>
-internal sealed class DirectorServerRecordingService : IDisposable
+internal sealed partial class DirectorServerRecordingService : IDisposable
 {
     private const string ConfigFile = "VSDirectorServer.json";
     private const int ChunksPerTick = 12;
@@ -88,6 +88,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
         sapi.Event.ServerRunPhase(EnumServerRunPhase.Shutdown, () => StopRecording("server shutdown"));
         tickListener = sapi.Event.RegisterGameTickListener(OnTick, 20);
         active = this;
+        sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, AttachRpVoiceChat);
         if (config.ServerRecordingEnabled)
             sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, () => StartRecording(announce: false));
     }
@@ -108,6 +109,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
 
     internal static void Patch(Harmony harmony, ILogger logger)
     {
+        patchHarmony = harmony;
         try
         {
             var many = AccessTools.Method(typeof(ServerMain), "SendSetBlocksPacket", [typeof(List<BlockPos>), typeof(int)]);
@@ -298,7 +300,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
         string state = recorder is null
             ? "off"
             : $"on for {Duration(clock.Elapsed.TotalSeconds)}, {tracked.Count} actors, {trackedChunks.Count} chunks, {recorder.Manifest.Bytes / (1024 * 1024)} MB written";
-        return $"Server recording {state}. {list.Count} recording(s), {totalMb} MB total; keep {config.ServerRecordingRetentionDays} days (0 = forever), cap {config.ServerRecordingMaxTotalGb} GB (0 = none).";
+        return $"Server recording {state}. RP Voice Chat: {RpVoiceStatus}. {list.Count} recording(s), {totalMb} MB total; keep {config.ServerRecordingRetentionDays} days (0 = forever), cap {config.ServerRecordingMaxTotalGb} GB (0 = none).";
     }
 
     private static string Duration(double seconds)
@@ -344,7 +346,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
             sapi.Logger.Notification("VS Director: server recording started in {0}", folder);
             if (announce)
                 foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
-                    player.SendMessage(GlobalConstants.GeneralChatGroup, config.ServerRecordingJoinNotice, EnumChatType.Notification);
+                    player.SendMessage(GlobalConstants.GeneralChatGroup, NoticeText(), EnumChatType.Notification);
         }
         catch (Exception exception)
         {
@@ -393,7 +395,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
     private void OnPlayerNowPlaying(IServerPlayer player)
     {
         if (recorder is not null && !string.IsNullOrWhiteSpace(config.ServerRecordingJoinNotice))
-            player.SendMessage(GlobalConstants.GeneralChatGroup, config.ServerRecordingJoinNotice, EnumChatType.Notification);
+            player.SendMessage(GlobalConstants.GeneralChatGroup, NoticeText(), EnumChatType.Notification);
     }
 
     // ----- Tick -------------------------------------------------------------------------
@@ -412,6 +414,7 @@ internal sealed class DirectorServerRecordingService : IDisposable
             double now = clock.Elapsed.TotalSeconds;
             DrainBlockChanges(now);
             DrainEffects();
+            DrainVoices(now);
             CaptureChunks(now);
             if (now >= nextSample)
             {
@@ -824,7 +827,8 @@ internal sealed class DirectorServerRecordingService : IDisposable
                     : request.PlayerUids is { Count: > 0 } uids ? uids
                     : new[] { request.PlayerUid };
                 DirectorReplayDocument slice = DirectorServerCaptureSlice.Build(folder, manifest, request.FromSeconds, request.ToSeconds,
-                    focus, request.RadiusBlocks <= 0 ? DirectorServerCaptureSlice.DefaultRadiusBlocks : request.RadiusBlocks);
+                    focus, request.RadiusBlocks <= 0 ? DirectorServerCaptureSlice.DefaultRadiusBlocks : request.RadiusBlocks,
+                    CreateVoiceDecoder);
                 DirectorReplayIO.Save(temp, slice);
                 byte[] bytes = File.ReadAllBytes(temp);
                 string fileName = $"{slice.Name} {slice.Id.ToString("N")[..8]}.vsdreplay";

@@ -76,6 +76,13 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
         actors.WriteSound(sound);
     }
 
+    public void AddVoice(DirectorServerCaptureVoice voice)
+    {
+        if (stopped) return;
+        Advance(voice.TimeSeconds);
+        actors.WriteVoice(voice);
+    }
+
     public void AddParticle(DirectorServerCaptureParticle particle)
     {
         if (stopped) return;
@@ -292,6 +299,10 @@ public static class DirectorServerCaptureLibrary
 }
 
 /// <summary>Turns a time range of a server recording into an ordinary replay document.</summary>
+/// <summary>Makes a stateful decoder for one speaker's packets (codec name, sample rate, channels);
+/// null when the codec is unknown here. Returns little-endian PCM16.</summary>
+public delegate Func<byte[], byte[]?>? DirectorServerVoiceDecoderFactory(string codec, int sampleRate, int channels);
+
 public static class DirectorServerCaptureSlice
 {
     public const int DefaultRadiusBlocks = 96;
@@ -300,12 +311,13 @@ public static class DirectorServerCaptureSlice
     public static DirectorReplayDocument Build(string folder, DirectorServerCaptureManifest manifest, double from, double to,
         string? focusPlayerUid, int radiusBlocks = DefaultRadiusBlocks, CancellationToken token = default)
         => Build(folder, manifest, from, to,
-            string.IsNullOrWhiteSpace(focusPlayerUid) ? Array.Empty<string>() : new[] { focusPlayerUid! }, radiusBlocks, token);
+            string.IsNullOrWhiteSpace(focusPlayerUid) ? Array.Empty<string>() : new[] { focusPlayerUid! }, radiusBlocks, token: token);
 
     /// <param name="focusPlayerUids">Players the slice follows: everything near any of them is kept,
     /// wherever each one is (other dimensions, far apart). Empty keeps everyone and every chunk.</param>
     public static DirectorReplayDocument Build(string folder, DirectorServerCaptureManifest manifest, double from, double to,
-        IReadOnlyCollection<string> focusPlayerUids, int radiusBlocks = DefaultRadiusBlocks, CancellationToken token = default)
+        IReadOnlyCollection<string> focusPlayerUids, int radiusBlocks = DefaultRadiusBlocks,
+        DirectorServerVoiceDecoderFactory? createVoiceDecoder = null, CancellationToken token = default)
     {
         var focusUids = new HashSet<string>(focusPlayerUids.Where(uid => !string.IsNullOrWhiteSpace(uid)), StringComparer.Ordinal);
         from = Math.Clamp(from, 0d, Math.Max(0d, manifest.DurationSeconds));
@@ -439,6 +451,10 @@ public static class DirectorServerCaptureSlice
             });
             document.Actors.Add(track);
         }
+
+        // ----- Voice (RP Voice Chat relayed by the server) -------------------------------
+        AddVoices(document, actorData.Voices, from, to, (voice) => Near(voice.X, voice.Z, voice.Dimension, voice.TimeSeconds)
+            || (voice.PlayerUid.Length > 0 && focusUids.Contains(voice.PlayerUid)), createVoiceDecoder);
 
         // ----- Sounds and particles near the focus ---------------------------------
         long soundId = 1;
@@ -610,6 +626,65 @@ public static class DirectorServerCaptureSlice
         if (d > MathF.PI) d -= 2f * MathF.PI;
         if (d < -MathF.PI) d += 2f * MathF.PI;
         return d;
+    }
+
+    /// <summary>Decodes voice packets per speaker (decoders keep state between packets) into 48 kHz mono frames.</summary>
+    internal static void AddVoices(DirectorReplayDocument document, IEnumerable<DirectorServerCaptureVoice> voices, double from, double to,
+        Func<DirectorServerCaptureVoice, bool> keep, DirectorServerVoiceDecoderFactory? createDecoder)
+    {
+        var decoders = new Dictionary<(string Uid, string Codec, int Rate, int Channels), Func<byte[], byte[]?>?>();
+        foreach (var voice in voices.OrderBy(v => v.TimeSeconds))
+        {
+            if (voice.TimeSeconds < from || voice.TimeSeconds > to || voice.Data.Length == 0 || !keep(voice)) continue;
+            int rate = voice.Frequency > 0 ? voice.Frequency : DirectorReplayVoiceFrame.SampleRate;
+            int channels = Math.Clamp(voice.Channels, 1, 2);
+            byte[]? pcm;
+            if (string.Equals(voice.Codec, "Dummy", StringComparison.OrdinalIgnoreCase)) pcm = voice.Data;
+            else
+            {
+                var key = (voice.PlayerUid, voice.Codec, rate, channels);
+                if (!decoders.TryGetValue(key, out var decode)) decoders[key] = decode = createDecoder?.Invoke(voice.Codec, rate, channels);
+                if (decode is null) continue;
+                try { pcm = decode(voice.Data); } catch { pcm = null; }
+            }
+            if (pcm is null || pcm.Length < 2) continue;
+            document.VoiceFrames.Add(new DirectorReplayVoiceFrame
+            {
+                TimeSeconds = voice.TimeSeconds - from,
+                SourceId = "rpvoicechat",
+                SpeakerId = voice.PlayerUid,
+                SpeakerName = voice.PlayerName,
+                X = voice.X, Y = voice.Y, Z = voice.Z, Dimension = voice.Dimension,
+                MaxDistance = voice.Range > 0 ? voice.Range : DirectorVoiceSpatialization.DefaultMaxDistance,
+                Pcm16 = ToMono48k(pcm, rate, channels)
+            });
+        }
+    }
+
+    internal static byte[] ToMono48k(byte[] pcm16, int rate, int channels)
+    {
+        int frames = pcm16.Length / 2 / channels;
+        var mono = new float[frames];
+        for (int i = 0; i < frames; i++)
+        {
+            int sum = 0;
+            for (int c = 0; c < channels; c++) sum += BitConverter.ToInt16(pcm16, (i * channels + c) * 2);
+            mono[i] = sum / (float)channels;
+        }
+        int target = DirectorReplayVoiceFrame.SampleRate;
+        int outFrames = rate == target ? frames : (int)Math.Round(frames * (double)target / rate);
+        var result = new byte[outFrames * 2];
+        for (int i = 0; i < outFrames; i++)
+        {
+            double at = rate == target ? i : i * (double)rate / target;
+            int a = Math.Min(frames - 1, (int)at);
+            int b = Math.Min(frames - 1, a + 1);
+            float value = mono[a] + (mono[b] - mono[a]) * (float)(at - a);
+            short sample = (short)Math.Clamp((int)Math.Round(value), short.MinValue, short.MaxValue);
+            result[i * 2] = (byte)sample;
+            result[i * 2 + 1] = (byte)(sample >> 8);
+        }
+        return result;
     }
 
     internal static DirectorReplayActorSample ToReplaySample(DirectorServerCaptureSample s, double from, bool player,

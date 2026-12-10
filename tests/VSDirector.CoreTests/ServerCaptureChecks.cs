@@ -12,6 +12,7 @@ internal static class ServerCaptureChecks
         RoundTrip();
         Effects();
         AnimationCodes();
+        Voices();
         string root = Path.Combine(Path.GetTempPath(), "director-servercap-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -22,6 +23,34 @@ internal static class ServerCaptureChecks
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void Voices()
+    {
+        var writer = new DirectorServerCaptureStreamWriter(0d);
+        // 10 ms of 24 kHz stereo raw PCM ("Dummy" codec): left 1000, right 3000.
+        var raw = new byte[240 * 2 * 2];
+        for (int i = 0; i < 240; i++)
+        {
+            BitConverter.GetBytes((short)1000).CopyTo(raw, i * 4);
+            BitConverter.GetBytes((short)3000).CopyTo(raw, i * 4 + 2);
+        }
+        writer.WriteVoice(new DirectorServerCaptureVoice { TimeSeconds = 2.5, PlayerUid = "u", PlayerName = "P", Codec = "Dummy",
+            Frequency = 24000, Channels = 2, Range = 25, X = 1, Y = 70.5, Z = -3, Dimension = 2, Data = raw });
+        writer.WriteVoice(new DirectorServerCaptureVoice { TimeSeconds = 3, PlayerUid = "u", Codec = "Opus", Frequency = 48000, Data = [1, 2, 3] });
+        var data = new DirectorServerCaptureSegmentData();
+        DirectorServerCaptureStreamReader.Read(new MemoryStream(writer.ToCompressed()), data);
+        Expect(data.Voices.Count == 2 && data.Voices[0].Range == 25 && data.Voices[0].Dimension == 2 && data.Voices[0].Data.Length == raw.Length,
+            "voice packets round-trip");
+        var doc = new DirectorReplayDocument();
+        int decoded = 0;
+        DirectorServerCaptureSlice.AddVoices(doc, data.Voices, 2d, 10d, _ => true,
+            (codec, rate, channels) => codec == "Opus" ? bytes => { decoded++; return new byte[960 * 2]; } : null);
+        Expect(doc.VoiceFrames.Count == 2 && decoded == 1, "raw voice is kept as is, Opus goes through the decoder");
+        var first = doc.VoiceFrames[0];
+        Expect(first.Pcm16.Length == 480 * 2 && BitConverter.ToInt16(first.Pcm16, 100) == 2000
+            && Math.Abs(first.TimeSeconds - 0.5) < 1e-9 && first.MaxDistance == 25 && first.Dimension == 2,
+            "voice becomes 48 kHz mono replay frames at the speaker");
     }
 
     private static void AnimationCodes()
