@@ -203,9 +203,10 @@ internal static class DirectorHeldItemTip
                 lastGunLogMs = capi.ElapsedMilliseconds;
                 Vec3d eye = target.Pos.XYZ.Add(target.LocalEyePos);
                 capi.Logger.Notification(System.FormattableString.Invariant(
-                    $"VS Director gun-lock {measuredItem}: grip-eye {grip.DistanceTo(eye):0.000} tip-grip {tip.DistanceTo(grip):0.000} grip {grip.X:0.000},{grip.Y:0.000},{grip.Z:0.000} tip {tip.X:0.000},{tip.Y:0.000},{tip.Z:0.000} eye {eye.X:0.000},{eye.Y:0.000},{eye.Z:0.000} anim {target.AnimManager?.ActiveAnimationsByAnimCode?.Keys.Aggregate(string.Empty, (a, b) => a + b + ' ')}"));
+                    $"VS Director gun-lock {measuredItem}: grip-eye {grip.DistanceTo(eye):0.000} tip-grip {tip.DistanceTo(grip):0.000} grip {grip.X:0.000},{grip.Y:0.000},{grip.Z:0.000} tip {tip.X:0.000},{tip.Y:0.000},{tip.Z:0.000} eye {eye.X:0.000},{eye.Y:0.000},{eye.Z:0.000} lastCam {lastX:0.000},{lastY:0.000},{lastZ:0.000} renderCam {capi.World.Player.Entity.CameraPos.X:0.000},{capi.World.Player.Entity.CameraPos.Y:0.000},{capi.World.Player.Entity.CameraPos.Z:0.000} camMode {capi.World.Player.CameraMode} anim {target.AnimManager?.ActiveAnimationsByAnimCode?.Keys.Aggregate(string.Empty, (a, b) => a + b + ' ')}"));
             }
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
+            lastX = x; lastY = y; lastZ = z;
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
@@ -289,6 +290,7 @@ internal static class DirectorHeldItemTip
     private static string measuredItem = string.Empty;
     private static bool measuredGun;
     private static long lastGunLogMs;
+    private static double lastX, lastY, lastZ;
     private static Vec3d measuredTop = new(0, 1, 0);
 
     /// <summary>How far past the tip the locked camera sits; the blackguard sword wants it closer.</summary>
