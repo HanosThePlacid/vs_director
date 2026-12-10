@@ -7,11 +7,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>VSDirectorFork</AssemblyName>
     <RootNamespace>VSDirector</RootNamespace>
-    <Version>1.0.4-pre.58</Version>
+    <Version>1.5.0</Version>
     <!-- Merge VSImGui, its ImGui.NET bindings and the cimgui native libraries into the single
          VSDirectorFork.dll (tools/ImGuiMerge). false builds against a separate vsimgui mod. -->
     <MergeVSImGui Condition="'$(MergeVSImGui)' == ''">true</MergeVSImGui>
-    <Authors>HansJack;HanosThePlacid</Authors>
+    <Authors>ThePrayinKnight_;HansJack</Authors>
     <Copyright>Copyright (c) 2026 HansJack, HanosThePlacid</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
