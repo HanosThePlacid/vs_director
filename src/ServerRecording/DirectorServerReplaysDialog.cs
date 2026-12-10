@@ -7,7 +7,7 @@ namespace VSDirector.ServerRecording;
 
 /// <summary>
 /// Staff window: server recordings, the players in each, and a time range.
-/// "Watch" asks the server for a slice around the chosen player and opens it;
+/// "Watch" asks the server for a slice around one player, several players or everyone and opens it;
 /// "Download" keeps it in the replay list for later.
 /// </summary>
 internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
@@ -18,6 +18,16 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
     private float fromMinutes;
     private int lengthMinutes = 10;
     private int radiusBlocks = 96;
+    private Mode mode = Mode.One;
+    private readonly HashSet<string> selected = new(StringComparer.Ordinal);
+    private string filter = string.Empty;
+
+    private enum Mode { One, Several, Everyone }
+
+    private static void Hint(string text)
+    {
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(text);
+    }
 
     public DirectorServerReplaysDialog(ICoreClientAPI api, DirectorServerReplayClient client)
         : base(api, ImGuiWindowFlags.AlwaysAutoResize, "Server recordings", "server-replays", false)
@@ -75,34 +85,112 @@ internal sealed class DirectorServerReplaysDialog : DirectorImGuiDialog
         }
 
         var players = recording.Players.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        playerIndex = Math.Clamp(playerIndex, 0, players.Count - 1);
-        string PlayerLabel(ServerReplayPlayerDto p)
-            => $"{p.Name}  ({TimeSpan.FromSeconds(p.FirstSeconds):h\\:mm}–{TimeSpan.FromSeconds(p.LastSeconds):h\\:mm})";
-        ImGui.SetNextItemWidth(460 * scale);
-        if (ImGui.BeginCombo("Player", PlayerLabel(players[playerIndex])))
-        {
-            for (int i = 0; i < players.Count; i++)
-                if (ImGui.Selectable(PlayerLabel(players[i]) + "##player" + i, i == playerIndex)) playerIndex = i;
-            ImGui.EndCombo();
-        }
-        var player = players[playerIndex];
+        string Span(ServerReplayPlayerDto p)
+            => $"{TimeSpan.FromSeconds(p.FirstSeconds):h\\:mm}–{TimeSpan.FromSeconds(p.LastSeconds):h\\:mm}";
 
-        float first = (float)(player.FirstSeconds / 60d), last = (float)Math.Max(player.FirstSeconds / 60d, player.LastSeconds / 60d);
+        // ----- Who -------------------------------------------------------------
+        ImGui.Separator();
+        ImGui.TextUnformatted("Who to include");
+        if (ImGui.RadioButton("One player", mode == Mode.One)) mode = Mode.One;
+        Hint("Follow one player and everyone near them.");
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Several players", mode == Mode.Several)) mode = Mode.Several;
+        Hint("Pick players; everything near any of them goes into one replay, even if they are far apart or in other dimensions.");
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"Everyone ({players.Count})", mode == Mode.Everyone)) mode = Mode.Everyone;
+        Hint("Every player and everything the server recorded around them, in one replay.");
+
+        List<ServerReplayPlayerDto> chosen;
+        switch (mode)
+        {
+            case Mode.One:
+            {
+                playerIndex = Math.Clamp(playerIndex, 0, players.Count - 1);
+                ImGui.SetNextItemWidth(460 * scale);
+                if (ImGui.BeginCombo("Player", $"{players[playerIndex].Name}  ({Span(players[playerIndex])})"))
+                {
+                    for (int i = 0; i < players.Count; i++)
+                        if (ImGui.Selectable($"{players[i].Name}  ({Span(players[i])})##player{i}", i == playerIndex)) playerIndex = i;
+                    ImGui.EndCombo();
+                }
+                chosen = [players[playerIndex]];
+                break;
+            }
+            case Mode.Several:
+            {
+                selected.IntersectWith(players.Select(p => p.Uid));
+                ImGui.SetNextItemWidth(240 * scale);
+                ImGui.InputTextWithHint("##filter", "Search players", ref filter, 64);
+                ImGui.SameLine();
+                var visible = players.Where(p => filter.Length == 0 || p.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (ImGui.SmallButton("Select all")) foreach (var p in visible) selected.Add(p.Uid);
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Clear")) selected.Clear();
+                ImGui.SameLine();
+                ImGui.TextDisabled($"{selected.Count} selected");
+                float rows = Math.Min(8, Math.Max(1, visible.Count));
+                if (ImGui.BeginChild("##players", new System.Numerics.Vector2(460 * scale, rows * ImGui.GetFrameHeightWithSpacing() + 4 * scale), true))
+                {
+                    foreach (var p in visible)
+                    {
+                        bool on = selected.Contains(p.Uid);
+                        if (ImGui.Checkbox($"{p.Name}##sel{p.Uid}", ref on))
+                        {
+                            if (on) selected.Add(p.Uid); else selected.Remove(p.Uid);
+                        }
+                        ImGui.SameLine();
+                        ImGui.TextDisabled(Span(p));
+                    }
+                    if (visible.Count == 0) ImGui.TextDisabled("No player matches.");
+                }
+                ImGui.EndChild();
+                chosen = players.Where(p => selected.Contains(p.Uid)).ToList();
+                break;
+            }
+            default:
+                chosen = players;
+                break;
+        }
+
+        // ----- When ------------------------------------------------------------
+        ImGui.Separator();
+        ImGui.TextUnformatted("When");
+        float first = mode == Mode.Everyone ? 0f
+            : chosen.Count == 0 ? 0f : (float)(chosen.Min(p => p.FirstSeconds) / 60d);
+        float last = mode == Mode.Everyone ? (float)(recording.DurationSeconds / 60d)
+            : chosen.Count == 0 ? first : (float)Math.Max(first, chosen.Max(p => p.LastSeconds) / 60d);
         fromMinutes = Math.Clamp(fromMinutes, first, last);
         ImGui.SetNextItemWidth(460 * scale);
         ImGui.SliderFloat("Start (minutes in)", ref fromMinutes, first, Math.Max(first + 0.01f, last), "%.1f");
         ImGui.SetNextItemWidth(160 * scale);
         ImGui.SliderInt("Length (minutes)", ref lengthMinutes, 1, 30);
-        ImGui.SetNextItemWidth(160 * scale);
-        ImGui.SliderInt("Area radius (blocks)", ref radiusBlocks, 32, 256);
-        ImGui.TextDisabled("Everyone within the area around the player is included; switch the camera between them in the replay.");
+
+        if (mode != Mode.Everyone)
+        {
+            ImGui.SetNextItemWidth(160 * scale);
+            ImGui.SliderInt("Area around each player (blocks)", ref radiusBlocks, 32, 256);
+        }
 
         double from = fromMinutes * 60d;
         double to = Math.Min(recording.DurationSeconds, from + lengthMinutes * 60d);
-        ImGui.BeginDisabled(client.Busy || to <= from);
-        if (ImGui.Button("Watch")) client.RequestSlice(recording.SessionId, player.Uid, from, to, radiusBlocks, open: true);
+
+        // ----- Summary ---------------------------------------------------------
+        ImGui.Separator();
+        string who = mode == Mode.Everyone ? $"all {players.Count} players and everything recorded around them"
+            : chosen.Count == 0 ? "nobody yet: tick at least one player"
+            : (chosen.Count <= 3 ? string.Join(", ", chosen.Select(p => p.Name)) : $"{chosen.Count} players")
+              + $" and everyone within {radiusBlocks} blocks of them";
+        ImGui.TextWrapped($"Includes {who}, {TimeSpan.FromSeconds(from):h\\:mm\\:ss}–{TimeSpan.FromSeconds(to):h\\:mm\\:ss}.");
+        if (mode != Mode.One)
+            ImGui.TextDisabled("Players far apart or in other dimensions are all kept; jump between them with \"Move camera to a player\".");
+
+        ImGui.BeginDisabled(client.Busy || to <= from || chosen.Count == 0);
+        IReadOnlyList<string> uids = mode == Mode.Everyone ? Array.Empty<string>() : chosen.Select(p => p.Uid).ToList();
+        if (ImGui.Button("Watch")) client.RequestSlice(recording.SessionId, uids, from, to, radiusBlocks, open: true);
+        Hint("Cut the slice on the server and open it now.");
         ImGui.SameLine();
-        if (ImGui.Button("Download")) client.RequestSlice(recording.SessionId, player.Uid, from, to, radiusBlocks, open: false);
+        if (ImGui.Button("Download")) client.RequestSlice(recording.SessionId, uids, from, to, radiusBlocks, open: false);
+        Hint("Save it to the replay list (Server recordings) to open later.");
         ImGui.EndDisabled();
         if (client.Busy)
         {

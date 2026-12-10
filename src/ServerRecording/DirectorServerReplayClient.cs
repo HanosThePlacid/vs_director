@@ -64,7 +64,8 @@ internal sealed class DirectorServerReplayClient
         return true;
     }
 
-    public bool RequestSlice(string sessionId, string playerUid, double from, double to, int radiusBlocks, bool open)
+    /// <param name="playerUids">Players to follow; empty = everyone (no area filter).</param>
+    public bool RequestSlice(string sessionId, IReadOnlyList<string> playerUids, double from, double to, int radiusBlocks, bool open)
     {
         if (incoming is not null)
         {
@@ -75,7 +76,8 @@ internal sealed class DirectorServerReplayClient
         incoming = new Incoming { RequestId = id, Open = open };
         if (!channel.TrySendPacket(new ServerReplaySliceRequest
             {
-                RequestId = id, SessionId = sessionId, PlayerUid = playerUid, FromSeconds = from, ToSeconds = to,
+                RequestId = id, SessionId = sessionId, PlayerUid = playerUids.Count > 0 ? playerUids[0] : string.Empty,
+                PlayerUids = playerUids.ToList(), Everyone = playerUids.Count == 0, FromSeconds = from, ToSeconds = to,
                 RadiusBlocks = radiusBlocks, Open = open
             }))
         {

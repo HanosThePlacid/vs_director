@@ -70,6 +70,10 @@ public sealed class ServerReplaySliceRequest
     [ProtoMember(6)] public int RadiusBlocks;
     /// <summary>Open the slice as soon as it arrives (watch); otherwise only save it (download).</summary>
     [ProtoMember(7)] public bool Open;
+    /// <summary>Several players to follow at once; takes the place of PlayerUid when set.</summary>
+    [ProtoMember(8)] public List<string> PlayerUids = new();
+    /// <summary>Keep every player and every recorded chunk (no area filter).</summary>
+    [ProtoMember(9)] public bool Everyone;
 }
 
 [ProtoContract]

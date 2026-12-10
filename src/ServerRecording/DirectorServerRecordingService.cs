@@ -725,14 +725,19 @@ internal sealed class DirectorServerRecordingService : IDisposable
         string folder = found.Folder;
         DirectorServerCaptureManifest manifest = found.Manifest;
         sapi.Logger.Notification("VS Director: {0} opened server recording {1} ({2}, {3:0}-{4:0} s)",
-            player.PlayerName, request.SessionId, request.PlayerUid, request.FromSeconds, request.ToSeconds);
+            player.PlayerName, request.SessionId,
+            request.Everyone ? "everyone" : request.PlayerUids is { Count: > 0 } many ? string.Join(",", many) : request.PlayerUid,
+            request.FromSeconds, request.ToSeconds);
         Task.Run(() =>
         {
             string temp = Path.Combine(Path.GetTempPath(), "vsdirector-slice-" + Guid.NewGuid().ToString("N") + ".vsdreplay");
             try
             {
+                IReadOnlyCollection<string> focus = request.Everyone ? Array.Empty<string>()
+                    : request.PlayerUids is { Count: > 0 } uids ? uids
+                    : new[] { request.PlayerUid };
                 DirectorReplayDocument slice = DirectorServerCaptureSlice.Build(folder, manifest, request.FromSeconds, request.ToSeconds,
-                    request.PlayerUid, request.RadiusBlocks <= 0 ? DirectorServerCaptureSlice.DefaultRadiusBlocks : request.RadiusBlocks);
+                    focus, request.RadiusBlocks <= 0 ? DirectorServerCaptureSlice.DefaultRadiusBlocks : request.RadiusBlocks);
                 DirectorReplayIO.Save(temp, slice);
                 byte[] bytes = File.ReadAllBytes(temp);
                 string fileName = $"{slice.Name} {slice.Id.ToString("N")[..8]}.vsdreplay";

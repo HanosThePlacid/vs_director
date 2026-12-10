@@ -203,6 +203,12 @@ internal static class ServerCaptureChecks
         Expect(slice.Actors.Any(a => a.PlayerUid == "uid12" && a.ForceGhost && a.ReplayEntityId < 0 && a.InitialState.Length == 2048), "focus player is a ghost with appearance");
         Expect(slice.Actors.Count(a => a.PlayerUid.Length > 0) == 1, "players far away are left out");
         Expect(slice.Actors.Count(a => a.EntityCode == "game:drifter-normal") == mobsPerPlayer, "nearby mobs are kept");
+        var pair = DirectorServerCaptureSlice.Build(folder, read, 90, 150, new[] { "uid12", "uid40" }, radiusBlocks: 64);
+        Expect(pair.Actors.Count(a => a.PlayerUid.Length > 0) == 2
+            && pair.Actors.Count(a => a.EntityCode == "game:drifter-normal") == 2 * mobsPerPlayer,
+            "several far-apart players merge into one slice with each one's surroundings");
+        var all = DirectorServerCaptureSlice.Build(folder, read, 90, 150, Array.Empty<string>());
+        Expect(all.Actors.Count(a => a.PlayerUid.Length > 0) == players, "everyone keeps every player");
         var focus = slice.Actors.Single(a => a.PlayerUid == "uid12");
         Expect(focus.Samples.Count >= 599 && focus.Samples[0].TimeSeconds < 0.11 && focus.Samples[0].HasPlayerState, "samples rebased to the slice start");
         Expect(slice.WorldSnapshot.Chunks.Count > 0 && slice.WorldSnapshot.Chunks.All(c => c.CapturedAtSeconds == 0), "terrain at the slice start");

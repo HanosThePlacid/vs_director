@@ -289,7 +289,15 @@ public static class DirectorServerCaptureSlice
     /// <param name="focusPlayerUid">Player the slice follows; null or empty keeps everyone and every chunk.</param>
     public static DirectorReplayDocument Build(string folder, DirectorServerCaptureManifest manifest, double from, double to,
         string? focusPlayerUid, int radiusBlocks = DefaultRadiusBlocks, CancellationToken token = default)
+        => Build(folder, manifest, from, to,
+            string.IsNullOrWhiteSpace(focusPlayerUid) ? Array.Empty<string>() : new[] { focusPlayerUid! }, radiusBlocks, token);
+
+    /// <param name="focusPlayerUids">Players the slice follows: everything near any of them is kept,
+    /// wherever each one is (other dimensions, far apart). Empty keeps everyone and every chunk.</param>
+    public static DirectorReplayDocument Build(string folder, DirectorServerCaptureManifest manifest, double from, double to,
+        IReadOnlyCollection<string> focusPlayerUids, int radiusBlocks = DefaultRadiusBlocks, CancellationToken token = default)
     {
+        var focusUids = new HashSet<string>(focusPlayerUids.Where(uid => !string.IsNullOrWhiteSpace(uid)), StringComparer.Ordinal);
         from = Math.Clamp(from, 0d, Math.Max(0d, manifest.DurationSeconds));
         to = Math.Clamp(to, from, Math.Max(from, manifest.DurationSeconds));
         radiusBlocks = Math.Clamp(radiusBlocks, 16, 512);
@@ -298,7 +306,7 @@ public static class DirectorServerCaptureSlice
         // ----- Actors in range ------------------------------------------------
         // Two passes keep memory bounded: first only the focus player's path,
         // then only samples near it. A 100-player server never sits in memory whole.
-        bool focused = !string.IsNullOrWhiteSpace(focusPlayerUid);
+        bool focused = focusUids.Count > 0;
         var actorSegments = segments.Where(s => s.ToSeconds >= from - 1d && s.FromSeconds <= to).ToList();
         var pathData = new DirectorServerCaptureSegmentData();
         if (focused)
@@ -306,20 +314,33 @@ public static class DirectorServerCaptureSlice
             {
                 token.ThrowIfCancellationRequested();
                 DirectorServerCaptureStreamReader.ReadFile(Path.Combine(folder, segment.ActorsFile), pathData,
-                    (entity, sample) => entity.PlayerUid == focusPlayerUid && sample.TimeSeconds >= from - 1d && sample.TimeSeconds <= to + 1d);
+                    (entity, sample) => entity.PlayerUid is { } uid && focusUids.Contains(uid)
+                        && sample.TimeSeconds >= from - 1d && sample.TimeSeconds <= to + 1d);
             }
-        List<DirectorServerCaptureSample> path = pathData.Samples.OrderBy(s => s.TimeSeconds).ToList();
+        // One path per focus player (by entity: a player who dies and respawns gets a new entity,
+        // but the paths are only used for "where was someone at this time").
+        List<List<DirectorServerCaptureSample>> paths = pathData.Samples.GroupBy(s => s.EntityId)
+            .Select(g => g.OrderBy(s => s.TimeSeconds).ToList()).ToList();
+        List<DirectorServerCaptureSample> path = paths.SelectMany(p => p).ToList();
         if (focused && path.Count == 0)
-            throw new InvalidDataException("The chosen player was not recorded in that time range.");
+            throw new InvalidDataException(focusUids.Count == 1
+                ? "The chosen player was not recorded in that time range."
+                : "None of the chosen players were recorded in that time range.");
         double r2 = (double)radiusBlocks * radiusBlocks;
 
         bool Near(double x, double z, int dimension, double time)
         {
             if (!focused) return true;
-            DirectorServerCaptureSample at = Nearest(path, time);
-            if (at.Dimension != dimension) return false;
-            double dx = at.X - x, dz = at.Z - z;
-            return dx * dx + dz * dz <= r2;
+            foreach (var p in paths)
+            {
+                // A path that has not started yet or already ended (left, died) does not count.
+                if (time < p[0].TimeSeconds - 1d || time > p[^1].TimeSeconds + 1d) continue;
+                DirectorServerCaptureSample at = Nearest(p, time);
+                if (at.Dimension != dimension) continue;
+                double dx = at.X - x, dz = at.Z - z;
+                if (dx * dx + dz * dz <= r2) return true;
+            }
+            return false;
         }
 
         var actorData = new DirectorServerCaptureSegmentData();
@@ -328,15 +349,11 @@ public static class DirectorServerCaptureSlice
             token.ThrowIfCancellationRequested();
             DirectorServerCaptureStreamReader.ReadFile(Path.Combine(folder, segment.ActorsFile), actorData,
                 (entity, sample) => sample.TimeSeconds >= from && sample.TimeSeconds <= to
-                    && (entity.PlayerUid == focusPlayerUid || Near(sample.X, sample.Z, sample.Dimension, sample.TimeSeconds)));
+                    && ((entity.PlayerUid is { } uid && focusUids.Contains(uid)) || Near(sample.X, sample.Z, sample.Dimension, sample.TimeSeconds)));
         }
         // Appearance refreshes from before the range: the latest one wins.
         var latestStateBefore = new Dictionary<long, byte[]>();
         foreach (var state in actorData.States.Where(s => s.TimeSeconds <= from)) latestStateBefore[state.EntityId] = state.Data;
-
-        HashSet<long> focusIds = focused
-            ? actorData.Entities.Values.Where(e => e.PlayerUid == focusPlayerUid).Select(e => e.EntityId).ToHashSet()
-            : [];
 
         int radiusChunks = (radiusBlocks + 31) / 32;
         var columns = new HashSet<(int Dim, int X, int Z)>();
@@ -361,7 +378,14 @@ public static class DirectorServerCaptureSlice
             World = new DirectorReplayWorldInfo { WorldId = manifest.WorldId, Label = manifest.WorldName, GameVersion = manifest.GameVersion, Mods = manifest.Mods.ToList() },
             Ids = ReadIds(folder, manifest)
         };
-        string focusName = focused ? actorData.Entities.Values.FirstOrDefault(e => e.PlayerUid == focusPlayerUid)?.PlayerName ?? "player" : "everyone";
+        List<string> focusNames = actorData.Entities.Values
+            .Where(e => e.PlayerUid is { } uid && focusUids.Contains(uid))
+            .Select(e => e.PlayerName).Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        string focusName = !focused ? "everyone"
+            : focusNames.Count == 0 ? "player"
+            : focusNames.Count <= 3 ? string.Join(", ", focusNames)
+            : $"{focusNames.Count} players";
         document.Name = $"Server {manifest.StartedUtc.AddSeconds(from).ToLocalTime():yyyy-MM-dd HH:mm} {focusName}";
 
         // ----- Actors ------------------------------------------------------------
