@@ -2110,7 +2110,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
                         config.ReplayCompression,
                         wasPaused,
                         config.ReplayTrimHiddenTerrain ? OpaqueBlockTable() : null,
-                        RestrictUnderground?.Invoke() == true ? OpaqueBlockTable() : null);
+                        RestrictUnderground?.Invoke() == true ? OpaqueBlockTable() : null)
+                    {
+                        RecorderUid = capi.World.Player?.PlayerUID
+                    };
                     ClearRecordingState();
                 }
             }
@@ -12003,6 +12006,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         private bool[]? trimOpaque;
         private bool[]? surfaceOnlyOpaque;
 
+        /// <summary>Player who recorded; their own positions and samples are never hidden.</summary>
+        public string? RecorderUid { get; init; }
+
         /// <summary>Runs the optional hidden-terrain trim once, before the first save attempt.</summary>
         public void TrimTerrain()
         {
@@ -12011,14 +12017,19 @@ internal sealed partial class DirectorReplayManager : IDisposable
             bool[]? surface = Interlocked.Exchange(ref surfaceOnlyOpaque, null);
             if (surface is not null)
             {
+                // Only the recording player opens up where they stood: other players'
+                // positions must not reveal their caves (old behaviour when unknown).
                 var standing = Document.Actors
-                    .Where(actor => actor is not null && !string.IsNullOrEmpty(actor.PlayerUid) && actor.Samples is not null)
+                    .Where(actor => actor is not null && !string.IsNullOrEmpty(actor.PlayerUid) && actor.Samples is not null
+                        && (string.IsNullOrEmpty(RecorderUid) || actor.PlayerUid == RecorderUid))
                     .SelectMany(actor => actor.Samples)
                     .Where(sample => sample is not null && double.IsFinite(sample.X) && double.IsFinite(sample.Y) && double.IsFinite(sample.Z))
                     .Select(sample => ((int)Math.Floor(sample.X), (int)Math.Floor(sample.Y + 0.1), (int)Math.Floor(sample.Z), sample.Dimension))
                     .Distinct()
                     .ToList();
-                DirectorReplaySurfaceTerrain.Apply(Document.WorldSnapshot, standing, surface, Document.BlockEvents);
+                var result = DirectorReplaySurfaceTerrain.Apply(Document.WorldSnapshot, standing, surface, Document.BlockEvents);
+                if (result.IsHidden is { } isHidden)
+                    DirectorReplaySurfaceTerrain.StripHiddenEvents(Document, isHidden, RecorderUid);
             }
 
             bool[]? opaque = Interlocked.Exchange(ref trimOpaque, null);

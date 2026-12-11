@@ -17,7 +17,11 @@ public static class DirectorReplaySurfaceTerrain
     private const int Size = 32;
     private const int Count = Size * Size * Size;
 
-    public readonly record struct Result(long Replaced, int BlockEntitiesRemoved, int ChunksChanged, int BlockEventsRemoved);
+    public readonly record struct Result(long Replaced, int BlockEntitiesRemoved, int ChunksChanged, int BlockEventsRemoved)
+    {
+        /// <summary>True for a block cell that was hidden from the sky and the recording player (null when nothing was recorded).</summary>
+        public Func<int, int, int, int, bool>? IsHidden { get; init; }
+    }
 
     public static Result Apply(
         DirectorReplayWorldSnapshot snapshot,
@@ -81,9 +85,9 @@ public static class DirectorReplaySurfaceTerrain
         for (int i = 0; i < reached.Length; i++) reached[i] = new BitArray(Count);
         var queue = new Queue<(int Chunk, int Index)>();
 
-        void Seed(int chunk, int index)
+        void Seed(int chunk, int index, bool force = false)
         {
-            if (!passable[chunk][index] || reached[chunk][index]) return;
+            if (!force && !passable[chunk][index] || reached[chunk][index]) return;
             reached[chunk][index] = true;
             queue.Enqueue((chunk, index));
         }
@@ -105,7 +109,7 @@ public static class DirectorReplaySurfaceTerrain
         // mine saw that mine.
         foreach (var (x, y, z, dimension) in standingPositions)
             for (int dy = 0; dy <= 1; dy++)
-                if (TryLocate(chunks, x, y + dy, z, dimension, out int c, out int i)) Seed(c, i);
+                if (TryLocate(chunks, x, y + dy, z, dimension, out int c, out int i)) Seed(c, i, force: true);
 
         // 3. Flood through passable cells, across chunk borders.
         while (queue.Count > 0)
@@ -174,7 +178,52 @@ public static class DirectorReplaySurfaceTerrain
             && Hidden(entity.X, entity.Y, entity.Z, entity.Dimension));
         int removedEvents = blockEvents?.RemoveAll(change => change is not null
             && Hidden(change.X, change.Y, change.Z, change.Dimension)) ?? 0;
-        return new Result(replaced, before - snapshot.BlockEntities.Count, changedChunks, removedEvents);
+        return new Result(replaced, before - snapshot.BlockEntities.Count, changedChunks, removedEvents) { IsHidden = Hidden };
+    }
+
+    /// <summary>
+    /// Drops what happened inside hidden space: samples of other creatures and
+    /// players (a player mining in a closed cave or sitting in a hidden base),
+    /// and sounds and particles from there. The recording player is kept.
+    /// </summary>
+    public static (int Samples, int Actors, int Sounds, int Particles) StripHiddenEvents(
+        DirectorReplayDocument document, Func<int, int, int, int, bool> hidden, string? recorderUid)
+    {
+        static (int Y, int Dimension) Split(double absoluteY)
+        {
+            int y = (int)Math.Floor(absoluteY);
+            int dimension = y >= 32768 ? y / 32768 : 0;
+            return (y - dimension * 32768, dimension);
+        }
+        bool HiddenAbsolute(double x, double y, double z)
+        {
+            var (localY, dimension) = Split(y);
+            return hidden((int)Math.Floor(x), localY, (int)Math.Floor(z), dimension);
+        }
+
+        int samples = 0, actors = 0;
+        for (int a = document.Actors.Count - 1; a >= 0; a--)
+        {
+            var actor = document.Actors[a];
+            if (actor?.Samples is null) continue;
+            if (!string.IsNullOrEmpty(recorderUid) && actor.PlayerUid == recorderUid) continue;
+            int before = actor.Samples.Count;
+            // Hidden when neither feet nor head are in visible space.
+            actor.Samples.RemoveAll(sample => sample is not null
+                && hidden((int)Math.Floor(sample.X), (int)Math.Floor(sample.Y + 0.1), (int)Math.Floor(sample.Z), sample.Dimension)
+                && hidden((int)Math.Floor(sample.X), (int)Math.Floor(sample.Y + 1.5), (int)Math.Floor(sample.Z), sample.Dimension));
+            samples += before - actor.Samples.Count;
+            if (before > 0 && actor.Samples.Count == 0)
+            {
+                document.Actors.RemoveAt(a);
+                actors++;
+            }
+        }
+        int sounds = document.SoundEvents.RemoveAll(sound => sound is not null && !sound.RelativePosition
+            && HiddenAbsolute(sound.X, sound.Y, sound.Z));
+        int particles = document.ParticleEvents.RemoveAll(particle => particle is not null && !particle.IsWeatherParticle
+            && HiddenAbsolute((particle.MinX + particle.MaxX) / 2, (particle.MinY + particle.MaxY) / 2, (particle.MinZ + particle.MaxZ) / 2));
+        return (samples, actors, sounds, particles);
     }
 
     private static bool IsOpaque(int solid, int fluid, bool[] opaque)
