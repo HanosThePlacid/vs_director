@@ -282,6 +282,9 @@ internal static class DirectorOffscreenPointLights
 {
     private const float SearchRange = 120f;
 
+    /// <summary>Config switch OffscreenDynamicLights (set by the mod system).</summary>
+    internal static Func<bool>? Enabled;
+
     internal static void Apply(
         ICoreClientAPI capi,
         ClientMain game,
@@ -289,6 +292,7 @@ internal static class DirectorOffscreenPointLights
     {
         DefaultShaderUniforms uniforms = capi.Render.ShaderUniforms;
         uniforms.PointLightsCount = 0;
+        if (Enabled?.Invoke() == false) return;
         int maximum = Math.Min(
             Math.Max(0, ClientSettings.MaxDynamicLights),
             Math.Min(uniforms.PointLights3.Length, uniforms.PointLightColors3.Length) / 3);

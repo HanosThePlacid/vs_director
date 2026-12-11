@@ -1597,6 +1597,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
         config = LoadConfig(api);
         DirectorHeldItemTip.Config = config;
+        DirectorOffscreenPointLights.Enabled = () => config.OffscreenDynamicLights;
         vsmc2FileWatcher = new DirectorVsmc2FileWatcher(OnVsmc2FileChanged);
         presetStore = new DirectorPresetStore(api);
         actionStore = new DirectorActionStore(api);
