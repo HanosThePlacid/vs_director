@@ -17,6 +17,7 @@ internal static class SmokeTests
     {
         ("head motion interpolation, local camera axes, trimming, deterministic seek, mute, persistence and undo", RunSync(HeadMotionChecks.Run)),
         ("recording capture area follows player and camera", RunSync(ReplayCaptureAreaChecks.Run)),
+        ("surface-only terrain hides closed caves, buried ore and chests, keeps what the sky or a player can see", RunSync(SurfaceTerrainChecks.Run)),
         ("preset groups persist, collapse, mute and delete all children; visual elements restore baseline", RunSync(ReplayElementGroupChecks.Run)),
         ("replay style undo/redo restores visuals, camera and markers atomically; bounded progress history", RunSync(ReplayEditingProgressChecks.Run)),
         ("blueprint projection persistence, automatic/manual particles and bounded export settings", RunSync(CreationProjectionChecks.Run)),

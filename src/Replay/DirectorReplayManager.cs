@@ -215,6 +215,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private int independentVoiceExportTrackCount;
     private PendingReplayLoad? pendingLoad;
     internal System.Func<bool>? CanPreloadRemoteTerrain { private get; set; }
+
+    /// <summary>True when this player may not see underground (server running VS Director, no privilege).</summary>
+    internal System.Func<bool>? RestrictUnderground { private get; set; }
     private DirectorReplayPreloadPlan? lastRoute, lastStreamingPlan;
     private List<DirectorReplayPreloadColumn>? lastObservationCenters;
     private DirectorReplayPreloadColumn? pendingCameraColumn;
@@ -2106,7 +2109,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
                         activeStore,
                         config.ReplayCompression,
                         wasPaused,
-                        config.ReplayTrimHiddenTerrain ? OpaqueBlockTable() : null);
+                        config.ReplayTrimHiddenTerrain ? OpaqueBlockTable() : null,
+                        RestrictUnderground?.Invoke() == true ? OpaqueBlockTable() : null);
                     ClearRecordingState();
                 }
             }
@@ -11979,9 +11983,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
             DirectorReplayStore store,
             DirectorReplayCompressionProfile compression,
             bool wasPaused,
-            bool[]? trimOpaque = null)
+            bool[]? trimOpaque = null,
+            bool[]? surfaceOnlyOpaque = null)
         {
             Document = document;
+            this.surfaceOnlyOpaque = surfaceOnlyOpaque;
             Store = store;
             Compression = compression;
             WasPaused = wasPaused;
@@ -11995,10 +12001,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
 
         private bool[]? trimOpaque;
+        private bool[]? surfaceOnlyOpaque;
 
         /// <summary>Runs the optional hidden-terrain trim once, before the first save attempt.</summary>
         public void TrimTerrain()
         {
+            // Anti-peeking first: players without "see underground" on a server
+            // running VS Director keep only what the sky or a player could see.
+            bool[]? surface = Interlocked.Exchange(ref surfaceOnlyOpaque, null);
+            if (surface is not null)
+            {
+                var standing = Document.Actors
+                    .Where(actor => actor is not null && !string.IsNullOrEmpty(actor.PlayerUid) && actor.Samples is not null)
+                    .SelectMany(actor => actor.Samples)
+                    .Where(sample => sample is not null && double.IsFinite(sample.X) && double.IsFinite(sample.Y) && double.IsFinite(sample.Z))
+                    .Select(sample => ((int)Math.Floor(sample.X), (int)Math.Floor(sample.Y + 0.1), (int)Math.Floor(sample.Z), sample.Dimension))
+                    .Distinct()
+                    .ToList();
+                DirectorReplaySurfaceTerrain.Apply(Document.WorldSnapshot, standing, surface, Document.BlockEvents);
+            }
+
             bool[]? opaque = Interlocked.Exchange(ref trimOpaque, null);
             if (opaque is not null)
             {

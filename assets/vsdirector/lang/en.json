@@ -226,6 +226,8 @@
   "creation-performance-add": "Add performance clip",
   "permission-server-replays": "Server recordings",
   "permission-server-replays-description": "List server-wide recordings and watch or download slices of them.",
+  "permission-see-underground": "See underground",
+  "permission-see-underground-description": "Without this, replays keep only terrain the sky or a recorded player could see (closed caves, buried ores and chests become rock) and the free camera cannot enter solid ground.",
   "permission-actor-recording": "Performance recording",
   "permission-actor-recording-description": "Allow temporary player relocation and recording real interactions.",
   "creation-replay-actors": "Import from current replay",

@@ -226,6 +226,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
         => permissionClient?.Has(permission)
             ?? permission == DirectorPermission.OffscreenCurrentView;
 
+    /// <summary>
+    /// The server runs VS Director and this player may not see underground:
+    /// replays keep surface terrain only and the free camera stays out of solid ground.
+    /// </summary>
+    internal bool RestrictsUnderground
+        => capi?.Network.GetChannel(DirectorNetwork.ChannelName)?.Connected == true
+            && !HasPermission(DirectorPermission.SeeUnderground);
+
     internal bool HasWorkspacePermission => new[]
     {
         DirectorPermission.CameraLibrary,
@@ -1569,7 +1577,10 @@ public sealed partial class VSDirectorModSystem : ModSystem
         modelStore = new DirectorModelStore(api);
         actionModIntegration = new DirectorActionModIntegration(api);
         actionEnvironment = new DirectorActionEnvironmentController(api);
-        controller = new DirectorCameraController(api, config, () => HasPermission(DirectorPermission.FreeCamera));
+        controller = new DirectorCameraController(api, config, () => HasPermission(DirectorPermission.FreeCamera))
+        {
+            RestrictUnderground = () => RestrictsUnderground && !(replay?.IsPlaying ?? false)
+        };
         controller.PathCompleted += OnPathCompleted;
         controller.SequenceCompleted += OnSequenceCompleted;
         controller.FollowTargetLost += OnFollowTargetLost;
@@ -1578,7 +1589,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         replay = new DirectorReplayManager(api, config, controller, SetReplayInputLock, ApplyTimedRecordingTrack)
         {
             CanPreloadRemoteTerrain = () => HasPermission(DirectorPermission.RemoteChunkAccess)
-                && api.Network.GetChannel(DirectorNetwork.ChannelName).Connected
+                && api.Network.GetChannel(DirectorNetwork.ChannelName).Connected,
+            RestrictUnderground = () => RestrictsUnderground
         };
         voiceBridge.Configure(
             () => config,
