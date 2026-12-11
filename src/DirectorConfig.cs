@@ -280,6 +280,19 @@ public sealed class DirectorConfig
 
     public double GunCameraBlade115SidearmTopTilt { get; set; } = 0d;
 
+    // Locked to blade: turn the camera left/right (degrees).
+    public double GunCameraBlade40LongYaw { get; set; }
+
+    public double GunCameraBlade40SidearmYaw { get; set; }
+
+    public double GunCameraBlade90LongYaw { get; set; }
+
+    public double GunCameraBlade90SidearmYaw { get; set; }
+
+    public double GunCameraBlade115LongYaw { get; set; }
+
+    public double GunCameraBlade115SidearmYaw { get; set; }
+
     /// <summary>Set once the old FOV-shift was folded into the FOV 40 values.</summary>
     public bool GunCameraFov40Migrated { get; set; } = true;
 
@@ -421,6 +434,12 @@ public sealed class DirectorConfig
         GunCameraBlade115SidearmSide = double.IsFinite(GunCameraBlade115SidearmSide) ? Math.Clamp(GunCameraBlade115SidearmSide, -2d, 2d) : 0.1d;
         GunCameraBlade115SidearmHeight = double.IsFinite(GunCameraBlade115SidearmHeight) ? Math.Clamp(GunCameraBlade115SidearmHeight, -2d, 2d) : -0.01d;
         GunCameraBlade115SidearmTopTilt = double.IsFinite(GunCameraBlade115SidearmTopTilt) ? Math.Clamp(GunCameraBlade115SidearmTopTilt, -45d, 45d) : 0d;
+        GunCameraBlade40LongYaw = double.IsFinite(GunCameraBlade40LongYaw) ? Math.Clamp(GunCameraBlade40LongYaw, -90d, 90d) : 0d;
+        GunCameraBlade40SidearmYaw = double.IsFinite(GunCameraBlade40SidearmYaw) ? Math.Clamp(GunCameraBlade40SidearmYaw, -90d, 90d) : 0d;
+        GunCameraBlade90LongYaw = double.IsFinite(GunCameraBlade90LongYaw) ? Math.Clamp(GunCameraBlade90LongYaw, -90d, 90d) : 0d;
+        GunCameraBlade90SidearmYaw = double.IsFinite(GunCameraBlade90SidearmYaw) ? Math.Clamp(GunCameraBlade90SidearmYaw, -90d, 90d) : 0d;
+        GunCameraBlade115LongYaw = double.IsFinite(GunCameraBlade115LongYaw) ? Math.Clamp(GunCameraBlade115LongYaw, -90d, 90d) : 0d;
+        GunCameraBlade115SidearmYaw = double.IsFinite(GunCameraBlade115SidearmYaw) ? Math.Clamp(GunCameraBlade115SidearmYaw, -90d, 90d) : 0d;
         if (!GunCameraFov40Migrated)
         {
             // The unprefixed values were tuned at FOV 40 with a per-degree shift added on top; keep that look.
@@ -550,6 +569,12 @@ public sealed class DirectorConfig
         GunCamera115SidearmHeight = source.GunCamera115SidearmHeight;
         GunCamera115SidearmTopTilt = source.GunCamera115SidearmTopTilt;
         GunCameraFov40Migrated = source.GunCameraFov40Migrated;
+        GunCameraBlade40LongYaw = source.GunCameraBlade40LongYaw;
+        GunCameraBlade40SidearmYaw = source.GunCameraBlade40SidearmYaw;
+        GunCameraBlade90LongYaw = source.GunCameraBlade90LongYaw;
+        GunCameraBlade90SidearmYaw = source.GunCameraBlade90SidearmYaw;
+        GunCameraBlade115LongYaw = source.GunCameraBlade115LongYaw;
+        GunCameraBlade115SidearmYaw = source.GunCameraBlade115SidearmYaw;
         GunCameraBlade40LongPast = source.GunCameraBlade40LongPast;
         GunCameraBlade40LongSide = source.GunCameraBlade40LongSide;
         GunCameraBlade40LongHeight = source.GunCameraBlade40LongHeight;
