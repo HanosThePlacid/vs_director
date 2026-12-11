@@ -95,6 +95,32 @@ public sealed partial class VSDirectorModSystem : ModSystem
             : "This server does not run VS Director Fork, so it has no server recordings.";
     }
     private DirectorPerformanceServer? performanceServer;
+    private DirectorSpectateInventoryServer? spectateInventoryServer;
+    private VSDirector.Gui.DirectorSpectateInventoryHud? spectateInventoryHud;
+
+    /// <summary>
+    /// Keeps the inventory view on the live-spectate target while the "Live
+    /// spectate" follow camera is active, and closes it otherwise.
+    /// </summary>
+    private void UpdateSpectateInventory()
+    {
+        if (spectateInventoryHud is null || controller is null || library is null) return;
+        CameraFollowRig? rig = library.FindFollowRig(LiveSpectateRigName);
+        bool active = rig is not null && config.LiveSpectateShowInventory
+            && (controller.ActiveFollowRigId == rig.Id || pendingRemoteFollow?.Rig.Id == rig.Id)
+            && HasPermission(DirectorPermission.SpectateInventory);
+        spectateInventoryHud.Watch(active ? rig!.TargetPlayerUid : string.Empty, rig?.TargetDisplayName ?? string.Empty);
+    }
+
+    internal bool ToggleSpectateBackpack(out string message)
+    {
+        if (spectateInventoryHud is null || spectateInventoryHud.TargetUid.Length == 0)
+        { message = Lang.Get("vsdirector:spectate-usage"); return false; }
+        spectateInventoryHud.ShowBackpack = !spectateInventoryHud.ShowBackpack;
+        message = Lang.Get(spectateInventoryHud.ShowBackpack ? "vsdirector:spectate-backpack-on" : "vsdirector:spectate-backpack-off");
+        Show(message);
+        return true;
+    }
     private DirectorPermissionClient? permissionClient;
     private DirectorRecordingCoordinator? recording;
     private Voice.DirectorAegisVoiceCapture? aegisVoiceCapture;
@@ -1642,6 +1668,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             () => replay?.IsVoiceRecording == true || liveOffscreenSession is not null);
         recording.SourceCaptureStopped += OnRecordingSourceCaptureStopped;
         anchorClient = new DirectorAnchorClient(api, OnAnchorStatus);
+        spectateInventoryHud = new VSDirector.Gui.DirectorSpectateInventoryHud(api);
         DirectorBlockSoundRelay.Attach(api);
         chunkPreloadClient = new DirectorChunkPreloadClient(api);
         pathPreview = new DirectorPathPreviewRenderer(
@@ -1703,6 +1730,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         DirectorAnchorSoundBroadcastPatch.TryPatch(serverHarmony, api.Logger);
         permissionServer = new DirectorPermissionServer(api);
         performanceServer = new DirectorPerformanceServer(api, permissionServer);
+        spectateInventoryServer = new DirectorSpectateInventoryServer(api, permissionServer);
         anchorServer = new DirectorAnchorServer(api, permissionServer);
         permissionServer.ConfigSource = () => anchorServer?.Config;
         VSDirector.ServerRecording.DirectorServerRecordingService.Patch(serverHarmony, api.Logger);
@@ -1800,6 +1828,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         anchorServer?.Dispose();
         anchorServer = null;
         performanceServer?.Dispose(); performanceServer = null;
+        spectateInventoryServer?.Dispose(); spectateInventoryServer = null;
         permissionServer?.Dispose();
         permissionServer = null;
         if (serverHarmony is not null)
@@ -14585,6 +14614,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (IsShuttingDown) return;
         UpdateHeadMotionRecording();
         if (IsWorldReady) permissionClient?.Tick();
+        if (IsWorldReady) UpdateSpectateInventory();
         voiceBridge.Drain();
         microphoneRecorder?.Update();
         MonitorLiveOffscreenRecording();

@@ -1399,7 +1399,34 @@ internal sealed class DirectorCameraController : IDisposable
             _ => desired
         };
         playback.LastPose = output;
+        if (playback.Rig.ViewMode == CameraFollowViewMode.ThirdPerson && RestrictUnderground?.Invoke() == true)
+        {
+            // Anti-peeking: pull the orbit camera in toward the target until it is
+            // out of solid ground (smoothing keeps the unclamped pose).
+            output = PullOutOfSolid(output, targetPose.X, targetPose.Y, targetPose.Z);
+        }
         activeCamera = output.ToPreset(playback.Rig.Id, playback.Rig.Name);
+    }
+
+    /// <summary>
+    /// Walks from the target toward the camera and stops just before the first
+    /// solid block, so a third-person camera cannot look out from inside terrain.
+    /// </summary>
+    private CameraFollowPose PullOutOfSolid(CameraFollowPose pose, double fromX, double fromY, double fromZ)
+    {
+        double dx = pose.X - fromX, dy = pose.Y - fromY, dz = pose.Z - fromZ;
+        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < 0.01 || !double.IsFinite(length)) return pose;
+        const double Step = 0.1;
+        double reach = 0;
+        for (double t = Step; t <= length; t += Step)
+        {
+            if (InsideSolid(fromX + dx * t / length, fromY + dy * t / length, fromZ + dz * t / length)) break;
+            reach = t;
+        }
+        if (reach >= length - Step) return pose;
+        double scale = reach / length;
+        return pose with { X = fromX + dx * scale, Y = fromY + dy * scale, Z = fromZ + dz * scale };
     }
 
     private static CameraFollowPose ResolveDelayedFollowPose(FollowPlayback playback, CameraFollowPose desired)
