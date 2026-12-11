@@ -361,8 +361,11 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
                 continue;
             }
 
+            bool outOfRange = OutOfCameraRange(parameters);
             if (!mirrors.TryGetValue(sound, out MirrorSound? mirror))
             {
+                // Sounds the camera cannot hear never take one of the limited sources.
+                if (outOfRange) continue;
                 if (mirrors.Count + directSounds.Count >= MaximumGameAudioSources)
                 {
                     continue;
@@ -384,12 +387,28 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
                 openAl,
                 sound,
                 parameters,
-                new Vec3f(playerX, playerY, playerZ));
+                new Vec3f(playerX, playerY, playerZ),
+                outOfRange);
         }
 
         mirroredSources = mirrors.Count + directSounds.Count;
         playingPositionalSources = mirrors.Values.Count(mirror => mirror.IsPlayingPositional)
             + directSounds.Count;
+    }
+
+    /// <summary>
+    /// OpenAL's clamped exponent model never reaches silence: past its range a
+    /// sound stays at about 1 %, and dozens of loaded far sounds (water, fire,
+    /// traders, wolves) added up in the camera's mix. A positional sound farther
+    /// from the camera than its range is muted instead.
+    /// </summary>
+    private bool OutOfCameraRange(SoundParams parameters)
+    {
+        if (parameters.RelativePosition || parameters.Position is not { } position) return false;
+        if (!float.IsFinite(listenerX) || !float.IsFinite(listenerY) || !float.IsFinite(listenerZ)) return false;
+        float dx = position.X - listenerX, dy = position.Y - listenerY, dz = position.Z - listenerZ;
+        float range = Math.Max(1f, parameters.Range);
+        return dx * dx + dy * dy + dz * dz > range * range;
     }
 
     private void SyncDirectSounds(DirectorOpenAlNative openAl)
@@ -690,10 +709,11 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
             DirectorOpenAlNative openAl,
             LoadedSoundNative original,
             SoundParams parameters,
-            Vec3f playerPosition)
+            Vec3f playerPosition,
+            bool muted = false)
         {
             float nextPitch = Math.Clamp(parameters.Pitch + PitchOffset(original), 0.1f, 3f);
-            float nextVolume = Math.Clamp(parameters.Volume * GlobalVolume(parameters.SoundType), 0f, 1f);
+            float nextVolume = muted ? 0f : Math.Clamp(parameters.Volume * GlobalVolume(parameters.SoundType), 0f, 1f);
             bool nextRelative = parameters.RelativePosition
                 && DirectorSoundSpatialPolicy.KeepListenerRelative(parameters.SoundType);
             float nextX = parameters.Position?.X ?? (nextRelative ? 0f : playerPosition.X);
