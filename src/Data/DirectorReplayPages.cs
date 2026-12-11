@@ -410,7 +410,7 @@ public sealed class DirectorReplayPages
             CreatedUtc = document.CreatedUtc, SampleRate = document.SampleRate, DurationSeconds = document.DurationSeconds,
             CaptureScope = document.CaptureScope, ServerRecording = document.ServerRecording, ServerReplay = document.ServerReplay,
             SessionMerge = document.SessionMerge, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
-            ParticleCaptureVersion = document.ParticleCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
+            ParticleCaptureVersion = document.ParticleCaptureVersion, WeatherCaptureVersion = document.WeatherCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
             ViewportTimeline = document.ViewportTimeline, IncludedPreloadColumns = document.IncludedPreloadColumns, ExcludedPreloadColumns = document.ExcludedPreloadColumns,
             WorldSnapshot = new() { FollowCaptureArea = document.WorldSnapshot.FollowCaptureArea,
                 Dimension = document.WorldSnapshot.Dimension, MapSizeY = document.WorldSnapshot.MapSizeY,

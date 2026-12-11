@@ -13,6 +13,9 @@ public sealed class DirectorReplayDocument
 
     public const int CurrentParticleCaptureVersion = 1;
 
+    /// <summary>1: clock samples carry the weather; weather particles are not stored and are spawned live on playback.</summary>
+    public const int CurrentWeatherCaptureVersion = 1;
+
     public const string ClientActorCaptureScope = "loaded-client-actors";
 
     public const string ClientWorldCaptureScope = "loaded-client-world-region";
@@ -72,6 +75,8 @@ public sealed class DirectorReplayDocument
 
     public int ParticleCaptureVersion { get; set; }
 
+    public int WeatherCaptureVersion { get; set; }
+
     public DirectorReplayList<DirectorReplaySoundEvent> SoundEvents { get; set; } = new();
 
     public DirectorReplayList<DirectorReplayVoiceFrame> VoiceFrames { get; set; } = new();
@@ -122,6 +127,7 @@ public sealed class DirectorReplayDocument
                 ? new List<DirectorReplayParticleEvent>()
                 : ParticleEvents.Where(item => item is not null).Select(item => item.DeepClone()).ToList(),
             ParticleCaptureVersion = ParticleCaptureVersion,
+            WeatherCaptureVersion = WeatherCaptureVersion,
             SoundEvents = SoundEvents is null
                 ? new List<DirectorReplaySoundEvent>()
                 : SoundEvents.Where(item => item is not null).Select(item => item.DeepClone()).ToList(),
@@ -192,6 +198,15 @@ public sealed class DirectorReplayClockSample
     public float CalendarSpeedMul { get; set; } = 1f;
 
     public float? SeasonOverride { get; set; }
+
+    /// <summary>Weather at the recording player (WeatherCaptureVersion 1): vanilla EnumPrecipitationType value (Rain 0, Snow 1, Hail 2, Auto 3).</summary>
+    public int PrecipitationType { get; set; }
+
+    /// <summary>0..1 precipitation intensity at the recording player.</summary>
+    public float PrecipitationIntensity { get; set; }
+
+    /// <summary>Vanilla near-lightning rate (0 = no thunderstorm).</summary>
+    public float LightningRate { get; set; }
 
     public DirectorReplayClockSample DeepClone() => (DirectorReplayClockSample)MemberwiseClone();
 }

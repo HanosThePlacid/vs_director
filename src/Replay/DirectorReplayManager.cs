@@ -1889,6 +1889,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
             SampleRate = DirectorReplayMath.NormalizeSampleRate(config.ReplaySampleRate),
             ParticleCaptureVersion = config.ReplayCaptureParticles
                 ? DirectorReplayDocument.CurrentParticleCaptureVersion
+                : 0,
+            WeatherCaptureVersion = DirectorReplayWeatherVisualPatch.CanReadLiveWeather(capi)
+                ? DirectorReplayDocument.CurrentWeatherCaptureVersion
                 : 0
         };
         StampRecordingWorld(document);
@@ -5372,6 +5375,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             return;
         }
+        // Weather is stored as clock data and rain/snow are spawned live on playback.
+        if (active.WeatherCaptureVersion > 0 && DirectorReplayWeatherVisualPatch.IsWeatherParticleSpawnScope)
+        {
+            return;
+        }
 
         try
         {
@@ -5417,6 +5425,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         DirectorReplayDocument? active = recording;
         if (active is null || applyingReplayState || !CaptureParticles || !CanCaptureEvent(active))
+        {
+            return;
+        }
+        if (active.WeatherCaptureVersion > 0 && DirectorReplayWeatherVisualPatch.IsWeatherParticleSpawnScope)
         {
             return;
         }
@@ -6250,6 +6262,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
             CalendarSpeedMul = capi.World.Calendar.CalendarSpeedMul,
             SeasonOverride = capi.World.Calendar.SeasonOverride
         };
+        if (active.WeatherCaptureVersion > 0
+            && DirectorReplayWeatherVisualPatch.TryReadLiveWeather(capi, out int precipitationType, out float intensity, out float lightning))
+        {
+            sample.PrecipitationType = precipitationType;
+            sample.PrecipitationIntensity = intensity;
+            sample.LightningRate = lightning;
+        }
         if (active.ClockSamples.Count > 0
             && Math.Abs(active.ClockSamples[^1].TimeSeconds - timeSeconds) <= TimeEpsilon)
         {
@@ -9143,8 +9162,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
             active.TimeSeconds,
             out DirectorReplayClockSample clock))
         {
+            DirectorReplayWeatherVisualPatch.RecordedWeather = null;
             return;
         }
+        DirectorReplayWeatherVisualPatch.RecordedWeather = active.Document.WeatherCaptureVersion > 0
+            ? new DirectorReplayRecordedWeather(clock.PrecipitationType, clock.PrecipitationIntensity, clock.LightningRate)
+            : null;
 
         double hoursPerDay = Math.Max(1d, capi.World.Calendar.HoursPerDay);
         bool sampledTime = DirectorReplayElementTimeline.TrySample(
