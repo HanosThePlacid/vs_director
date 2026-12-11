@@ -224,6 +224,8 @@
   "creation-performance-add": "添加表演剪辑",
   "permission-server-replays": "服务器录像",
   "permission-server-replays-description": "列出服务器全局录像，并观看或下载其中的片段。",
+  "permission-see-underground": "查看地下",
+  "permission-see-underground-description": "没有此权限时，回放只保留天空或录制中玩家能看到的地形（封闭洞穴、埋藏的矿石和箱子变成岩石），自由相机也无法进入实心地面。",
   "permission-actor-recording": "表演录制",
   "permission-actor-recording-description": "允许临时移动玩家到演员位置并录制真实交互。",
   "creation-replay-actors": "从当前回放导入",

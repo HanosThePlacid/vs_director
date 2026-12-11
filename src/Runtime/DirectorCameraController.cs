@@ -116,6 +116,8 @@ internal sealed class DirectorCameraController : IDisposable
         }
         // Move the editor camera only; keep its orientation, FOV and free-look
         // input state. Never reactivate a shooting camera or scale the actor.
+        if (RestrictUnderground?.Invoke() == true
+            && InsideSolid(camera.X + x * distance, camera.Y + y * distance, camera.Z + z * distance)) return false;
         activeCamera = camera.DeepClone();
         activeCamera.X += x * distance; activeCamera.Y += y * distance; activeCamera.Z += z * distance;
         preparedCameraPose = null;
@@ -131,6 +133,8 @@ internal sealed class DirectorCameraController : IDisposable
         double yaw = Math.Atan2(x,z) * DegreesPerRadian - dx * .4;
         double pitch = Math.Clamp(180 - Math.Asin(Math.Clamp(y/radius,-1,1))*DegreesPerRadian + dy*.4, MinNativePitchDegrees, MaxNativePitchDegrees);
         var forward = EntityPos.GetViewVector(DegreesToRadians((float)pitch), DegreesToRadians((float)yaw));
+        if (RestrictUnderground?.Invoke() == true
+            && InsideSolid(target.X-forward.X*radius, target.Y-forward.Y*radius, target.Z-forward.Z*radius)) return false;
         activeCamera = camera.DeepClone(); activeCamera.Yaw = (float)CameraFollowMath.NormalizeDegrees(yaw);
         activeCamera.Pitch = (float)pitch; activeCamera.Roll = 0;
         activeCamera.X = target.X-forward.X*radius; activeCamera.Y = target.Y-forward.Y*radius; activeCamera.Z = target.Z-forward.Z*radius;
@@ -1506,9 +1510,44 @@ internal sealed class DirectorCameraController : IDisposable
         }
 
         double distance = speed * dt / length;
+        if (RestrictUnderground?.Invoke() == true)
+        {
+            // Anti-peeking: slide along solid ground instead of entering it, one axis at a time.
+            if (!InsideSolid(camera.X + moveX * distance, camera.Y, camera.Z)) camera.X += moveX * distance;
+            if (!InsideSolid(camera.X, camera.Y + moveY * distance, camera.Z)) camera.Y += moveY * distance;
+            if (!InsideSolid(camera.X, camera.Y, camera.Z + moveZ * distance)) camera.Z += moveZ * distance;
+            return;
+        }
         camera.X += moveX * distance;
         camera.Y += moveY * distance;
         camera.Z += moveZ * distance;
+    }
+
+    /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>
+    internal Func<bool>? RestrictUnderground { get; set; }
+
+    /// <summary>
+    /// A small box around the camera touches an opaque full block (or unloaded
+    /// terrain, which could be anything).
+    /// </summary>
+    private bool InsideSolid(double x, double y, double z)
+    {
+        const double Margin = 0.15;
+        IBlockAccessor accessor = capi.World.BlockAccessor;
+        var pos = new BlockPos(0, 0, 0, capi.World.Player?.Entity?.Pos.Dimension ?? 0);
+        for (int ix = (int)Math.Floor(x - Margin); ix <= (int)Math.Floor(x + Margin); ix++)
+            for (int iy = (int)Math.Floor(y - Margin); iy <= (int)Math.Floor(y + Margin); iy++)
+                for (int iz = (int)Math.Floor(z - Margin); iz <= (int)Math.Floor(z + Margin); iz++)
+                {
+                    pos.Set(ix, iy, iz);
+                    if (accessor.GetChunkAtBlockPos(pos) is null) return true;
+                    Block block = accessor.GetBlock(pos, BlockLayersAccess.Solid);
+                    if (block.Id == 0) continue;
+                    bool full = true;
+                    for (int face = 0; face < 6 && full; face++) full = block.SideOpaque[face];
+                    if (full) return true;
+                }
+        return false;
     }
 
     private void OnMouseMove(MouseEvent e)
