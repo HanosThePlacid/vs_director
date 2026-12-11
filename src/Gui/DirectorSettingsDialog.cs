@@ -47,6 +47,15 @@ internal sealed partial class DirectorSettingsDialog : DirectorImGuiDialog
     protected override bool OnOpen()
     {
         openPopup = true;
+        // Settings are modal: while open the character cannot move or look
+        // around, and the mouse only drives the cursor.
+        owner.SetSettingsInputLock(true);
+        return true;
+    }
+
+    protected override bool OnClose()
+    {
+        owner.SetSettingsInputLock(false);
         return true;
     }
 
@@ -72,6 +81,13 @@ internal sealed partial class DirectorSettingsDialog : DirectorImGuiDialog
             {
                 opened = opened && OnDraw();
                 if (!Opened) opened = false;
+                // Esc closes settings (same as Cancel). The game's own Esc
+                // cannot: VSImGui keeps its dialog open while a window is open.
+                if (opened && ImGui.IsKeyPressed(ImGuiKey.Escape, false))
+                {
+                    draft = Clone(owner.Config);
+                    opened = false;
+                }
                 if (!opened) ImGui.CloseCurrentPopup();
             }
         }
@@ -82,7 +98,9 @@ internal sealed partial class DirectorSettingsDialog : DirectorImGuiDialog
         }
 
         if (!opened && Opened) Close();
-        return DrawStatus();
+        // Free cursor while open; otherwise VSImGui leaves the mouse on the
+        // camera outside the F9 workspace and the window cannot be used.
+        return Opened ? CallbackGUIStatus.GrabMouse : DrawStatus();
     }
 
     public bool IsOpened() => Opened;

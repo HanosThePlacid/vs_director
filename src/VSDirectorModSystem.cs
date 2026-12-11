@@ -149,6 +149,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private bool accessAttempted;
     private bool recordingInputLock;
     private bool replayInputLock;
+    private bool settingsInputLock;
     private bool automaticReplayRecording;
     private bool automaticReplayAuthorizationPending;
     private ReplaySavePurpose pendingReplaySavePurpose;
@@ -13920,13 +13921,20 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private void SetRecordingInputLock(bool locked)
     {
         recordingInputLock = locked;
-        controller?.SetExternalInputLock(recordingInputLock || replayInputLock);
+        controller?.SetExternalInputLock(recordingInputLock || replayInputLock || settingsInputLock);
     }
 
     private void SetReplayInputLock(bool locked)
     {
         replayInputLock = locked;
-        controller?.SetExternalInputLock(recordingInputLock || replayInputLock);
+        controller?.SetExternalInputLock(recordingInputLock || replayInputLock || settingsInputLock);
+    }
+
+    /// <summary>Director settings are open: no movement or looking around, cursor only.</summary>
+    internal void SetSettingsInputLock(bool locked)
+    {
+        settingsInputLock = locked;
+        controller?.SetExternalInputLock(recordingInputLock || replayInputLock || settingsInputLock);
     }
 
     private void OnRecordingStateChanged(DirectorRecordingState state, string detail)
