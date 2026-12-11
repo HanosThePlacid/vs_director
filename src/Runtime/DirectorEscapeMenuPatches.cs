@@ -123,7 +123,15 @@ internal static class DirectorEscapeMenuComposePatch
     }
     private static bool OpenSettings(GuiComposer composer)
     {
-        DirectorEscapeMenuRuntime.Owner?.OpenSettingsFromEscapeMenu();
+        if (DirectorEscapeMenuRuntime.Owner is not { } owner) return true;
+        // The ImGui settings window draws below vanilla dialogs. Opened while the
+        // pause menu stays up, it sat behind it, and closing the pause menu with
+        // Esc then left the window without mouse focus and the player stuck.
+        // Close the pause menu first and open settings on the next frame, once
+        // the game has released the menu's focus.
+        ICoreClientAPI api = composer.Api;
+        CloseEscapeMenu(composer);
+        api.Event.EnqueueMainThreadTask(owner.OpenSettingsFromEscapeMenu, "vsdirector-open-settings");
         return true;
     }
 
