@@ -6018,6 +6018,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 ReverbDecayTime = parameters.ReverbDecayTime,
                 SoundType = (int)parameters.SoundType
             };
+            // Ambient loops (creek, waves, waterfall) report an update every tick
+            // with almost nothing changed: 119k of 128k sound events in a 100 s
+            // take. Keep an update only when it moves or sounds different, or
+            // half a second after the last one kept for that sound.
+            if (action == DirectorReplaySoundAction.Update && captured.InstanceId != 0)
+            {
+                if (lastCapturedSoundUpdate.TryGetValue(captured.InstanceId, out DirectorReplaySoundEvent? kept)
+                    && ReferenceEquals(lastCapturedSoundUpdateDocument, active)
+                    && captured.TimeSeconds - kept.TimeSeconds < 0.5d
+                    && !SoundUpdateDiffers(kept, captured))
+                {
+                    return;
+                }
+                if (!ReferenceEquals(lastCapturedSoundUpdateDocument, active))
+                {
+                    lastCapturedSoundUpdate.Clear();
+                    lastCapturedSoundUpdateDocument = active;
+                }
+                lastCapturedSoundUpdate[captured.InstanceId] = captured;
+            }
             if (action == DirectorReplaySoundAction.Update
                 && active.SoundEvents.LastOrDefault() is DirectorReplaySoundEvent previous
                 && previous.Action == DirectorReplaySoundAction.Update
@@ -6031,6 +6051,21 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 active.SoundEvents.Add(captured);
             }
         }
+    }
+
+    private readonly Dictionary<long, DirectorReplaySoundEvent> lastCapturedSoundUpdate = new();
+    private DirectorReplayDocument? lastCapturedSoundUpdateDocument;
+
+    private static bool SoundUpdateDiffers(DirectorReplaySoundEvent kept, DirectorReplaySoundEvent next)
+    {
+        static bool Far(double a, double b, double tolerance) => Math.Abs(a - b) > tolerance;
+        static bool Relative(float a, float b) => Math.Abs(a - b) > 0.02f * Math.Max(0.05f, Math.Max(Math.Abs(a), Math.Abs(b)));
+        return Far(kept.X, next.X, 0.25) || Far(kept.Y, next.Y, 0.25) || Far(kept.Z, next.Z, 0.25)
+            || kept.RelativePosition != next.RelativePosition || kept.ShouldLoop != next.ShouldLoop
+            || Relative(kept.Volume, next.Volume) || Relative(kept.Pitch, next.Pitch)
+            || Far(kept.PitchOffset, next.PitchOffset, 0.01) || Relative(kept.LowPassFilter, next.LowPassFilter)
+            || Far(kept.ReverbDecayTime, next.ReverbDecayTime, 0.05) || kept.Range != next.Range
+            || kept.Location != next.Location;
     }
 
     private static float ReadSoundPlaybackPosition(ILoadedSound sound)

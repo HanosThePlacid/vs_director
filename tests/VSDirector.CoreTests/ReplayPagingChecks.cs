@@ -101,6 +101,14 @@ internal static class ReplayPagingChecks
         doc.WorldSnapshot.Chunks.Add(new() { CapturedAtSeconds = 1, SolidRuns = [new() { BlockId = 9, Length = 32768 }] });
         doc.WorldSnapshot.BlockEntities.Add(new() { ClassName = "KnappingSurface", Data = [9, 8] });
         doc.BlockEvents.Add(new() { TimeSeconds = 2, BlockEntityCaptured = true, BlockEntityData = [6] });
+        // Batched pages: more block entities than one page holds, empty blobs, and
+        // chunks with several runs, no fluid and empty solid lists.
+        for (int i = 0; i < 300; i++)
+            doc.WorldSnapshot.BlockEntities.Add(new() { X = i, ClassName = "Generic", Data = i % 7 == 0 ? [] : Enumerable.Range(0, i % 50).Select(v => (byte)(v + i)).ToArray() });
+        for (int i = 0; i < 40; i++)
+            doc.WorldSnapshot.Chunks.Add(new() { ChunkX = i, CapturedAtSeconds = 1,
+                SolidRuns = [.. Enumerable.Range(0, i % 5).Select(r => new DirectorReplayBlockRun { BlockId = i * 10 + r, Length = 32768 / 5 })],
+                FluidRuns = i % 3 == 0 ? [new() { BlockId = i, Length = 32768 }] : [] });
         var expected = DirectorReplayMath.Normalize(doc);
         DirectorReplayIO.Save(path, doc);
         Require(!File.Exists(path + ".pages"), "New recording duplicated its primary file.");
@@ -121,6 +129,15 @@ internal static class ReplayPagingChecks
         Require(track.InitialState.SequenceEqual(new byte[]{1, 2}) && track.States[0].Data.Single() == 7, "Native actor state lost.");
         Require(loaded.WorldSnapshot.Chunks[0].SolidRuns[0].BlockId == 9 && loaded.WorldSnapshot.BlockEntities[0].Data[1] == 8
             && loaded.BlockEvents[pages.BlockPositions.Single().Indices.Single()].BlockEntityData[0] == 6, "Historical terrain lost.");
+        for (int i = 0; i < doc.WorldSnapshot.BlockEntities.Count; i++)
+            Require(loaded.WorldSnapshot.BlockEntities[i].Data.SequenceEqual(doc.WorldSnapshot.BlockEntities[i].Data), $"Batched block entity {i} differs.");
+        for (int i = 0; i < expected.WorldSnapshot.Chunks.Count; i++)
+        {
+            var want = expected.WorldSnapshot.Chunks[i]; var got = loaded.WorldSnapshot.Chunks[i];
+            Require(got.SolidRuns.Count == want.SolidRuns.Count && got.FluidRuns.Count == want.FluidRuns.Count
+                && Enumerable.Range(0, want.SolidRuns.Count).All(r => got.SolidRuns[r].BlockId == want.SolidRuns[r].BlockId && got.SolidRuns[r].Length == want.SolidRuns[r].Length)
+                && Enumerable.Range(0, want.FluidRuns.Count).All(r => got.FluidRuns[r].BlockId == want.FluidRuns[r].BlockId), $"Batched chunk {i} differs.");
+        }
         var editable = DirectorReplayIO.LoadAsync(path).GetAwaiter().GetResult();
         Require(!editable.Actors[0].Samples.IsReadOnly && editable.Actors[0].Samples[0].RightHandItem[0] == 0, "Eager load must be independently editable.");
         var stale = DirectorReplayPages.TryOpen(path)!;
