@@ -407,6 +407,30 @@ internal static class DirectorCommands
                     })
                 .EndSubCommand()
             .EndSubCommand()
+            .BeginSubCommand("spectate")
+                .WithDescription("Live spectate a player: .director spectate <player> [first|third], next, prev, view")
+                .WithArgs(parsers.OptionalWord("player"), parsers.OptionalWord("view"))
+                .HandleWith(args =>
+                {
+                    string first = (args[0] as string ?? string.Empty).Trim();
+                    string second = (args[1] as string ?? string.Empty).Trim().ToLowerInvariant();
+                    CameraFollowViewMode? mode = second switch
+                    {
+                        "first" or "fp" or "eyes" => CameraFollowViewMode.FirstPerson,
+                        "third" or "tp" => CameraFollowViewMode.ThirdPerson,
+                        _ => null
+                    };
+                    string message;
+                    bool ok = first.ToLowerInvariant() switch
+                    {
+                        "next" => system.TrySpectateCycle(1, out message),
+                        "prev" or "previous" => system.TrySpectateCycle(-1, out message),
+                        "view" => system.TrySpectateToggleView(out message),
+                        _ => system.TrySpectate(first, mode, out message),
+                    };
+                    return ok ? TextCommandResult.Success() : TextCommandResult.Error(message);
+                })
+            .EndSubCommand()
             .BeginSubCommand("exit")
                 .WithDescription("Exit the active camera")
                 .HandleWith(_ => { system.ExitCamera(); return TextCommandResult.Success(); })

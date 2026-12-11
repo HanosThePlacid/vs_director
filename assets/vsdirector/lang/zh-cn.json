@@ -1087,6 +1087,7 @@
   "escape-resume-replay": "继续回放",
   "escape-exit-replay": "退出回放",
   "escape-offscreen-source-placeholder": "选择离屏来源（可不选）",
+  "escape-offscreen-source-none": "尚无已保存的相机或路径",
   "escape-offscreen-render": "离屏渲染",
   "escape-stop-offscreen-render": "停止离屏",
   "escape-camera-name-placeholder": "机位名称",
@@ -3422,5 +3423,11 @@
   "head-ChangeZoomSmoothing": "变焦时调整鼠标平滑",
   "head-ZoomSmoothing": "变焦鼠标平滑",
   "head-camera-required": "请先启用导演相机，再录制头部运动。",
-  "head-no-duration": "此位置已到回放末尾，请把头部运动关键帧移到更早的位置。"
+  "head-no-duration": "此位置已到回放末尾，请把头部运动关键帧移到更早的位置。",
+  "spectate-usage": "用法：.director spectate <玩家> [first|third]，然后 next、prev 或 view。",
+  "spectate-self": "不能观战自己。",
+  "spectate-nobody": "没有其他在线玩家可观战。",
+  "spectate-not-ready": "世界仍在加载。",
+  "spectate-first": "正在以 {0} 的视角观战。.director spectate view 切换第三人称，next/prev 切换玩家，{1} 退出。",
+  "spectate-third": "正在以第三人称观战 {0}（拖动鼠标环绕）。.director spectate view 切换第一人称，next/prev 切换玩家，{1} 退出。"
 }

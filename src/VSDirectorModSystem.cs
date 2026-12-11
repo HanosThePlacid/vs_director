@@ -3004,6 +3004,94 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return true;
     }
 
+    private const string LiveSpectateRigName = "Live spectate";
+
+    /// <summary>
+    /// Live spectate: latch the camera onto a player in real time, through their
+    /// eyes or orbiting behind them. Reuses one saved follow camera ("Live
+    /// spectate") so remote chunk streaming, Esc/F10 exit and orbiting all work
+    /// as for any follow camera. Far players are streamed by the server.
+    /// </summary>
+    internal bool TrySpectate(string selector, CameraFollowViewMode? viewMode, out string message)
+    {
+        message = string.Empty;
+        if (!EnsurePermission(DirectorPermission.FollowCameras, out message)) return false;
+        if (library is null || capi is null) { message = Lang.Get("vsdirector:spectate-not-ready"); return false; }
+        CameraFollowRig? existing = library.FindFollowRig(LiveSpectateRigName);
+        string uid;
+        string name;
+        if (string.IsNullOrWhiteSpace(selector))
+        {
+            if (existing is null || string.IsNullOrEmpty(existing.TargetPlayerUid))
+            { message = Lang.Get("vsdirector:spectate-usage"); return false; }
+            uid = existing.TargetPlayerUid;
+            name = existing.TargetDisplayName;
+        }
+        else
+        {
+            if (FindFollowTarget(selector) is not DirectorFollowTarget target || target.TargetType != CameraFollowTargetType.Player)
+            { message = Lang.Get("vsdirector:follow-target-not-found", selector); return false; }
+            if (target.PlayerUid == capi.World.Player?.PlayerUID)
+            { message = Lang.Get("vsdirector:spectate-self"); return false; }
+            uid = target.PlayerUid;
+            name = target.DisplayName;
+        }
+
+        CameraFollowRig rig = existing?.DeepClone() ?? new CameraFollowRig
+        {
+            Name = LiveSpectateRigName,
+            MotionMode = CameraFollowMotionMode.Smooth,
+            Anchor = CameraFollowAnchor.Head,
+            SmoothTimeSeconds = 0.08,
+            DelaySeconds = 0,
+            CreatedUtc = DateTimeOffset.UtcNow,
+        };
+        rig.TargetType = CameraFollowTargetType.Player;
+        rig.TargetPlayerUid = uid;
+        rig.TargetEntityId = 0;
+        rig.TargetDisplayName = name;
+        if (viewMode is { } mode) rig.ViewMode = mode;
+        rig.ModifiedUtc = DateTimeOffset.UtcNow;
+
+        CameraLibraryDocument before = library.Document;
+        if (existing is null) rig = library.AddFollowRig(rig);
+        else library.UpdateFollowRig(rig);
+        if (!PersistOrRollback(before, out message)) return false;
+
+        if (!TryActivateFollowRig(rig.Id, showNotification: false))
+        { message = Lang.Get("vsdirector:follow-start-failed"); return false; }
+        message = Lang.Get(rig.ViewMode == CameraFollowViewMode.FirstPerson ? "vsdirector:spectate-first" : "vsdirector:spectate-third",
+            name, ExitHotkeyLabel);
+        Show(message);
+        return true;
+    }
+
+    /// <summary>Switch live spectate to the next (or previous) online player.</summary>
+    internal bool TrySpectateCycle(int direction, out string message)
+    {
+        message = string.Empty;
+        if (capi is null) return false;
+        string self = capi.World.Player?.PlayerUID ?? string.Empty;
+        var players = capi.World.AllOnlinePlayers
+            .Where(player => player.PlayerUID != self)
+            .OrderBy(player => player.PlayerName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (players.Count == 0) { message = Lang.Get("vsdirector:spectate-nobody"); return false; }
+        string current = library?.FindFollowRig(LiveSpectateRigName)?.TargetPlayerUid ?? string.Empty;
+        int index = players.FindIndex(player => player.PlayerUID == current);
+        index = index < 0 ? (direction > 0 ? 0 : players.Count - 1) : ((index + direction) % players.Count + players.Count) % players.Count;
+        return TrySpectate("player:" + players[index].PlayerUID, null, out message);
+    }
+
+    /// <summary>Toggle live spectate between first person and third person.</summary>
+    internal bool TrySpectateToggleView(out string message)
+    {
+        CameraFollowRig? rig = library?.FindFollowRig(LiveSpectateRigName);
+        if (rig is null) { message = Lang.Get("vsdirector:spectate-usage"); return false; }
+        return TrySpectate(string.Empty, rig.ViewMode == CameraFollowViewMode.FirstPerson
+            ? CameraFollowViewMode.ThirdPerson : CameraFollowViewMode.FirstPerson, out message);
+    }
+
     internal bool TryActivateFollowRig(Guid id, bool showNotification = true)
     {
         if (!EnsurePermission(DirectorPermission.FollowCameras, out string permissionError))
