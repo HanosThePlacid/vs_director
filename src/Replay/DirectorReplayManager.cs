@@ -1892,6 +1892,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 : 0,
             WeatherCaptureVersion = DirectorReplayWeatherVisualPatch.CanReadLiveWeather(capi)
                 ? DirectorReplayDocument.CurrentWeatherCaptureVersion
+                : 0,
+            AmbientCaptureVersion = DirectorReplayAmbientParticlePatch.IsAvailable
+                ? DirectorReplayDocument.CurrentAmbientCaptureVersion
                 : 0
         };
         StampRecordingWorld(document);
@@ -4368,6 +4371,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 exception.GetBaseException().Message);
         }
         playback = null;
+        if (capi.World is ClientMain ambientGame)
+        {
+            DirectorReplayAmbientParticlePatch.Release(ambientGame);
+        }
         visualEnvironment.Restore();
         ResetReplayParticleFrameState();
         SetPlaybackChunkBuffering(false);
@@ -5404,6 +5411,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             return;
         }
+        // Block ambient emitters are regenerated from terrain on playback.
+        if (active.AmbientCaptureVersion > 0 && DirectorReplayAmbientParticlePatch.IsAmbientParticleSpawnScope)
+        {
+            return;
+        }
 
         try
         {
@@ -5453,6 +5465,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
             return;
         }
         if (active.WeatherCaptureVersion > 0 && DirectorReplayWeatherVisualPatch.IsWeatherParticleSpawnScope)
+        {
+            return;
+        }
+        // Block ambient emitters are regenerated from terrain on playback.
+        if (active.AmbientCaptureVersion > 0 && DirectorReplayAmbientParticlePatch.IsAmbientParticleSpawnScope)
         {
             return;
         }
@@ -9190,6 +9207,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private void ApplyClock(Playback active, double timelineTimeSeconds)
     {
+        DirectorReplayAmbientParticlePatch.LiveAmbientDuringPlayback = active.Document.AmbientCaptureVersion > 0;
+        if (capi.World is ClientMain ambientGame)
+        {
+            DirectorReplayAmbientParticlePatch.FollowCamera(ambientGame, capi.World.ElapsedMilliseconds / 1000d);
+        }
         if (!DirectorReplayMath.TrySampleClock(
             active.Document.ClockSamples,
             active.TimeSeconds,

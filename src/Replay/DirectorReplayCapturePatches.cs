@@ -1482,7 +1482,9 @@ internal static class ReplayAsyncParticleCapturePatch
 
     internal static bool ShouldAllowParticleSpawn(bool suppressLiveParticleSpawns)
         => DirectorCreationRuntime.Current?.ActiveVisuals?.Particles.ShowParticles != false
-            && (!suppressLiveParticleSpawns || DirectorReplayWeatherVisualPatch.AllowsLiveParticleSpawns);
+            && (!suppressLiveParticleSpawns
+                || DirectorReplayWeatherVisualPatch.AllowsLiveParticleSpawns
+                || DirectorReplayAmbientParticlePatch.AllowsLiveParticleSpawns);
 }
 
 [HarmonyPatch(

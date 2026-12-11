@@ -15,6 +15,8 @@ public sealed class DirectorReplayDocument
 
     /// <summary>1: clock samples carry the weather; weather particles are not stored and are spawned live on playback.</summary>
     public const int CurrentWeatherCaptureVersion = 1;
+    /// <summary>1 = block ambient particles (SystemClientTickingBlocks emitters) are not stored; playback spawns them live from terrain.</summary>
+    public const int CurrentAmbientCaptureVersion = 1;
 
     public const string ClientActorCaptureScope = "loaded-client-actors";
 
@@ -77,6 +79,8 @@ public sealed class DirectorReplayDocument
 
     public int WeatherCaptureVersion { get; set; }
 
+    public int AmbientCaptureVersion { get; set; }
+
     public DirectorReplayList<DirectorReplaySoundEvent> SoundEvents { get; set; } = new();
 
     public DirectorReplayList<DirectorReplayVoiceFrame> VoiceFrames { get; set; } = new();
@@ -128,6 +132,7 @@ public sealed class DirectorReplayDocument
                 : ParticleEvents.Where(item => item is not null).Select(item => item.DeepClone()).ToList(),
             ParticleCaptureVersion = ParticleCaptureVersion,
             WeatherCaptureVersion = WeatherCaptureVersion,
+            AmbientCaptureVersion = AmbientCaptureVersion,
             SoundEvents = SoundEvents is null
                 ? new List<DirectorReplaySoundEvent>()
                 : SoundEvents.Where(item => item is not null).Select(item => item.DeepClone()).ToList(),

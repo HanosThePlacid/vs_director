@@ -54,6 +54,10 @@ public static class DirectorReplayMath
                 source?.WeatherCaptureVersion ?? 0,
                 0,
                 DirectorReplayDocument.CurrentWeatherCaptureVersion),
+            AmbientCaptureVersion = Math.Clamp(
+                source?.AmbientCaptureVersion ?? 0,
+                0,
+                DirectorReplayDocument.CurrentAmbientCaptureVersion),
             WorldSnapshot = NormalizeWorldSnapshot(source?.WorldSnapshot, cancellationToken)
         };
         result.IncludesWorldSnapshot = result.WorldSnapshot.Chunks.Count > 0;
