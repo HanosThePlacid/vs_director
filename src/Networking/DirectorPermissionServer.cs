@@ -35,7 +35,7 @@ internal sealed class DirectorPermissionServer : IDisposable
     internal Func<DirectorServerConfig?>? ConfigSource { get; set; }
 
     private readonly long gameModeListener;
-    private readonly Dictionary<string, bool> lastSpectator = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DirectorPermission> lastEffective = new(StringComparer.Ordinal);
 
     /// <summary>Camera tools a player gets from being in spectator game mode.</summary>
     private DirectorPermission SpectatorGrant(IServerPlayer player)
@@ -49,10 +49,12 @@ internal sealed class DirectorPermissionServer : IDisposable
         foreach (IPlayer online in sapi.World.AllOnlinePlayers)
         {
             if (online is not IServerPlayer player || player.ConnectionState != EnumClientState.Playing) continue;
-            bool spectator = SpectatorGrant(player) != DirectorPermission.None;
-            if (lastSpectator.TryGetValue(player.PlayerUID, out bool was) && was == spectator) continue;
-            bool known = lastSpectator.ContainsKey(player.PlayerUID);
-            lastSpectator[player.PlayerUID] = spectator;
+            // Role, privilege and game mode can all change at runtime (/player role,
+            // /gamemode, grantpriv); resend whenever the effective set differs.
+            DirectorPermission effective = EffectivePermissions(player);
+            if (lastEffective.TryGetValue(player.PlayerUID, out DirectorPermission was) && was == effective) continue;
+            bool known = lastEffective.ContainsKey(player.PlayerUID);
+            lastEffective[player.PlayerUID] = effective;
             if (known) SendSnapshot(player, includeRoster: IsAdmin(player));
         }
     }
@@ -180,12 +182,10 @@ internal sealed class DirectorPermissionServer : IDisposable
         }
     }
 
-    private void SendSnapshot(IServerPlayer player, bool includeRoster, string error = "")
+    private DirectorPermission EffectivePermissions(IServerPlayer player)
     {
-        bool isAdmin = IsAdmin(player);
-        DirectorPermission effective = isAdmin
-            ? DirectorPermission.All
-            : DirectorPermissions.DefaultPlayerPermissions | AssignedPermissions(player.PlayerUID) | SpectatorGrant(player);
+        if (IsAdmin(player)) return DirectorPermission.All;
+        DirectorPermission effective = DirectorPermissions.DefaultPlayerPermissions | AssignedPermissions(player.PlayerUID) | SpectatorGrant(player);
         foreach (DirectorPermissionDefinition definition in DirectorPermissions.Definitions)
         {
             if (player.HasPrivilege(definition.Code))
@@ -193,6 +193,13 @@ internal sealed class DirectorPermissionServer : IDisposable
                 effective |= definition.Permission;
             }
         }
+        return effective;
+    }
+
+    private void SendSnapshot(IServerPlayer player, bool includeRoster, string error = "")
+    {
+        bool isAdmin = IsAdmin(player);
+        DirectorPermission effective = EffectivePermissions(player);
 
         DirectorPermissionSnapshot snapshot = new()
         {
