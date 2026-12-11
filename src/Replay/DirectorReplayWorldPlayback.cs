@@ -27,7 +27,10 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private bool backgroundCompared;
     private readonly Dictionary<ReplayChunkKey, BlockKey[]> recordedChangesByChunk;
 
-    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn> columns) => observation = columns;
+    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn>? columns) => observation = columns;
+
+    /// <summary>Why the world last started catching up; logged by the manager when playback stalls.</summary>
+    internal string SyncReason { get; private set; } = string.Empty;
 
     private bool InObservation(ReplayChunkKey key) => observation is null
         || observation.Contains(new(key.X, key.Z, document.WorldSnapshot.Dimension));
@@ -84,6 +87,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             }
             if (historyRefreshChunk == key) historyRefreshIndex = 0;
             else if (historyRefreshSet.Add(key)) historyRefreshQueue.Enqueue(key);
+            if (phase != ApplyPhase.Baseline)
+                SyncReason = $"server sent chunk {x},{y},{z} (dimension {dimension}){(InObservation(key) ? string.Empty : " outside camera area, background")}";
         }
     }
     private const int ChunkSize = GlobalConstants.ChunkSize;
@@ -448,10 +453,15 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         if (synchronize)
         {
             synchronizing = true;
+            SyncReason = $"seek to {time:0.###}s (applied {appliedTime:0.###}s)";
         }
         if (phase == ApplyPhase.Baseline)
         {
-            if (time + 0.000001d < baselineTime) BeginBaseline(time);
+            if (time + 0.000001d < baselineTime)
+            {
+                SyncReason = $"full rebuild: time {time:0.###}s before running rebuild {baselineTime:0.###}s";
+                BeginBaseline(time);
+            }
             return;
         }
 
@@ -461,6 +471,9 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             || (historicalSolid is not null && historicalChunkIndex < historicalChunks.Length
                 && time + 0.000001d < historicalChunks[historicalChunkIndex].CapturedAtSeconds))
         {
+            SyncReason = time + 0.000001d < appliedTime
+                ? $"full rebuild: time went back {appliedTime - time:0.####}s ({appliedTime:0.###}s to {time:0.###}s)"
+                : $"full rebuild: indexed seek {appliedTime:0.###}s to {time:0.###}s";
             BeginBaseline(time);
             return;
         }

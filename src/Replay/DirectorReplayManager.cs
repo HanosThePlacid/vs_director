@@ -2629,6 +2629,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // the continuous event path so particles retain their live age and
         // do not get cleared/rebuilt for every rendered frame.
         bool continuous = advancing && next >= active.TimeSeconds && next - active.TimeSeconds <= .5;
+        if (!continuous && advancing)
+            capi.Logger.Notification("VS Director: timeline playback jumped {0:0.###}s to {1:0.###}s; treated as a seek.",
+                active.TimeSeconds, next);
         active.TimeSeconds = next;
         if (!continuous) active.TimedEventSeekPending = true;
         ApplyPlaybackFrame(active);
@@ -4618,6 +4621,27 @@ internal sealed partial class DirectorReplayManager : IDisposable
     /// True when recorded terrain the server will not send is built on the client
     /// instead: multiplayer, and the server does not stream terrain for replays.
     /// </summary>
+    private const int GhostObservationRadiusChunks = 2;
+
+    private HashSet<DirectorReplayPreloadColumn>? GhostObservationColumns(Playback active)
+    {
+        var columns = new HashSet<DirectorReplayPreloadColumn>();
+        void Around(double x, double z, int dimension)
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(z)) return;
+            int cx = (int)Math.Floor(x / GlobalConstants.ChunkSize), cz = (int)Math.Floor(z / GlobalConstants.ChunkSize);
+            for (int dx = -GhostObservationRadiusChunks; dx <= GhostObservationRadiusChunks; dx++)
+            for (int dz = -GhostObservationRadiusChunks; dz <= GhostObservationRadiusChunks; dz++)
+                columns.Add(new DirectorReplayPreloadColumn(cx + dx, cz + dz, dimension));
+        }
+        if (controller.IsActive && controller.CurrentPose is { } pose) Around(pose.X, pose.Z, pose.Dimension);
+        if (DirectorReplayAnchorSelector.TrySelect(active.Document, active.TimeSeconds,
+                capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor))
+            Around(anchor.X, anchor.Z, anchor.Dimension);
+        // Nothing to anchor to (yet): keep the old rule, every chunk holds playback.
+        return columns.Count == 0 ? null : columns;
+    }
+
     private bool UsesGhostTerrain(DirectorReplayDocument document)
         => config.ReplayShowFarTerrain
             && !capi.IsSinglePlayer
@@ -8074,6 +8098,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
             var plan = BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan);
             world.SetObservationColumns(plan.ObservationColumnSet);
         }
+        else if (active.WorldPlayback is { } ghostWorld && UsesGhostTerrain(active.Document))
+        {
+            // Without VS Director on the server there is no preload plan. Only
+            // chunks around the camera and the recorded player hold playback;
+            // a chunk the server sends anywhere else is restored in the background.
+            ghostWorld.SetObservationColumns(GhostObservationColumns(active));
+        }
         long updateStarted = Stopwatch.GetTimestamp();
         double audioWorkMs = 0;
         double timelineTimeSeconds = active.TimeSeconds;
@@ -8123,10 +8154,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
                     active.WorldPlayback.Advance(config.ReplayWorldOperationsPerFrame);
                     if (active.WorldPlayback.IsSynchronizing)
                     {
+                        LogPlaybackStall(active, active.WorldPlayback.SyncReason);
                         return;
                     }
                 }
             }
+            EndPlaybackStall(active);
             if (resetTimedEvents || active.VisualClockDirty || Math.Abs(active.TimeSeconds - previousTime) > TimeEpsilon
                 || VSDirector.Runtime.DirectorCreationRuntime.Current?.ActiveVisuals is not null
                 || active.Document.ViewportTimeline.Tracks.Any(t => t.TrackType == DirectorReplayElementTrackType.Weather))
@@ -11783,6 +11816,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
             CleanupFailedPlaybackStart();
             PlaybackStateChanged?.Invoke();
         }
+    }
+
+    private long playbackStallStartedMs = -1;
+    private string playbackStallReason = string.Empty;
+
+    private void LogPlaybackStall(Playback active, string reason)
+    {
+        if (playbackStallStartedMs >= 0) return;
+        playbackStallStartedMs = Environment.TickCount64;
+        playbackStallReason = string.IsNullOrEmpty(reason) ? "unknown" : reason;
+        capi.Logger.Notification("VS Director: replay paused to catch up the world at {0:0.###}s: {1}.",
+            active.TimeSeconds, playbackStallReason);
+    }
+
+    private void EndPlaybackStall(Playback active)
+    {
+        if (playbackStallStartedMs < 0) return;
+        capi.Logger.Notification("VS Director: replay resumed at {0:0.###}s after {1} ms ({2}).",
+            active.TimeSeconds, Environment.TickCount64 - playbackStallStartedMs, playbackStallReason);
+        playbackStallStartedMs = -1;
     }
 
     private bool IsPlaybackObservationAreaReady(DirectorReplayDocument document, double timeSeconds)
