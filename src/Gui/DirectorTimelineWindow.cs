@@ -13,6 +13,8 @@ namespace VSDirector.Gui;
 /// </summary>
 internal sealed class DirectorTimelineWindow : DirectorImGuiDialog
 {
+    protected override bool NeedsFreeCursor => false;
+
     private abstract record Command(double X, double Y, double Width, double Height);
     private sealed record ShapeCommand(string Id, string Classes, string Text, string Icon, string Title,
         double X, double Y, double Width, double Height) : Command(X, Y, Width, Height);

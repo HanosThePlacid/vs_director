@@ -12,6 +12,8 @@ namespace VSDirector.Gui;
 /// <summary>Native VSImGui window used by the remaining workspace composers.</summary>
 internal sealed class DirectorImGuiWindow : DirectorImGuiDialog
 {
+    protected override bool NeedsFreeCursor => false;
+
     private static readonly HashSet<object> Hosts = new(ReferenceEqualityComparer.Instance);
     private static readonly HashSet<object> DockedHosts = new(ReferenceEqualityComparer.Instance);
     private readonly ICoreClientAPI api;
