@@ -1,3 +1,4 @@
+using Vintagestory.API.Common;
 using Vintagestory.API.Server;
 using Vintagestory.API.Config;
 
@@ -26,13 +27,41 @@ internal sealed class DirectorPermissionServer : IDisposable
         channel = sapi.Network.GetChannel(DirectorNetwork.ChannelName)
             .SetMessageHandler<DirectorPermissionRequest>(OnRequest);
         sapi.Event.PlayerNowPlaying += OnPlayerNowPlaying;
+        // Game mode can change at any time (/gamemode); resend when it does.
+        gameModeListener = sapi.Event.RegisterGameTickListener(_ => CheckGameModes(), 1000);
+    }
+
+    /// <summary>Server config, read on each check so /reload-style changes apply.</summary>
+    internal Func<DirectorServerConfig?>? ConfigSource { get; set; }
+
+    private readonly long gameModeListener;
+    private readonly Dictionary<string, bool> lastSpectator = new(StringComparer.Ordinal);
+
+    /// <summary>Camera tools a player gets from being in spectator game mode.</summary>
+    private DirectorPermission SpectatorGrant(IServerPlayer player)
+        => ConfigSource?.Invoke()?.SpectatorModeCameraTools != false
+            && player.WorldData?.CurrentGameMode == EnumGameMode.Spectator
+                ? DirectorPermissions.SpectatorPermissions
+                : DirectorPermission.None;
+
+    private void CheckGameModes()
+    {
+        foreach (IPlayer online in sapi.World.AllOnlinePlayers)
+        {
+            if (online is not IServerPlayer player || player.ConnectionState != EnumClientState.Playing) continue;
+            bool spectator = SpectatorGrant(player) != DirectorPermission.None;
+            if (lastSpectator.TryGetValue(player.PlayerUID, out bool was) && was == spectator) continue;
+            bool known = lastSpectator.ContainsKey(player.PlayerUID);
+            lastSpectator[player.PlayerUID] = spectator;
+            if (known) SendSnapshot(player, includeRoster: IsAdmin(player));
+        }
     }
 
     public bool Has(IServerPlayer player, DirectorPermission permission)
     {
         if (permission == DirectorPermission.None || DirectorPermissions.Sanitize((long)permission) != permission) return false;
         if (IsAdmin(player)
-            || (DirectorPermissions.DefaultPlayerPermissions & permission) == permission)
+            || ((DirectorPermissions.DefaultPlayerPermissions | SpectatorGrant(player)) & permission) == permission)
         {
             return true;
         }
@@ -49,7 +78,10 @@ internal sealed class DirectorPermissionServer : IDisposable
     }
 
     public void Dispose()
-        => sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
+    {
+        sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
+        sapi.Event.UnregisterGameTickListener(gameModeListener);
+    }
 
     private void OnPlayerNowPlaying(IServerPlayer player)
     {
@@ -153,7 +185,7 @@ internal sealed class DirectorPermissionServer : IDisposable
         bool isAdmin = IsAdmin(player);
         DirectorPermission effective = isAdmin
             ? DirectorPermission.All
-            : DirectorPermissions.DefaultPlayerPermissions | AssignedPermissions(player.PlayerUID);
+            : DirectorPermissions.DefaultPlayerPermissions | AssignedPermissions(player.PlayerUID) | SpectatorGrant(player);
         foreach (DirectorPermissionDefinition definition in DirectorPermissions.Definitions)
         {
             if (player.HasPrivilege(definition.Code))

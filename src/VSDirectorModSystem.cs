@@ -1692,6 +1692,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         permissionServer = new DirectorPermissionServer(api);
         performanceServer = new DirectorPerformanceServer(api, permissionServer);
         anchorServer = new DirectorAnchorServer(api, permissionServer);
+        permissionServer.ConfigSource = () => anchorServer?.Config;
         VSDirector.ServerRecording.DirectorServerRecordingService.Patch(serverHarmony, api.Logger);
         serverRecording = new VSDirector.ServerRecording.DirectorServerRecordingService(api, anchorServer.Config, permissionServer);
     }

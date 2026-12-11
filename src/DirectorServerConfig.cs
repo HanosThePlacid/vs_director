@@ -10,6 +10,14 @@ public sealed class DirectorServerConfig
 
     public bool AllowCrossDimensionAnchors { get; set; } = true;
 
+    /// <summary>
+    /// Players in spectator game mode get the camera tools (free camera, saved
+    /// cameras, paths, follow cameras, live spectating, replays) without a
+    /// privilege. Spectators can already fly through terrain, so this shows them
+    /// nothing new; ordinary players still need the vsdirector.* privileges.
+    /// </summary>
+    public bool SpectatorModeCameraTools { get; set; } = true;
+
     // ----- Server-wide recording (off until an admin runs /serverreplay on) -----
 
     /// <summary>Kept across restarts: recording resumes when the server starts.</summary>

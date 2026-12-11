@@ -50,6 +50,12 @@ public static class DirectorPermissions
     public static readonly DirectorPermission DefaultPlayerPermissions
         = DirectorPermission.OffscreenCurrentView;
 
+    /// <summary>Camera tools granted to players in spectator game mode when the server allows it.</summary>
+    public static readonly DirectorPermission SpectatorPermissions
+        = DirectorPermission.FreeCamera | DirectorPermission.CameraLibrary | DirectorPermission.PathLibrary
+            | DirectorPermission.CameraSequences | DirectorPermission.FollowCameras | DirectorPermission.ReplayCapture
+            | DirectorPermission.ReplayPlayback | DirectorPermission.OffscreenSavedSources | DirectorPermission.RemoteChunkAccess;
+
     // Local tools can operate on data already received by the client. These
     // permissions never authorize server-side chunk loading or player changes.
     public static readonly DirectorPermission ClientOnlyPermissions
