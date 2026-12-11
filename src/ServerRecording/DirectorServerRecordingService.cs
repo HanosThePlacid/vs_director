@@ -231,6 +231,37 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
     private void RegisterCommand()
     {
         var parsers = sapi.ChatCommands.Parsers;
+        sapi.ChatCommands.Create("directoraccess")
+            .WithDescription("What ordinary players may do with VS Director: off (nothing) or safe [max camera distance]; no argument shows the current mode")
+            .RequiresPrivilege(Privilege.controlserver)
+            .WithArgs(parsers.OptionalWord("mode"), parsers.OptionalInt("distance", -1))
+            .HandleWith(args =>
+            {
+                string mode = (args[0] as string ?? string.Empty).Trim().ToLowerInvariant();
+                int distance = args[1] is int value ? value : -1;
+                switch (mode)
+                {
+                    case "":
+                    case "status":
+                        break;
+                    case "off":
+                        config.PlayerAccess = "Off";
+                        SaveConfig();
+                        break;
+                    case "safe":
+                        config.PlayerAccess = "Safe";
+                        if (distance >= 0) config.SafeCameraMaxDistance = distance;
+                        SaveConfig();
+                        break;
+                    default:
+                        return TextCommandResult.Error("Use /directoraccess off, /directoraccess safe [distance] or /directoraccess status.");
+                }
+                bool safe = string.Equals(config.PlayerAccess?.Trim(), "Safe", StringComparison.OrdinalIgnoreCase);
+                return TextCommandResult.Success(safe
+                    ? $"VS Director player access: Safe. Ordinary players can record and use cameras; cameras stay out of blocks and underground"
+                        + (config.SafeCameraMaxDistance > 0 ? $" and within {config.SafeCameraMaxDistance} blocks of the player." : ".")
+                    : "VS Director player access: Off. Ordinary players cannot use VS Director; staff need vsdirector.* privileges.");
+            });
         sapi.ChatCommands.Create("serverreplay")
             .WithDescription("VS Director server-wide recording: on, off, status, list, prune, keep <days|forever>, cap <GB|none>, notice <text>")
             .RequiresPrivilege(Privilege.controlserver)
