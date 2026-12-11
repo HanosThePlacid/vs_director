@@ -14,6 +14,7 @@ internal sealed partial class DirectorWorkspaceHud
     private static void AddWorldSmartPresets(PresetAdder add)
     {
         AddMoodPacks(add);
+        AddActivityPresets(add);
         add("smart-build-timelapse", PresetSmartGroup, "Smart: build timelapse",
             "The whole recording's main building site, first block to last, squeezed into 20 s from a high three-quarter view swinging a quarter turn, while the sun runs from sunrise to sunset; ends on a 6 s golden-hour hero shot of the finished build.",
             c =>

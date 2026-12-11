@@ -157,6 +157,12 @@ internal sealed partial class DirectorWorkspaceHud
                 if (penalty < best) { best = penalty; chosen = candidates[i]; bestSide = side; }
             }
         }
+        if (best > 0.4d && k.FollowViewMode != CameraFollowViewMode.FirstPerson)
+        {
+            // Too tight for any third-person spot (narrow tunnel): go through the player's eyes.
+            k.FollowViewMode = CameraFollowViewMode.FirstPerson;
+            return;
+        }
         if (!ReferenceEquals(chosen, k))
         {
             k.FollowOrbitAngleDegrees = chosen.FollowOrbitAngleDegrees;
