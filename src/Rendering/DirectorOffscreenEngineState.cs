@@ -523,6 +523,7 @@ internal sealed class DirectorOffscreenEngineState
             game.PerspectiveViewMat[index] = viewMatrix[index];
         }
 
+        DirectorOffscreenCullerCamera.Begin(entityCameraPosition);
         game.EntityPlayer.CameraPos.Set(eye);
         if (game.player is not null)
         {
@@ -613,6 +614,7 @@ internal sealed class DirectorOffscreenEngineState
 
         camera.Restore(game.MainCamera);
         game.EntityPlayer.CameraPos.Set(entityCameraPosition);
+        DirectorOffscreenCullerCamera.End();
         if (game.player is not null)
         {
             game.player.CameraYaw = playerCameraYaw;
