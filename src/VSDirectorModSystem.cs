@@ -1605,7 +1605,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         actionEnvironment = new DirectorActionEnvironmentController(api);
         controller = new DirectorCameraController(api, config, () => HasPermission(DirectorPermission.FreeCamera))
         {
-            RestrictUnderground = () => RestrictsUnderground && !(replay?.IsPlaying ?? false)
+            RestrictUnderground = () => RestrictsUnderground && !(replay?.IsPlaying ?? false),
+            CameraMaxDistance = () => replay?.IsPlaying ?? false ? 0 : permissionClient?.CameraMaxDistance ?? 0
         };
         controller.PathCompleted += OnPathCompleted;
         controller.SequenceCompleted += OnSequenceCompleted;

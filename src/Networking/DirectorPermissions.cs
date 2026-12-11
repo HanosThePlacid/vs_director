@@ -60,6 +60,12 @@ public static class DirectorPermissions
     public static readonly DirectorPermission DefaultPlayerPermissions
         = DirectorPermission.OffscreenCurrentView;
 
+    /// <summary>Tools every ordinary player gets when the server's PlayerAccess is "Safe".</summary>
+    public static readonly DirectorPermission SafePlayerPermissions
+        = DirectorPermission.OffscreenCurrentView | DirectorPermission.OffscreenSavedSources
+            | DirectorPermission.FreeCamera | DirectorPermission.CameraLibrary | DirectorPermission.PathLibrary
+            | DirectorPermission.FollowCameras | DirectorPermission.ReplayCapture | DirectorPermission.ReplayPlayback;
+
     /// <summary>Camera tools granted to players in spectator game mode when the server allows it.</summary>
     public static readonly DirectorPermission SpectatorPermissions
         = DirectorPermission.FreeCamera | DirectorPermission.CameraLibrary | DirectorPermission.PathLibrary

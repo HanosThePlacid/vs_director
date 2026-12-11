@@ -18,6 +18,19 @@ public sealed class DirectorServerConfig
     /// </summary>
     public bool SpectatorModeCameraTools { get; set; } = true;
 
+    /// <summary>
+    /// What ordinary players (no vsdirector.* privileges, not admin) may do:
+    /// "Off" = nothing, VS Director is closed to them;
+    /// "Safe" = record and replay themselves, free/follow cameras and saved
+    /// cameras/paths, but the camera can never enter blocks or go underground,
+    /// stays within SafeCameraMaxDistance of the player, and replays keep only
+    /// sky-visible terrain. Privileges granted per player or role add on top.
+    /// </summary>
+    public string PlayerAccess { get; set; } = "Off";
+
+    /// <summary>Safe mode: blocks the camera may be from its player (0 = no limit).</summary>
+    public int SafeCameraMaxDistance { get; set; } = 32;
+
     // ----- Server-wide recording (off until an admin runs /serverreplay on) -----
 
     /// <summary>Kept across restarts: recording resumes when the server starts.</summary>

@@ -35,7 +35,7 @@ internal sealed class DirectorPermissionServer : IDisposable
     internal Func<DirectorServerConfig?>? ConfigSource { get; set; }
 
     private readonly long gameModeListener;
-    private readonly Dictionary<string, DirectorPermission> lastEffective = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (DirectorPermission Permissions, int Distance)> lastEffective = new(StringComparer.Ordinal);
 
     /// <summary>Camera tools a player gets from being in spectator game mode.</summary>
     private DirectorPermission SpectatorGrant(IServerPlayer player)
@@ -51,8 +51,8 @@ internal sealed class DirectorPermissionServer : IDisposable
             if (online is not IServerPlayer player || player.ConnectionState != EnumClientState.Playing) continue;
             // Role, privilege and game mode can all change at runtime (/player role,
             // /gamemode, grantpriv); resend whenever the effective set differs.
-            DirectorPermission effective = EffectivePermissions(player);
-            if (lastEffective.TryGetValue(player.PlayerUID, out DirectorPermission was) && was == effective) continue;
+            var effective = (EffectivePermissions(player), ConfigSource?.Invoke()?.SafeCameraMaxDistance ?? 0);
+            if (lastEffective.TryGetValue(player.PlayerUID, out var was) && was == effective) continue;
             bool known = lastEffective.ContainsKey(player.PlayerUID);
             lastEffective[player.PlayerUID] = effective;
             if (known) SendSnapshot(player, includeRoster: IsAdmin(player));
@@ -63,7 +63,7 @@ internal sealed class DirectorPermissionServer : IDisposable
     {
         if (permission == DirectorPermission.None || DirectorPermissions.Sanitize((long)permission) != permission) return false;
         if (IsAdmin(player)
-            || ((DirectorPermissions.DefaultPlayerPermissions | SpectatorGrant(player)) & permission) == permission)
+            || ((BasePermissions() | SpectatorGrant(player)) & permission) == permission)
         {
             return true;
         }
@@ -76,7 +76,7 @@ internal sealed class DirectorPermissionServer : IDisposable
 
         return DirectorPermissions.Definitions
             .Where(definition => (permission & definition.Permission) != 0)
-            .All(definition => ((assigned | DirectorPermissions.DefaultPlayerPermissions) & definition.Permission) != 0 || player.HasPrivilege(definition.Code));
+            .All(definition => ((assigned | BasePermissions()) & definition.Permission) != 0 || player.HasPrivilege(definition.Code));
     }
 
     public void Dispose()
@@ -182,10 +182,17 @@ internal sealed class DirectorPermissionServer : IDisposable
         }
     }
 
+    internal bool IsSafeAccess
+        => string.Equals(ConfigSource?.Invoke()?.PlayerAccess?.Trim(), "Safe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What every ordinary player gets from the server's PlayerAccess mode.</summary>
+    private DirectorPermission BasePermissions()
+        => IsSafeAccess ? DirectorPermissions.SafePlayerPermissions : DirectorPermission.None;
+
     private DirectorPermission EffectivePermissions(IServerPlayer player)
     {
         if (IsAdmin(player)) return DirectorPermission.All;
-        DirectorPermission effective = DirectorPermissions.DefaultPlayerPermissions | AssignedPermissions(player.PlayerUID) | SpectatorGrant(player);
+        DirectorPermission effective = BasePermissions() | AssignedPermissions(player.PlayerUID) | SpectatorGrant(player);
         foreach (DirectorPermissionDefinition definition in DirectorPermissions.Definitions)
         {
             if (player.HasPrivilege(definition.Code))
@@ -205,7 +212,10 @@ internal sealed class DirectorPermissionServer : IDisposable
         {
             IsAdmin = isAdmin,
             PermissionMask = (long)effective,
-            Error = error
+            Error = error,
+            CameraMaxDistance = isAdmin || (effective & DirectorPermission.SeeUnderground) != 0
+                ? 0
+                : Math.Max(0, ConfigSource?.Invoke()?.SafeCameraMaxDistance ?? 0)
         };
         if (includeRoster)
         {
@@ -227,7 +237,7 @@ internal sealed class DirectorPermissionServer : IDisposable
                 store.Players.TryGetValue(uid, out DirectorPermissionStoreEntry? entry);
                 var live = sapi.World.PlayerByUid(uid) as IServerPlayer;
                 bool isAdmin = live is not null ? IsAdmin(live) : DirectorPermissions.IsAdminRole(data?.RoleCode) || HasStoredPrivilege(data, Privilege.controlserver);
-                DirectorPermission inherited = DirectorPermissions.DefaultPlayerPermissions;
+                DirectorPermission inherited = BasePermissions();
                 foreach (var definition in DirectorPermissions.Definitions)
                     if (live is not null ? live.HasPrivilege(definition.Code) : HasStoredPrivilege(data, definition.Code)) inherited |= definition.Permission;
                 DirectorPermission permissions = isAdmin

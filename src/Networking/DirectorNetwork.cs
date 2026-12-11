@@ -74,6 +74,10 @@ public sealed class DirectorPermissionSnapshot
 
     [ProtoMember(4)]
     public string Error = string.Empty;
+
+    /// <summary>Safe mode: the camera must stay within this many blocks of the player (0 = no limit).</summary>
+    [ProtoMember(5)]
+    public int CameraMaxDistance;
 }
 
 [ProtoContract]

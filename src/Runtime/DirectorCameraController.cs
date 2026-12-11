@@ -1122,6 +1122,7 @@ internal sealed class DirectorCameraController : IDisposable
         }
         target = LivePoseTransform?.Invoke(target) ?? target;
         target = ResolveCollisionSafePose(target);
+        target = ApplyAntiPeekGuard(target, entity);
         preparedCameraPose = target;
 
         player.OverrideCameraMode = null;
@@ -1550,6 +1551,55 @@ internal sealed class DirectorCameraController : IDisposable
         camera.Z += moveZ * distance;
     }
 
+    /// <summary>Server safe mode: blocks the camera may be from the player (0 = no limit).</summary>
+    internal Func<int>? CameraMaxDistance { get; set; }
+
+    private Vec3d? lastSafeCameraPosition;
+
+    /// <summary>
+    /// Final check on every rendered camera pose, whatever produced it (free
+    /// camera, saved camera, path, sequence, follow, live spectate): when the
+    /// player may not see underground, a pose inside a block or farther than
+    /// the server's limit keeps its rotation but stays at the last allowed spot.
+    /// </summary>
+    private CameraPreset ApplyAntiPeekGuard(CameraPreset pose, EntityPlayer player)
+    {
+        bool restrict = RestrictUnderground?.Invoke() == true;
+        int maxDistance = CameraMaxDistance?.Invoke() ?? 0;
+        if (!restrict && maxDistance <= 0)
+        {
+            lastSafeCameraPosition = null;
+            return pose;
+        }
+
+        Vec3d eye = new(player.Pos.X + player.LocalEyePos.X, player.Pos.Y + player.LocalEyePos.Y, player.Pos.Z + player.LocalEyePos.Z);
+        bool tooFar = maxDistance > 0
+            && (pose.Dimension != player.Pos.Dimension
+                || eye.SquareDistanceTo(pose.X, pose.Y, pose.Z) > (double)maxDistance * maxDistance);
+        bool blocked = restrict && InsideSolid(pose.X, pose.Y, pose.Z);
+        if (!tooFar && !blocked)
+        {
+            lastSafeCameraPosition = new Vec3d(pose.X, pose.Y, pose.Z);
+            return pose;
+        }
+
+        Vec3d fallback = lastSafeCameraPosition is { } last
+            && (maxDistance <= 0 || eye.SquareDistanceTo(last.X, last.Y, last.Z) <= (double)maxDistance * maxDistance)
+                ? last
+                : eye;
+        CameraPreset safe = pose.DeepClone();
+        safe.X = fallback.X;
+        safe.Y = fallback.Y;
+        safe.Z = fallback.Z;
+        safe.Dimension = player.Pos.Dimension;
+        lastSafeCameraPosition = fallback;
+        if (freeCameraActive && activeCamera is { } free)
+        {
+            free.X = fallback.X; free.Y = fallback.Y; free.Z = fallback.Z;
+        }
+        return safe;
+    }
+
     /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>
     internal Func<bool>? RestrictUnderground { get; set; }
 
@@ -1573,6 +1623,8 @@ internal sealed class DirectorCameraController : IDisposable
                     bool full = true;
                     for (int face = 0; face < 6 && full; face++) full = block.SideOpaque[face];
                     if (full) return true;
+                    // Partial blocks (slabs, stairs, doors, chiseled walls): their collision boxes count too.
+                    if (IsCameraPointBlocked(x, y, z, pos.dimension)) return true;
                 }
         return false;
     }

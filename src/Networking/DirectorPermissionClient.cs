@@ -94,6 +94,9 @@ internal sealed class DirectorPermissionClient
         });
     }
 
+    /// <summary>Server safe mode: blocks the camera may be from the player (0 = no limit).</summary>
+    public int CameraMaxDistance { get; private set; }
+
     public void Reset()
     {
         IsKnown = false;
@@ -102,6 +105,7 @@ internal sealed class DirectorPermissionClient
         serverChannelSeen = false;
         nextRefreshMs = 0;
         Permissions = DirectorPermissions.DefaultPlayerPermissions;
+        CameraMaxDistance = 0;
         Members = Array.Empty<DirectorPermissionMemberDto>();
     }
 
@@ -112,8 +116,8 @@ internal sealed class DirectorPermissionClient
         IsAdmin = snapshot.IsAdmin;
         Permissions = snapshot.IsAdmin
             ? DirectorPermission.All
-            : DirectorPermissions.Sanitize(snapshot.PermissionMask)
-                | DirectorPermissions.DefaultPlayerPermissions;
+            : DirectorPermissions.Sanitize(snapshot.PermissionMask);
+        CameraMaxDistance = snapshot.IsAdmin ? 0 : Math.Max(0, snapshot.CameraMaxDistance);
         Members = snapshot.IsAdmin
             ? snapshot.Members.ToArray()
             : Array.Empty<DirectorPermissionMemberDto>();
