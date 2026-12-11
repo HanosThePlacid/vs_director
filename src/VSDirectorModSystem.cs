@@ -1605,7 +1605,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         actionEnvironment = new DirectorActionEnvironmentController(api);
         controller = new DirectorCameraController(api, config, () => HasPermission(DirectorPermission.FreeCamera))
         {
-            RestrictUnderground = () => RestrictsUnderground && !(replay?.IsPlaying ?? false),
+            // Soft lock also while watching replays on a safe-mode server; singleplayer (admin) is never restricted.
+            RestrictUnderground = () => RestrictsUnderground,
             CameraMaxDistance = () => replay?.IsPlaying ?? false ? 0 : permissionClient?.CameraMaxDistance ?? 0
         };
         controller.PathCompleted += OnPathCompleted;
