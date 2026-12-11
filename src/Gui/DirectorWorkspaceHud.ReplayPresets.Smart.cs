@@ -43,39 +43,8 @@ internal sealed partial class DirectorWorkspaceHud
             "Reads voice chat for the next 3 minutes and cuts with the talk: a wide side-on shot of the whole group, then a side-on shot of whoever speaks, back to the wide shot now and then. Every camera stays on one side of the group, so all faces show in profile.",
             ConversationPreset);
         add("smart-auto-director", PresetSmartGroup, "Smart: auto director",
-            "Directs the next minute on its own: talking players get close-ups, fights get tight action angles, travel gets chase and wide shots.",
-            c =>
-            {
-                double end = SmartEnd(c, 60d);
-                List<SmartSegment> turns = VoiceTurns(c, c.Start, end);
-                List<SmartEvent> hits = HurtEvents(c, c.Start, end);
-                Action<DirectorReplayElementKeyframe>[] travel = { RigChase, RigWide, RigShoulder, RigFront, RigDrone, RigSide(c) };
-                var shots = new List<SmartShot>();
-                int rig = 0;
-                double t = c.Start;
-                while (t < end - 0.5d)
-                {
-                    SmartSegment? turn = turns.Where(item => item.End > t + 0.5d && item.Start <= t + 0.25d)
-                        .Select(item => (SmartSegment?)item).FirstOrDefault();
-                    if (turn is SmartSegment talking && SourceByKey(c, talking.ActorKey) is DirectorReplayActorPathSource speaker)
-                    {
-                        double length = Math.Clamp(talking.End - t, 1.5d, 6d);
-                        shots.Add(new SmartShot(t, length, speaker, RigFaceOn));
-                        t += length;
-                        continue;
-                    }
-                    if (c.Player is not DirectorReplayActorPathSource player) break;
-                    bool fight = hits.Any(hit => hit.Time >= t - 0.5d && hit.Time <= t + 3d);
-                    double shot = fight ? 2.5d : 5d;
-                    // Do not run into the next speech turn.
-                    double nextTurn = turns.Where(item => item.Start > t + 0.25d).Select(item => item.Start).DefaultIfEmpty(end).Min();
-                    shot = Math.Max(1.2d, Math.Min(shot, nextTurn - t));
-                    shots.Add(new SmartShot(t, shot, player, fight ? (rig % 2 == 0 ? RigHip : RigLowHero) : travel[rig % travel.Length]));
-                    rig++;
-                    t += shot;
-                }
-                return SmartCuts(c, "smart-auto-director", shots, "replay-preset-no-player");
-            }, PresetNeeds.Player);
+            "Directs the next 90 s by film rules: each shot arrives 2.5 s before the moment and holds 1.5 s after; deaths beat fights beat finds beat speech beat building; no flipping between people; a wide establishing shot opens and follows every big move; calm stretches get 4-7 s travel shots; cameras stay on one side of the action and out of walls.",
+            AutoDirectorPreset, PresetNeeds.Player);
         add("smart-combat", PresetSmartGroup, "Smart: combat punch-up",
             "Finds every hit near the player in the next 2 minutes and adds an impact shake, FOV pulse and a tiny hit-stop to each.",
             c =>
@@ -121,33 +90,10 @@ internal sealed partial class DirectorWorkspaceHud
                 }, (0d, c.CameraPoint));
             }, PresetNeeds.Player);
         add("smart-kill-cam", PresetSmartGroup, "Smart: kill cam",
-            "Jumps to the next death or knockdown after the playhead (vanilla deaths, Downed mod knockdowns and finishers, player corpses): slow motion into it, a frozen orbit round the body, then normal speed.",
-            c =>
-            {
-                List<SmartEvent> deaths = Deaths(c, c.Start, c.Duration);
-                if (deaths.Count == 0 || SourceByKey(c, deaths[0].ActorKey) is not DirectorReplayActorPathSource victim)
-                {
-                    c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-death"));
-                    return null;
-                }
-                double at = deaths[0].Time - c.Start;
-                DirectorReplayElementTrack track = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, "smart-kill-cam", PlayerLabel(victim));
-                AddFollowInterval(c, track, victim, at - 2d, 6d, k =>
-                {
-                    k.FollowWorldAligned = true; k.FollowOrbitAngleDegrees = c.Pose.Yaw;
-                    k.FollowDistance = 4d; k.FollowHeight = 1.2d; k.FollowSmoothTimeSeconds = 0.15d; k.FollowFov = 60f;
-                    k.FollowAnchor = CameraFollowAnchor.Body;
-                }, k => k.FollowOrbitAngleDegrees = NormalizeDegrees(c.Pose.Yaw + 170d), IEase);
-                SpeedPreset(c, new(at - 2d, 1, IEaseIn), new(at - 1.2d, 0.3, IHold), new(at + 0.2, 1));
-                TimeEffectPreset(c, at + 0.2, at + 3, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
-                GradePreset(c, true, new GradeStep(at - 2d), new GradeStep(at, Sepia: 0.5f, Contrast: 0.2f, Vignette: 0.45f),
-                    new GradeStep(at + 3, Sepia: 0.5f, Contrast: 0.2f, Vignette: 0.45f), new GradeStep(at + 4));
-                c.AddedMarkers.Add(new DirectorReplayMarker { Label = PresetLang("vsdirector:replay-preset-marker-" + deaths[0].Kind) + " · " + PrettyActorName(victim),
-                    TimeSeconds = deaths[0].Time });
-                return track.Id;
-            });
+            "Next death or knockdown after the playhead: over the killer's shoulder 2.5 s before, half speed for the blow, then a 2 s frozen orbit of the body starting on the killer's side.",
+            KillCamPreset);
         add("smart-death-replay", PresetSmartGroup, "Smart: death replay",
-            "Replays the next death after the playhead from the killer's side: 5 s over the killer's shoulder looking at the victim, slowing down into the blow, then a frozen orbit round the body.",
+            "Next death after the playhead: 4 s over the killer's shoulder, 0.35x on the final blow, then the world freezes while the camera cranes up and away from the body, the colour drains and it fades out.",
             DeathReplayPreset);
         add("smart-highlights", PresetSmartGroup, "Smart: highlight markers",
             "Scans the whole recording and drops timeline markers on deaths, fights, speech and big building bursts so you can jump between them.",
@@ -309,61 +255,6 @@ internal sealed partial class DirectorWorkspaceHud
                 return OrbitPreset(c, "smart-build-cam", center,
                     new(first - c.Start, c.Pose.Yaw, -30, distance), new(last - c.Start, c.Pose.Yaw + 360, -30, distance));
             });
-    }
-
-    // ----- Death replay: killer's view ---------------------------------------------------------
-
-    private static Guid? DeathReplayPreset(ReplayPresetContext c)
-    {
-        List<SmartEvent> deaths = Deaths(c, c.Start, c.Duration);
-        if (deaths.Count == 0 || SourceByKey(c, deaths[0].ActorKey) is not DirectorReplayActorPathSource victim)
-        {
-            c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-death"));
-            return null;
-        }
-        double death = deaths[0].Time;
-        double at = death - c.Start;
-        double lead = Math.Min(5d, Math.Max(0d, at));
-        DirectorReplayActorPathSource? killer = KillerOf(c, victim.ActorKey, death);
-
-        Guid first;
-        if (killer is DirectorReplayActorPathSource k && lead >= 1d)
-        {
-            // Over the killer's shoulder, looking at the victim, up to the blow.
-            DirectorReplayElementTrack view = PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity,
-                "smart-death-replay", PrettyActorName(k));
-            DirectorReplayElementKeyframe key = LookKey(PresetTime(c, at - lead), victim, DirectorReplayTrackMode.OverShoulder, c.CameraPoint);
-            key.SecondaryEntityActorKey = k.ActorKey;
-            key.SecondaryEntityId = k.EntityId;
-            key.BodyPart = "body";
-            key.TrackSmoothTimeSeconds = 0.2d;
-            AddPresetKeyframe(c, view, key);
-            EndPresetTrack(c, view, at);
-            first = view.Id;
-        }
-        else
-        {
-            first = Guid.Empty;
-        }
-
-        DirectorReplayElementTrack orbit = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity,
-            "smart-death-replay", PlayerLabel(victim));
-        double orbitStart = first == Guid.Empty ? at - 2d : at;
-        AddFollowInterval(c, orbit, victim, orbitStart, at + 6d - orbitStart, k =>
-        {
-            k.FollowWorldAligned = true; k.FollowOrbitAngleDegrees = c.Pose.Yaw;
-            k.FollowDistance = 4d; k.FollowHeight = 1.2d; k.FollowSmoothTimeSeconds = 0.15d; k.FollowFov = 60f;
-            k.FollowAnchor = CameraFollowAnchor.Body;
-        }, k => k.FollowOrbitAngleDegrees = NormalizeDegrees(c.Pose.Yaw + 200d), IEase);
-
-        SpeedPreset(c, new(at - lead, 1, IEaseIn), new(at - 1.2d, 0.25, IHold), new(at + 0.2, 1));
-        TimeEffectPreset(c, at + 0.2, at + 5.2, DirectorReplayTimeEffect.Freeze, cameraContinues: true);
-        GradePreset(c, true, new GradeStep(at - lead), new GradeStep(at, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f),
-            new GradeStep(at + 5.2, Sepia: 0.35f, Contrast: 0.25f, Vignette: 0.5f), new GradeStep(at + 6.2));
-        string label = PresetLang("vsdirector:replay-preset-marker-" + deaths[0].Kind) + " · " + PrettyActorName(victim);
-        if (killer is DirectorReplayActorPathSource by) label += " ← " + PrettyActorName(by);
-        c.AddedMarkers.Add(new DirectorReplayMarker { Label = label, TimeSeconds = death });
-        return first == Guid.Empty ? orbit.Id : first;
     }
 
     /// <summary>
@@ -811,6 +702,7 @@ internal sealed partial class DirectorWorkspaceHud
         }
         DirectorReplayElementTrack a = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, id, "A");
         DirectorReplayElementTrack b = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, id, "B");
+        var scene = new SmartScene();
         for (int i = 0; i < shots.Count; i++)
         {
             SmartShot shot = shots[i];
@@ -825,6 +717,8 @@ internal sealed partial class DirectorWorkspaceHud
                 k.FollowSmoothTimeSeconds = 0.25d;
                 k.FollowFov = 65f;
                 shot.Rig(k);
+                // 180° rule and clip check (shared smart directing rules).
+                DirectFollow(c, scene, shot.Actor, shot.Start, length, k);
             });
         }
         if (!c.Timeline.ElementKeyframes.Any(item => item.TrackId == b.Id))
