@@ -20,7 +20,10 @@ public static class DirectorNetwork
             .RegisterMessageType<DirectorChunkPreloadRequest>()
             .RegisterMessageType<DirectorChunkPreloadStatus>()
             .RegisterMessageType<DirectorPerformanceRequest>()
-            .RegisterMessageType<DirectorPerformanceStatus>();
+            .RegisterMessageType<DirectorPerformanceStatus>()
+            .RegisterMessageType<DirectorSpectateInventoryRequest>()
+            .RegisterMessageType<DirectorSpectateInventorySlot>()
+            .RegisterMessageType<DirectorSpectateInventorySnapshot>();
     }
 
     /// <summary>

@@ -157,6 +157,9 @@ public sealed class DirectorConfig
     /// </summary>
     public bool ReplayShowFarTerrain { get; set; } = true;
 
+    /// <summary>Show the spectated player's hotbar (and backpack on request) during live spectate.</summary>
+    public bool LiveSpectateShowInventory { get; set; } = true;
+
     /// <summary>
     /// Blocks below / above the recording spot kept in the world snapshot, both when
     /// recording and when a replay is opened. Tall worlds such as 2048-block servers would

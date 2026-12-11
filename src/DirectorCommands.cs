@@ -408,7 +408,7 @@ internal static class DirectorCommands
                 .EndSubCommand()
             .EndSubCommand()
             .BeginSubCommand("spectate")
-                .WithDescription("Live spectate a player: .director spectate <player> [first|third], next, prev, view")
+                .WithDescription("Live spectate a player: .director spectate <player> [first|third], next, prev, view, inventory")
                 .WithArgs(parsers.OptionalWord("player"), parsers.OptionalWord("view"))
                 .HandleWith(args =>
                 {
@@ -426,6 +426,7 @@ internal static class DirectorCommands
                         "next" => system.TrySpectateCycle(1, out message),
                         "prev" or "previous" => system.TrySpectateCycle(-1, out message),
                         "view" => system.TrySpectateToggleView(out message),
+                        "inventory" or "inv" or "backpack" => system.ToggleSpectateBackpack(out message),
                         _ => system.TrySpectate(first, mode, out message),
                     };
                     return ok ? TextCommandResult.Success() : TextCommandResult.Error(message);

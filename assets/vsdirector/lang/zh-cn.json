@@ -226,6 +226,8 @@
   "permission-server-replays-description": "列出服务器全局录像，并观看或下载其中的片段。",
   "permission-see-underground": "查看地下",
   "permission-see-underground-description": "没有此权限时，回放只保留天空或录制中玩家能看到的地形（封闭洞穴、埋藏的矿石和箱子变成岩石），自由相机也无法进入实心地面。",
+  "permission-spectate-inventory": "观战背包",
+  "permission-spectate-inventory-description": "查看正在实时观战的玩家的快捷栏和背包（只读）。",
   "permission-actor-recording": "表演录制",
   "permission-actor-recording-description": "允许临时移动玩家到演员位置并录制真实交互。",
   "creation-replay-actors": "从当前回放导入",
@@ -3429,5 +3431,8 @@
   "spectate-nobody": "没有其他在线玩家可观战。",
   "spectate-not-ready": "世界仍在加载。",
   "spectate-first": "正在以 {0} 的视角观战。.director spectate view 切换第三人称，next/prev 切换玩家，{1} 退出。",
-  "spectate-third": "正在以第三人称观战 {0}（拖动鼠标环绕）。.director spectate view 切换第一人称，next/prev 切换玩家，{1} 退出。"
+  "spectate-third": "正在以第三人称观战 {0}（拖动鼠标环绕）。.director spectate view 切换第一人称，next/prev 切换玩家，{1} 退出。",
+  "spectate-backpack-on": "显示被观战玩家的背包。",
+  "spectate-backpack-off": "已隐藏背包；仍显示快捷栏。",
+  "settings-live-spectate-inventory": "显示被观战玩家的物品栏"
 }

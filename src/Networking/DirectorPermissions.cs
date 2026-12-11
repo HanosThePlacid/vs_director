@@ -28,6 +28,8 @@ public enum DirectorPermission : long
     /// solid ground. Only enforced on servers running VS Director.
     /// </summary>
     SeeUnderground = 1L << 20,
+    /// <summary>See a live-spectated player's hotbar and backpack (read-only).</summary>
+    SpectateInventory = 1L << 21,
     All = OffscreenCurrentView
         | OffscreenSavedSources
         | FreeCamera
@@ -42,6 +44,7 @@ public enum DirectorPermission : long
         | ThroughWallOutlines
         | ServerReplays
         | SeeUnderground
+        | SpectateInventory
 }
 
 public sealed record DirectorPermissionDefinition(
@@ -60,7 +63,7 @@ public static class DirectorPermissions
     /// <summary>Camera tools granted to players in spectator game mode when the server allows it.</summary>
     public static readonly DirectorPermission SpectatorPermissions
         = DirectorPermission.FreeCamera | DirectorPermission.CameraLibrary | DirectorPermission.PathLibrary
-            | DirectorPermission.FollowCameras | DirectorPermission.SeeUnderground | DirectorPermission.ReplayCapture
+            | DirectorPermission.FollowCameras | DirectorPermission.SeeUnderground | DirectorPermission.SpectateInventory | DirectorPermission.ReplayCapture
             | DirectorPermission.ReplayPlayback | DirectorPermission.OffscreenSavedSources | DirectorPermission.RemoteChunkAccess;
 
     // Local tools can operate on data already received by the client. These
@@ -85,6 +88,7 @@ public static class DirectorPermissions
             Define(DirectorPermission.ThroughWallOutlines, "through-wall-outlines"),
             Define(DirectorPermission.ServerReplays, "server-replays"),
             Define(DirectorPermission.SeeUnderground, "see-underground"),
+            Define(DirectorPermission.SpectateInventory, "spectate-inventory"),
         };
 
     public static bool IsAdminRole(string? roleCode)

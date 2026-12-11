@@ -228,6 +228,8 @@
   "permission-server-replays-description": "List server-wide recordings and watch or download slices of them.",
   "permission-see-underground": "See underground",
   "permission-see-underground-description": "Without this, replays keep only terrain the sky or a recorded player could see (closed caves, buried ores and chests become rock) and the free camera cannot enter solid ground.",
+  "permission-spectate-inventory": "Spectate inventory",
+  "permission-spectate-inventory-description": "See the hotbar and backpack of a player you live-spectate (read-only).",
   "permission-actor-recording": "Performance recording",
   "permission-actor-recording-description": "Allow temporary player relocation and recording real interactions.",
   "creation-replay-actors": "Import from current replay",
@@ -3543,5 +3545,8 @@
   "spectate-nobody": "No other players online to spectate.",
   "spectate-not-ready": "The world is still loading.",
   "spectate-first": "Spectating {0} through their eyes. .director spectate view for third person, next/prev to switch, {1} to exit.",
-  "spectate-third": "Spectating {0} in third person (drag the mouse to orbit). .director spectate view for their eyes, next/prev to switch, {1} to exit."
+  "spectate-third": "Spectating {0} in third person (drag the mouse to orbit). .director spectate view for their eyes, next/prev to switch, {1} to exit.",
+  "spectate-backpack-on": "Showing the spectated player's backpack.",
+  "spectate-backpack-off": "Backpack hidden; hotbar still shown.",
+  "settings-live-spectate-inventory": "Show spectated player's inventory"
 }
