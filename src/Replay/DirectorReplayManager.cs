@@ -4308,6 +4308,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
     public void StopPlayback()
     {
         StopTerrainHider();
+        StopGhostTerrain();
         ResetUnreachableChunkWindows();
         lastRoute = lastStreamingPlan = null;
         lastObservationCenters = null;
@@ -4598,6 +4599,53 @@ internal sealed partial class DirectorReplayManager : IDisposable
         terrainHider.Update(Environment.TickCount64 / 1000d);
     }
 
+    private DirectorReplayGhostTerrain? ghostTerrain;
+
+    /// <summary>Client-only chunks built from the playing replay's recorded terrain.</summary>
+    public int GhostTerrainChunks => ghostTerrain?.GhostCount ?? 0;
+
+    /// <summary>
+    /// True when recorded terrain the server will not send is built on the client
+    /// instead: multiplayer, and the server does not stream terrain for replays.
+    /// </summary>
+    private bool UsesGhostTerrain(DirectorReplayDocument document)
+        => config.ReplayShowFarTerrain
+            && !capi.IsSinglePlayer
+            && CanPreloadRemoteTerrain?.Invoke() != true
+            && document.WorldSnapshot.Chunks.Count > 0;
+
+    private void UpdateGhostTerrain()
+    {
+        DirectorReplayDocument? document = playback?.Document;
+        if (document is null || !UsesGhostTerrain(document))
+        {
+            StopGhostTerrain();
+            return;
+        }
+
+        if (!ReferenceEquals(ghostTerrain?.Document, document))
+        {
+            StopGhostTerrain();
+            ghostTerrain = new DirectorReplayGhostTerrain(capi, game, document, ObserveServerRecordingChunkLoad);
+        }
+
+        ghostTerrain.Update(Environment.TickCount64 / 1000d);
+    }
+
+    private void StopGhostTerrain()
+    {
+        DirectorReplayGhostTerrain? ghosts = ghostTerrain;
+        ghostTerrain = null;
+        try
+        {
+            ghosts?.Remove();
+        }
+        catch (Exception exception)
+        {
+            capi.Logger.Warning("VS Director: could not remove replay-only terrain: {0}", exception.Message);
+        }
+    }
+
     private void StopTerrainHider()
     {
         DirectorReplayTerrainHider? hider = terrainHider;
@@ -4615,6 +4663,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
     public void OnGameTick(float deltaTime)
     {
         DrainOffThreadBlockWork();
+        UpdateGhostTerrain();
         UpdateTerrainHider();
         PollPendingSave();
         PollPendingPreloadEditorLoad();
@@ -7957,6 +8006,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         // Also from every playback/export frame: game ticks do not run while
         // an export renders or the game is paused.
+        UpdateGhostTerrain();
         UpdateTerrainHider();
         if (active.WorldPlayback is { } world && CanPreloadRemoteTerrain?.Invoke() == true)
         {
@@ -10587,7 +10637,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         binding.LastAnimations.AddRange(animations);
         foreach (string animation in animations)
         {
-            animationManager.StartAnimation(animation);
+            DirectorReplayAnimationFilters.WithoutFilters(
+                animationManager,
+                () => animationManager.StartAnimation(animation));
         }
     }
 
@@ -10622,7 +10674,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
             try
             {
-                animationManager.StartAnimation(replayMetadata);
+                DirectorReplayAnimationFilters.WithoutFilters(
+                    animationManager,
+                    () => animationManager.StartAnimation(replayMetadata));
                 return replayMetadata.Animation;
             }
             catch (Exception)
@@ -10649,7 +10703,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
         try
         {
-            return animationManager.TryStartAnimation(fallback) ? stateKey : null;
+            return DirectorReplayAnimationFilters.WithoutFilters(
+                animationManager,
+                () => animationManager.TryStartAnimation(fallback)) ? stateKey : null;
         }
         catch (Exception)
         {
@@ -11566,8 +11622,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             if (!starting.ChunksReady)
             {
-                if ((CanPreloadRemoteTerrain?.Invoke() == true && !UpdatePreloadReadiness(starting))
-                    || !IsPlaybackObservationAreaReady(starting.Document, 0d))
+                if (!UsesGhostTerrain(starting.Document)
+                    && ((CanPreloadRemoteTerrain?.Invoke() == true && !UpdatePreloadReadiness(starting))
+                    || !IsPlaybackObservationAreaReady(starting.Document, 0d)))
                 {
                     // Poses in a dimension the observer cannot load ask for chunks at
                     // Y+16384 forever. Start anyway after a grace period instead of
@@ -11725,6 +11782,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (!double.IsFinite(x) || !double.IsFinite(z))
         {
             return false;
+        }
+
+        // Recorded terrain is built on the client; the server sends nothing to wait for.
+        if (playback is { } ghostPlayback && UsesGhostTerrain(ghostPlayback.Document))
+        {
+            return true;
         }
 
         int chunkSize = game.WorldMap.ClientChunkSize;

@@ -739,6 +739,7 @@
   "settings-apply-snapshot": "Apply the world snapshot during replay",
   "settings-hide-unrecorded": "Hide terrain the replay did not record",
   "replay-hide-unrecorded": "Hide unrecorded terrain",
+  "settings-show-far-terrain": "Show recorded terrain far from you (servers without VS Director; client-only, nothing sent to the server)",
   "settings-ghosts": "Create independent third-person replay actors",
   "settings-world-ops": "World rebuild ops/frame",
   "settings-warmup": "Export warmup frames",

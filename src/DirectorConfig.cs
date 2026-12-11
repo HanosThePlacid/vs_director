@@ -151,6 +151,13 @@ public sealed class DirectorConfig
     public bool ReplayHideUnrecordedTerrain { get; set; } = true;
 
     /// <summary>
+    /// On a server without VS Director, build client-only chunks from the replay's
+    /// recorded terrain so replays watched far from where they were recorded still
+    /// show it. Nothing is sent to the server.
+    /// </summary>
+    public bool ReplayShowFarTerrain { get; set; } = true;
+
+    /// <summary>
     /// Blocks below / above the recording spot kept in the world snapshot, both when
     /// recording and when a replay is opened. Tall worlds such as 2048-block servers would
     /// otherwise store and load every chunk to the sky. Set from the replay panel sliders.
@@ -536,6 +543,7 @@ public sealed class DirectorConfig
         ReplaySnapshotRadiusChunks = source.ReplaySnapshotRadiusChunks;
         ReplayTerrainCapture = source.ReplayTerrainCapture;
         ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
+        ReplayShowFarTerrain = source.ReplayShowFarTerrain;
         ReplayRangeBelowBlocks = source.ReplayRangeBelowBlocks;
         ReplayRangeAboveBlocks = source.ReplayRangeAboveBlocks;
         ReplayOutputDirectory = source.ReplayOutputDirectory;

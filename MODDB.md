@@ -1,8 +1,36 @@
-# VS Director Fork 1.5.4
+# VS Director Fork 1.5.5
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
 > Alpha: expect bugs. Please report fork bugs on this page's issue tracker, not to the original author.
+
+---
+
+## What's new in 1.5.5
+
+### Weapon camera shots (new "Weapon" preset category)
+Cinematic shots built around the weapon in a player's hand. They work with spears, swords and modded weapons, including Ricochet guns.
+
+- **Weapon: blade to face**: looks from the blade towards the face, with the face on one third of the frame and the weapon filling the other side.
+- **Weapon: down the blade**: looks along the weapon towards the target.
+- **Weapon: low hero**: low angle that makes the player look big.
+- **Weapon: locked to blade** (FOV 40 / 90 / 115): the camera is fixed to the weapon itself and turns and rolls with it, so the weapon stays still on screen and the world swings around it.
+- **Weapon: locked on top** (FOV 40 / 90 / 115): the same lock, but above the weapon. Guns are seen down their top like iron sights.
+- Shots keep the horizon level, never go inside terrain and no longer hide the player.
+- **Gun camera tuning:** Settings → Replay has sliders for each lens (FOV 40, 90, 115), for long guns and handguns separately: distance past the muzzle, distance to the side, height, tilt and left/right turn. The defaults are already tuned.
+
+### Watch replays far away from where they were recorded
+On servers that do not run VS Director, terrain used to be invisible when you watched a replay far from the place it was recorded, because the server only sends land near you. The recorded terrain is now built on your own computer, so you see it from anywhere, even thousands of blocks away. Nothing is sent to the server, and it is all removed when the replay stops.
+
+- On by default: Settings → Replay → "Show recorded terrain far from you".
+- Only what the replay recorded is shown (the area around the player and camera). Land outside that area stays empty.
+- Replays start without the long "loading terrain" wait on these servers.
+
+### Export file name
+The export dialog has a **File name** field. The video and its folder use that name and never overwrite an older export ("name (2)"). Several shots get _01, _02 and so on.
+
+### Fixes
+- Downed and dead players (Downed / Dead mods, e.g. on Ricochet servers) now lie on the ground in replays instead of standing idle.
 
 ---
 
@@ -13,9 +41,9 @@ Install the mod on the server and it can record **every player at once**, all th
 
 - `/serverreplay on` / `off`: start or stop recording the whole server.
 - **Cut a slice** from the server recordings window (`.director serverreplays`):
-  - **One player:** follow a single player.
-  - **Several players:** tick the players you want; their recordings are merged.
-  - **Everyone:** every player, even in different dimensions or thousands of blocks apart.
+    - **One player:** follow a single player.
+    - **Several players:** tick the players you want; their recordings are merged.
+    - **Everyone:** every player, even in different dimensions or thousands of blocks apart.
 - **Live slices:** "Last 5 / 15 / 30 min" buttons cut what just happened while the recording keeps running, so you can check what a player did without stopping anything.
 - Records player head direction, armour and clothes, held items, attack and death animations (including modded weapons), mobs, sounds, particles, footsteps, the red damage tint and block changes.
 - **RP Voice Chat** is recorded on the server too, so voices play in slices.
@@ -83,11 +111,16 @@ Replays automatically get markers for each player's **first copper, first tin, f
 2. Or move the free camera where you want it and add **keyframes** on the timeline; the camera flies between them.
 3. Use markers to jump around, and speed keys for slow motion.
 
-### 3. Export a video
+### 3. Weapon shots
+1. Pick a player holding a weapon or gun.
+2. In the preset browser, open the **Weapon** category and pick a shot (start with "Weapon: locked to blade, FOV 90").
+3. For guns, fine-tune the camera in **Settings → Replay → gun camera** if a weapon sits too close or too far.
+
+### 4. Export a video
 - **OBS:** have OBS running with WebSocket enabled, then press **Ctrl+F9** or type `.director obs start`. The fork starts and stops OBS recording for you.
 - **MP4:** use the export button in the replay workspace (needs FFmpeg).
 
-### 4. Server recordings (staff)
+### 5. Server recordings (staff)
 1. Install the mod on the server and restart it.
 2. `/serverreplay on`
 3. Later, type `.director serverreplays` in game.
@@ -99,6 +132,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Tips
 - **Big replays?** Keep "Capture butterflies" off, and turn on "Trim hidden terrain when saving" unless you plan underground camera shots.
 - **Voice not recorded?** Type `.director voice status`. For server recordings run `/serverreplay status`: it shows whether RP Voice Chat is hooked.
+- **Terrain missing when you watch far away?** Make sure Settings → Replay → "Show recorded terrain far from you" is on. Record with a bigger snapshot radius to see more land around the action.
 - **Watching a replay from another world or server:** it shows in the replay list with its world name. If blocks look wrong, run `.director dumpids` once in the world that recorded it.
 - **Missing mods warning:** replays remember which mods were loaded. If you watch a replay without those mods, the panel tells you which ones are missing. If a replay switched your singleplayer mod set, `.director restoremods` puts your own mods back.
 - **Smart presets** need something to find: "build timelapse" needs blocks to have changed, "mob chase" needs a chase, "discovery cuts" needs a first copper, tin or trader.
