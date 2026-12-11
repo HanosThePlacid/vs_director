@@ -23,7 +23,7 @@ internal sealed class DirectorPauseControls(GuiComposer composer, VSDirectorModS
     private bool disposed;
     private float refreshDelay;
     private string[] sourceValues = [""];
-    private string[] sourceNames = [L("escape-offscreen-source-placeholder")];
+    private string[] sourceNames = [L("escape-offscreen-source-none")];
 
     internal string ReplayName => (composer.GetElement(ReplayNameKey) as GuiElementTextInput)?.GetText() ?? "";
     internal string CameraName => (composer.GetElement(CameraNameKey) as GuiElementTextInput)?.GetText() ?? "";
@@ -154,7 +154,9 @@ internal sealed class DirectorPauseControls(GuiComposer composer, VSDirectorModS
     {
         if (composer.GetElement(OffscreenSourceKey) is not GuiElementDropDown select) return;
         string previous = SelectedSource;
-        var values = new List<(string Value, string Label)> { ("", L("escape-offscreen-source-placeholder")) };
+        bool hasSources = owner.HasPermission(DirectorPermission.OffscreenSavedSources) && (owner.Cameras.Any() || owner.Paths.Any());
+        // Disabled with nothing to pick: say why instead of looking broken.
+        var values = new List<(string Value, string Label)> { ("", L(hasSources ? "escape-offscreen-source-placeholder" : "escape-offscreen-source-none")) };
         if (owner.HasPermission(DirectorPermission.OffscreenSavedSources))
         {
             values.AddRange(owner.Cameras.Select(c => (new DirectorLiveOffscreenSource(DirectorRecordingSourceType.StaticCamera, c.Id).Serialize(), L("record-source-static") + ": " + c.Name)));

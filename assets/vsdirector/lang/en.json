@@ -1155,6 +1155,7 @@
   "escape-resume-replay": "Resume replay",
   "escape-exit-replay": "Exit replay",
   "escape-offscreen-source-placeholder": "Select an offscreen source (optional)",
+  "escape-offscreen-source-none": "No saved cameras or paths yet",
   "escape-offscreen-render": "Offscreen render",
   "escape-stop-offscreen-render": "Stop offscreen",
   "escape-camera-name-placeholder": "Camera name",
@@ -3536,5 +3537,11 @@
   "head-ChangeZoomSmoothing": "Adjust mouse smoothing while zooming",
   "head-ZoomSmoothing": "Zoom mouse smoothing",
   "head-camera-required": "Activate the director camera before recording head motion.",
-  "head-no-duration": "This keyframe is at the replay end. Move it earlier to record head motion."
+  "head-no-duration": "This keyframe is at the replay end. Move it earlier to record head motion.",
+  "spectate-usage": "Use .director spectate <player> [first|third], then next, prev or view.",
+  "spectate-self": "You cannot spectate yourself.",
+  "spectate-nobody": "No other players online to spectate.",
+  "spectate-not-ready": "The world is still loading.",
+  "spectate-first": "Spectating {0} through their eyes. .director spectate view for third person, next/prev to switch, {1} to exit.",
+  "spectate-third": "Spectating {0} in third person (drag the mouse to orbit). .director spectate view for their eyes, next/prev to switch, {1} to exit."
 }
