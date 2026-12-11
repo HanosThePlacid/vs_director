@@ -88,6 +88,9 @@ public sealed class DirectorConfig
 
     public bool OffscreenMuteOtherObsAudio { get; set; } = true;
 
+    /// <summary>Held lanterns, torches and other moving lights in the offscreen (OBS) camera; off = only block light.</summary>
+    public bool OffscreenDynamicLights { get; set; } = true;
+
     public bool OffscreenUseIndependentPlayerRenderer { get; set; }
 
     public bool DeleteIntermediateAudio { get; set; } = true;
@@ -520,6 +523,7 @@ public sealed class DirectorConfig
         OffscreenCaptureDirectorAudio = source.OffscreenCaptureDirectorAudio;
         OffscreenCaptureVoiceModAudio = source.OffscreenCaptureVoiceModAudio;
         OffscreenMuteOtherObsAudio = source.OffscreenMuteOtherObsAudio;
+        OffscreenDynamicLights = source.OffscreenDynamicLights;
         OffscreenUseIndependentPlayerRenderer = source.OffscreenUseIndependentPlayerRenderer;
         DeleteIntermediateAudio = source.DeleteIntermediateAudio;
         NativeCaptureGameAudio = source.NativeCaptureGameAudio;

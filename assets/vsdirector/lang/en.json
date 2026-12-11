@@ -1577,6 +1577,7 @@
   "settings-voice-offscreen": "Mix voice-mod audio",
   "offscreen-mute-other-audio": "Mute other OBS audio sources while recording",
   "offscreen-independent-player-renderer": "Use an independent player renderer for offscreen output",
+  "offscreen-dynamic-lights": "Held lanterns and torches light the offscreen camera",
   "offscreen-output-invalid": "VS Director: invalid offscreen output directory: {0}",
   "offscreen-started": "VS Director: started {0} independent offscreen view(s), {1}x{2} at {3} fps, encoder(s): {4}. Output: {5}",
   "offscreen-starting": "VS Director: starting {0} offscreen output(s) in the background. Output: {1}",
