@@ -399,6 +399,13 @@ internal static class DirectorCommands
                 .BeginSubCommand("status")
                     .HandleWith(_ => TextCommandResult.Success(system.ReplayStatusText()))
                 .EndSubCommand()
+                .BeginSubCommand("upgrade")
+                    .WithDescription("Convert replays saved by older versions to the smaller, faster format: upgrade [status|cancel]")
+                    .WithArgs(parsers.OptionalWord("mode"))
+                    .HandleWith(args => system.TryStartReplayUpgrade((args[0] as string ?? "start").Trim().ToLowerInvariant(), out string message)
+                        ? TextCommandResult.Success(message)
+                        : TextCommandResult.Error(message))
+                .EndSubCommand()
                 .BeginSubCommand("exit")
                     .HandleWith(_ =>
                     {

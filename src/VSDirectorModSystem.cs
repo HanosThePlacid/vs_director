@@ -12205,6 +12205,84 @@ public sealed partial class VSDirectorModSystem : ModSystem
         QueueAutomaticReplayRestart();
     }
 
+    private CancellationTokenSource? replayUpgrade;
+
+    /// <summary>.director replay upgrade: converts old (container 1) replays in the background.</summary>
+    internal bool TryStartReplayUpgrade(string mode, out string message)
+    {
+        if (capi is null) { message = "Not in a world."; return false; }
+        string root = ReplayDirectory;
+        if (mode == "cancel")
+        {
+            if (replayUpgrade is null) { message = "No replay upgrade is running."; return false; }
+            replayUpgrade.Cancel();
+            message = "Replay upgrade will stop after the current file.";
+            return true;
+        }
+        if (mode == "status" || mode == "check")
+        {
+            int pending = DirectorReplayUpgrader.FindOldReplays(root).Count;
+            message = replayUpgrade is not null
+                ? "Replay upgrade is running."
+                : pending == 0 ? "All replays already use the new format." : $"{pending} replay(s) use the old format. Run .director replay upgrade to convert them.";
+            return true;
+        }
+        if (replayUpgrade is not null) { message = "A replay upgrade is already running (.director replay upgrade cancel)."; return false; }
+        if (replay is { } manager && (manager.IsRecording || manager.IsPlaying || manager.IsLoading))
+        {
+            message = "Stop recording or playing replays before upgrading them.";
+            return false;
+        }
+        IReadOnlyList<string> files = DirectorReplayUpgrader.FindOldReplays(root);
+        if (files.Count == 0) { message = "All replays already use the new format."; return true; }
+
+        var cancel = new CancellationTokenSource();
+        replayUpgrade = cancel;
+        var compression = DirectorReplayIO.ResolveCompressionLevel(config.ReplayCompression);
+        string backupRoot = DirectorReplayUpgrader.BackupRoot(root);
+        ICoreClientAPI api = capi;
+        void Chat(string text) => api.Event.EnqueueMainThreadTask(() => api.ShowChatMessage("VS Director: " + text), "vsdirector-replay-upgrade");
+        _ = Task.Run(() =>
+        {
+            int converted = 0, failed = 0;
+            long before = 0, after = 0;
+            try
+            {
+                for (int i = 0; i < files.Count; i++)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    if (replay is { } active && (active.IsRecording || active.IsPlaying || active.IsLoading))
+                    {
+                        Chat("replay upgrade paused: a replay is recording or playing. Run the command again later.");
+                        break;
+                    }
+                    var result = DirectorReplayUpgrader.Upgrade(root, files[i], compression, cancel.Token);
+                    string name = Path.GetFileNameWithoutExtension(files[i]);
+                    if (result.Converted)
+                    {
+                        converted++; before += result.BytesBefore; after += result.BytesAfter;
+                        Chat($"upgraded {i + 1}/{files.Count} {name}: {result.BytesBefore / 1e6:F1} MB -> {result.BytesAfter / 1e6:F1} MB");
+                    }
+                    else
+                    {
+                        failed++;
+                        api.Logger.Warning("VS Director: replay upgrade skipped {0}: {1}", files[i], result.Error);
+                        Chat($"could not upgrade {name} ({result.Error}); the original is unchanged.");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { Chat("replay upgrade cancelled; finished files stay converted."); }
+            catch (Exception exception) { api.Logger.Error("VS Director: replay upgrade failed: {0}", exception); Chat("replay upgrade stopped: " + exception.GetBaseException().Message); }
+            finally
+            {
+                Chat($"replay upgrade done: {converted} converted ({before / 1e6:F1} MB -> {after / 1e6:F1} MB), {failed} failed. Originals are kept in {backupRoot}");
+                api.Event.EnqueueMainThreadTask(() => { if (ReferenceEquals(replayUpgrade, cancel)) replayUpgrade = null; cancel.Dispose(); }, "vsdirector-replay-upgrade-end");
+            }
+        });
+        message = $"Upgrading {files.Count} replay(s) in the background. Originals are kept in {backupRoot}. Cancel with .director replay upgrade cancel.";
+        return true;
+    }
+
     internal string ReplayStatusText()
     {
         string state = CurrentReplayStateLabel();
