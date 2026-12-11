@@ -286,7 +286,11 @@ internal sealed class DirectorAboutDialog(ICoreClientAPI api)
     private void OpenWebLink(string target)
     {
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http")) return;
+#if VS123
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+#else
         try { NetUtil.OpenUrlInBrowser(url.AbsoluteUri); }
+#endif
         catch (Exception e) { ClientApi.Logger.Warning("VS Director: could not open {0}: {1}", url, e.Message); }
     }
 

@@ -187,9 +187,14 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
 
     public byte[] ItemStack(byte[] recorded)
     {
+#if VS123
+        BinarySpanReader reader = new(recorded);
+        ItemStack stack = new(ref reader);
+#else
         using MemoryStream input = new(recorded, writable: false);
         using BinaryReader reader = new(input);
         ItemStack stack = new(reader);
+#endif
         if (!Fix(stack))
         {
             return [];
@@ -200,10 +205,15 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
 
     public byte[] BlockEntity(string className, byte[] recorded)
     {
+        TreeAttribute tree = new();
+#if VS123
+        BinarySpanReader reader = new(recorded);
+        tree.FromBytes(ref reader);
+#else
         using MemoryStream input = new(recorded, writable: false);
         using BinaryReader reader = new(input);
-        TreeAttribute tree = new();
         tree.FromBytes(reader);
+#endif
         FixTree(tree);
         FixChiselledBlock(tree);
         FixSupportBeams(tree);
@@ -219,12 +229,20 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
         // Entity.ToBytes(forClient: true): the entity number, the watched
         // attribute tree, then position, code and animation data that hold
         // no block or item numbers.
+        TreeAttribute tree = new();
+#if VS123
+        if (recorded.Length < sizeof(long)) return recorded;
+        long entityId = BitConverter.ToInt64(recorded, 0);
+        BinarySpanReader reader = new(recorded.AsSpan(sizeof(long)));
+        tree.FromBytes(ref reader);
+        int rest = sizeof(long) + reader.CurrentOffset;
+#else
         using MemoryStream input = new(recorded, writable: false);
         using BinaryReader reader = new(input);
         long entityId = reader.ReadInt64();
-        TreeAttribute tree = new();
         tree.FromBytes(reader);
         int rest = (int)input.Position;
+#endif
         FixTree(tree);
         using MemoryStream output = new(recorded.Length + 16);
         using BinaryWriter writer = new(output);
@@ -246,11 +264,17 @@ internal sealed class DirectorReplayIdRemap : IDirectorReplayIdTranslator
                 return recorded;
             }
 
+#if VS123
+            BinarySpanReader reader = new(recorded.AsSpan(prefix));
+            ItemStack stack = new(ref reader);
+            int rest = prefix + reader.CurrentOffset;
+#else
             using MemoryStream input = new(recorded, writable: false);
             using BinaryReader reader = new(input);
             input.Position = prefix;
             ItemStack stack = new(reader);
             int rest = (int)input.Position;
+#endif
             if (!Fix(stack))
             {
                 // Without its item the provider cannot pick a texture.
