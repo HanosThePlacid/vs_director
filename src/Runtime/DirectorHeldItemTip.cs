@@ -198,13 +198,14 @@ internal static class DirectorHeldItemTip
         if (shot == CameraFollowAnchor.WeaponHip) shot = CameraFollowAnchor.WeaponTip;
         if (shot is CameraFollowAnchor.WeaponLocked or CameraFollowAnchor.WeaponLockedTop)
         {
-            if (shot == CameraFollowAnchor.WeaponLockedTop) flat = measuredTop;
+            shotTop = shot == CameraFollowAnchor.WeaponLockedTop;
+            if (shotTop) flat = measuredTop;
             measuredLength = tip.DistanceTo(grip);
             bool ok = Locked(target.EntityId, grip, tip, flat, out x, out y, out z, out yawDegrees, out pitchDegrees, out rollDegrees);
             // Long guns: a little higher, over the barrel.
             if (ok && measuredGun && !IsSidearm) y += Gun("LongHeight", 0.06d);
             if (ok && IsSidearm) y += Gun("SidearmHeight", -0.01d);
-            if (ok && IsSidearm && shot == CameraFollowAnchor.WeaponLockedTop) pitchDegrees += Gun("SidearmTopTilt", 3d);
+            if (ok && IsSidearm) pitchDegrees += Gun("SidearmTopTilt", shotTop ? 3d : 0d);
             return ok;
         }
         if (!DirectorEntityViewResolver.TryResolveHeadPosition(target, out double eyeX, out double eyeY, out double eyeZ)) return false;
@@ -292,6 +293,7 @@ internal static class DirectorHeldItemTip
     /// <summary>Gun camera tuning from the config (set by the mod system).</summary>
     internal static DirectorConfig? Config;
     private static float shotFov = 90f;
+    private static bool shotTop;
 
     /// <summary>Guns, FOV 90 as the benchmark: narrow lenses step back, wide ones come in (0.002 per degree).</summary>
     private static double GunFovShift => 0d;
@@ -300,7 +302,8 @@ internal static class DirectorHeldItemTip
     private static double Gun(string name, double fallback)
     {
         if (Config is null) return fallback;
-        string prefix = shotFov < 65f ? "GunCamera" : shotFov < 102.5f ? "GunCamera90" : "GunCamera115";
+        string lens = shotFov < 65f ? "40" : shotFov < 102.5f ? "90" : "115";
+        string prefix = shotTop ? (lens == "40" ? "GunCamera" : "GunCamera" + lens) : "GunCameraBlade" + lens;
         return typeof(DirectorConfig).GetProperty(prefix + name)?.GetValue(Config) is double value ? value : fallback;
     }
 
