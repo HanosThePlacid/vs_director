@@ -275,6 +275,17 @@ internal abstract class DirectorImGuiDialog : ImGuiDialogWindow
     protected DirectorImGuiDialog(ICoreClientAPI api, string title, string id = "", bool includeTitleIntoId = true,
         ImGuiWindowFlags flags = ImGuiWindowFlags.None) : this(api, flags, title, id, includeTitleIntoId) { }
 
+    /// <summary>
+    /// Standalone dialogs (settings, export, server recordings, ...) need a free
+    /// cursor of their own. Inside the F9 workspace the workspace already frees
+    /// it, but opened on their own (for example from the pause menu) VSImGui
+    /// kept the mouse on the camera: the window could not be clicked and the
+    /// player could not get out of it. Workspace-docked windows and the
+    /// timeline leave the cursor to the workspace, which also handles F8
+    /// navigation mode.
+    /// </summary>
+    protected virtual bool NeedsFreeCursor => true;
+
     protected override CallbackGUIStatus Draw(float deltaSeconds)
     {
         if (!Opened) return DrawStatus();
@@ -286,9 +297,16 @@ internal abstract class DirectorImGuiDialog : ImGuiDialogWindow
         try
         {
             if (visible) keepOpen = OnDraw();
+            // Esc closes a standalone dialog: VSImGui keeps its own game dialog
+            // open while any ImGui window is open, so the game's Esc does not.
+            if (NeedsFreeCursor && keepOpen
+                && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)
+                && ImGui.IsKeyPressed(ImGuiKey.Escape, false))
+                keepOpen = false;
         }
         finally { ImGui.End(); }
         if (!opened || !keepOpen) Close();
+        if (Opened && NeedsFreeCursor) return CallbackGUIStatus.GrabMouse;
         return DrawStatus();
     }
 
