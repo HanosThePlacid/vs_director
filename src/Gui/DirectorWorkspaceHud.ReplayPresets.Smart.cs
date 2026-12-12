@@ -815,19 +815,13 @@ internal sealed partial class DirectorWorkspaceHud
         return best;
     }
 
-    /// <summary>
-    /// Who talks when: voice frames are bucketed into quarter seconds, the loudest
-    /// speaker above a noise floor wins each bucket, short pauses are bridged and turns
-    /// shorter than 1.2 s are merged into their neighbour.
-    /// </summary>
-    private static List<SmartSegment> VoiceTurns(ReplayPresetContext c, double from, double to)
+    /// <summary>Loudest RMS per player per <paramref name="bin"/> seconds of recorded voice.</summary>
+    private static Dictionary<string, double[]> VoiceLoudness(ReplayPresetContext c, double from, double to, double bin)
     {
-        var result = new List<SmartSegment>();
-        if (c.Document is null || to <= from) return result;
-        IReadOnlyList<DirectorReplayVoiceFrame> frames = c.Document.VoiceFrames;
-        const double bin = 0.25d;
-        int bins = (int)Math.Ceiling((to - from) / bin);
         var loudness = new Dictionary<string, double[]>(StringComparer.Ordinal);
+        if (c.Document is null || to <= from) return loudness;
+        IReadOnlyList<DirectorReplayVoiceFrame> frames = c.Document.VoiceFrames;
+        int bins = (int)Math.Ceiling((to - from) / bin);
         var actorBySpeaker = new Dictionary<string, string?>(StringComparer.Ordinal);
         for (int index = FirstAtOrAfter(frames, frame => frame.TimeSeconds, from); index < frames.Count; index++)
         {
@@ -867,6 +861,21 @@ internal sealed partial class DirectorWorkspaceHud
                 values[b] = Math.Max(values[b], rms);
             }
         }
+        return loudness;
+    }
+
+    /// <summary>
+    /// Who talks when: voice frames are bucketed into quarter seconds, the loudest
+    /// speaker above a noise floor wins each bucket, short pauses are bridged and turns
+    /// shorter than 1.2 s are merged into their neighbour.
+    /// </summary>
+    private static List<SmartSegment> VoiceTurns(ReplayPresetContext c, double from, double to)
+    {
+        var result = new List<SmartSegment>();
+        if (c.Document is null || to <= from) return result;
+        const double bin = 0.25d;
+        int bins = (int)Math.Ceiling((to - from) / bin);
+        Dictionary<string, double[]> loudness = VoiceLoudness(c, from, to, bin);
         if (loudness.Count == 0) return result;
 
         const double noiseFloor = 0.02d;
