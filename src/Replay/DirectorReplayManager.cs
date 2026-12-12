@@ -408,6 +408,18 @@ internal sealed partial class DirectorReplayManager : IDisposable
     public string ReplaySaveError => pendingSave?.Error ?? string.Empty;
 
     public bool IsPlaying => playback is not null;
+
+    /// <summary>
+    /// Where held-item lights (lanterns, torches) are gathered from during playback: the
+    /// director camera, not the live player body, which may be far from the replay.
+    /// </summary>
+    internal bool TryGetReplayLightCenter(out Vec3d center)
+    {
+        center = null!;
+        if (playback is null || !controller.IsActive || controller.CurrentPose is not { } pose) return false;
+        center = new Vec3d(pose.X, pose.Y + pose.Dimension * (double)GlobalConstants.DimensionSizeInChunks * GlobalConstants.ChunkSize, pose.Z);
+        return true;
+    }
     internal DirectorReplayPages? PlaybackPages => playback?.Document.Pages;
     internal IReadOnlyList<DirectorReplayVoiceFrame>? OpenTimelineVoiceView()
         => playback?.Document.Pages?.OpenVoiceView() ?? playback?.Document.VoiceFrames;

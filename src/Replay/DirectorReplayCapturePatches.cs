@@ -1800,3 +1800,80 @@ internal static class ReplayMinimalBulkBlockCapturePatch
         }
     }
 }
+
+/// <summary>
+/// Vanilla gathers held-item lights (lantern, torch in either hand) only from entities
+/// within 120 blocks of the live player body. During replay playback the camera and the
+/// recorded players are often far from that body, so their lanterns gave no light.
+/// Gather around the director camera instead.
+/// </summary>
+[HarmonyPatch(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "onBeforeRender")]
+internal static class ReplayHeldLightCenterPatch
+{
+    private static readonly System.Reflection.FieldInfo? GameField =
+        AccessTools.Field(typeof(Vintagestory.Client.NoObf.ClientSystem), "game");
+    private static readonly System.Reflection.FieldInfo? MaxField =
+        AccessTools.Field(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "maxDynLights");
+    private static readonly System.Reflection.MethodInfo? AddEntityLight =
+        AccessTools.Method(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "AddPointLight",
+            new[] { typeof(byte[]), typeof(EntityPos) });
+    private static readonly System.Reflection.MethodInfo? AddBlockLight =
+        AccessTools.Method(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "AddPointLight",
+            new[] { typeof(Vec3f), typeof(Vec3d) });
+
+    [HarmonyPrefix]
+    private static bool Prefix(Vintagestory.Client.NoObf.SystemRenderPlayerEffects __instance, float dt)
+    {
+        if (DirectorReplayRuntime.Manager?.TryGetReplayLightCenter(out Vec3d center) != true
+            || GameField?.GetValue(__instance) is not Vintagestory.Client.NoObf.ClientMain game
+            || AddEntityLight is null || AddBlockLight is null)
+        {
+            return true;
+        }
+        try
+        {
+            game.shUniforms.PointLightsCount = 0;
+            int max = MaxField?.GetValue(__instance) is int value ? value : 0;
+            Entity[] lights = game.GetEntitiesAround(center, 120f, 120f, e => e.LightHsv is { Length: >= 3 } hsv && hsv[2] > 0);
+            if (lights.Length > max) lights = lights.OrderBy(e => e.Pos.SquareDistanceTo(center)).ToArray();
+            foreach (Entity entity in lights) AddEntityLight.Invoke(__instance, new object[] { entity.LightHsv, entity.Pos });
+            foreach (IPointLight light in DirectorOffscreenEngineBindings.GetPointLights(game)) AddBlockLight.Invoke(__instance, new object[] { light.Color, light.Pos });
+            game.api.Render.PerceptionEffects.OnBeforeGameRender(dt);
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// Replay ghosts keep the recorded player's UID, so vanilla's LightHsv can resolve the
+/// live player (spectator mode returns no light). Ghost light always comes from the
+/// recorded right and left hand items: a lantern in the offhand lights up.
+/// </summary>
+[HarmonyPatch(typeof(EntityPlayer), nameof(EntityPlayer.LightHsv), MethodType.Getter)]
+internal static class ReplayGhostHeldLightPatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(EntityPlayer __instance, ref byte[]? __result)
+    {
+        DirectorReplayManager? manager = DirectorReplayRuntime.Manager;
+        if (manager is null
+            || manager.TryGetReplayHandSlot(__instance.EntityId, rightHand: true, out ItemSlot? right) != true
+            || manager.TryGetReplayHandSlot(__instance.EntityId, rightHand: false, out ItemSlot? left) != true
+            || __instance.World is null)
+        {
+            return;
+        }
+        byte[]? best = null;
+        foreach (ItemSlot? slot in new[] { right, left })
+        {
+            if (slot?.Itemstack is not { } stack) continue;
+            byte[]? hsv = stack.Collectible?.GetLightHsv(__instance.World.BlockAccessor, null, stack);
+            if (hsv is { Length: >= 3 } && hsv[2] > 0 && (best is null || hsv[2] > best[2])) best = hsv;
+        }
+        if (best is not null) __result = best;
+    }
+}
