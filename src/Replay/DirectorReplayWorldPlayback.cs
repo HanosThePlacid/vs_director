@@ -376,8 +376,20 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         => phase != ApplyPhase.None || HasPendingChunkRefresh || deferredBaseline.Count > 0 || pendingChunkRedraws.Count > 0;
 
     public bool IsSynchronizing => synchronizing
-        || (HasPendingChunkRefresh && (observation is null || historyRefreshSet.Any(InObservation)))
-        || (observation is not null && deferredBaseline.Any(InObservation));
+        || (HasPendingChunkRefresh && (observation is null
+            || historyRefreshSet.Any(k => InObservation(k) && (HoldNearChunks || k != backgroundRefresh))))
+        || (HoldNearChunks && observation is not null && deferredBaseline.Any(InObservation));
+
+    /// <summary>
+    /// Playback waits for chunks left for later (deferred) only right after loading or a
+    /// jump. When the camera merely moves (a cut to another place), those chunks are
+    /// restored first but playback keeps running; Full mode always waits.
+    /// </summary>
+    private bool holdNearChunks = true;
+    private bool HoldNearChunks => holdNearChunks || SeekMode == DirectorReplaySeekMode.Full;
+
+    private int ObservedDeferredCount()
+        => deferredBaseline.Count(InObservation) + (backgroundRefresh is { } b && InObservation(b) ? 1 : 0);
 
     internal bool IsReplayBlockEntity(BlockEntity blockEntity)
         => started
@@ -530,6 +542,12 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             }
 
             ScheduleDeferredBaseline();
+            if (holdNearChunks && observation is not null)
+            {
+                int waiting = ObservedDeferredCount();
+                if (waiting > 0) SyncReason = $"restoring {waiting} chunks near the camera left for later after the jump";
+                else if (!synchronizing && phase == ApplyPhase.None) holdNearChunks = false;
+            }
             if (HasPendingChunkRefresh && (IsSynchronizing || phase == ApplyPhase.None))
             {
                 long refreshStart = Stopwatch.GetTimestamp();
@@ -579,6 +597,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     {
         indexedSeek?.Dispose(); indexedSeek = null; nextIndexedChange = null;
         incrementalActive = false;
+        holdNearChunks = true;
         deferredBaseline.Clear();
         firstBaseline = false;
         backgroundRefresh = null;
@@ -675,6 +694,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         pendingEventBlockEntities.Clear();
         pendingEventBlockEntityKeys.Clear();
         incrementalActive = true;
+        holdNearChunks = true;
         incrementalLow = low;
         incrementalHigh = high;
         requestedTime = time;
