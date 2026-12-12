@@ -111,6 +111,12 @@ public sealed class CameraFollowRig
     [System.Text.Json.Serialization.JsonIgnore]
     public double CutawayMargin { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Trail { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowBody { get; set; }
+
     /// <summary>Extra camera roll in degrees (Dutch angle).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public double RollDegrees { get; set; }
@@ -153,6 +159,8 @@ public sealed class CameraFollowRig
             WorldAligned = WorldAligned,
             AvoidTerrain = AvoidTerrain,
             CutawayMargin = CutawayMargin,
+            Trail = Trail,
+            ShowBody = ShowBody,
             RollDegrees = RollDegrees,
             QuickSlot = QuickSlot,
             CreatedUtc = CreatedUtc,

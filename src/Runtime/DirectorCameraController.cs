@@ -459,6 +459,9 @@ internal sealed class DirectorCameraController : IDisposable
     internal void ResetReplayPreviewFollowState() => replayFollowPreviewState = null;
     internal System.Func<CameraPreset, bool>? CanPresentReplayFollowPose { get; set; }
 
+    /// <summary>(actor key, live entity, replay time, distance back) to a point on the subject's recorded path (feet), or null.</summary>
+    internal System.Func<string, Entity, double, double, (double X, double Y, double Z)?>? ReplayTrailPoint { get; set; }
+
     /// <summary>Evaluates replay follow with history for smooth and delayed modes.</summary>
     public bool TrySetReplayFollowPose(CameraFollowRig rig, Entity target, double timeSeconds, out string error)
         => TrySetReplayFollowPose(rig, target, timeSeconds, out error, true);
@@ -481,6 +484,32 @@ internal sealed class DirectorCameraController : IDisposable
 
         double orbitOffset = timeSeconds * rig.OrbitSpeedDegreesPerSecond;
         CameraFollowPose desired = CameraFollowMath.Evaluate(rig, targetPose, orbitOffset);
+        bool onTrail = false;
+        if (rig.ViewMode == CameraFollowViewMode.FirstPerson && rig.ShowBody)
+        {
+            // Eye a little in front of the face; the near plane (below) cuts the head away.
+            double yawR = desired.YawDegrees * Math.PI / 180d, pitchR = desired.PitchDegrees * Math.PI / 180d;
+            desired = desired with
+            {
+                X = desired.X - Math.Sin(yawR) * Math.Cos(pitchR) * 0.12d,
+                Y = desired.Y + Math.Sin(pitchR) * 0.12d,
+                Z = desired.Z - Math.Cos(yawR) * Math.Cos(pitchR) * 0.12d
+            };
+        }
+        else if (rig.Trail && rig.ViewMode != CameraFollowViewMode.FirstPerson
+            && ReplayTrailPoint?.Invoke(rig.TargetDisplayName, target, timeSeconds, Math.Max(1.5d, rig.Distance)) is { } trail)
+        {
+            // The subject walked through this spot, so it is open space: try a little above eye height, then lower.
+            double tx = trail.X, ty = trail.Y, tz = trail.Z;
+            double cy = ty + 1.6d;
+            foreach (double h in new[] { 1.6d + Math.Clamp(rig.Height, 0d, 2d) * 0.5d, 1.6d, 1.3d, 1.0d })
+            {
+                if (!BlocksView(tx, ty + h, tz, targetPose.Dimension) && !BlocksView(tx, ty + h + 0.25d, tz, targetPose.Dimension)) { cy = ty + h; break; }
+            }
+            var (yaw, pitch) = CameraFollowMath.LookAt(tx, cy, tz, targetPose.X, targetPose.Y, targetPose.Z);
+            desired = desired with { X = tx, Y = cy, Z = tz, YawDegrees = yaw, PitchDegrees = pitch };
+            onTrail = true;
+        }
         CameraFollowPose output = desired;
         ReplayFollowExportState? previous = applyToMainCamera ? replayFollowExportState : replayFollowPreviewState;
         if (previous is not null
@@ -507,7 +536,13 @@ internal sealed class DirectorCameraController : IDisposable
         // Smoothing history keeps the planned (not detoured) pose; otherwise each frame's
         // clear-view turn is applied on top of the last one and the camera spins around the player.
         CameraFollowPose smoothed = output;
-        if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
+        if (onTrail)
+        {
+            // Smoothing lags the trail; keep looking at the subject from wherever it put the camera.
+            var (yaw, pitch) = CameraFollowMath.LookAt(output.X, output.Y, output.Z, targetPose.X, targetPose.Y, targetPose.Z);
+            output = output with { YawDegrees = yaw, PitchDegrees = pitch };
+        }
+        else if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
         {
             var (cx, cy, cz) = FindClearView(rig.Id, timeSeconds, targetPose.X, targetPose.Y, targetPose.Z, targetPose.Dimension,
                 output.X, output.Y, output.Z);
@@ -519,7 +554,7 @@ internal sealed class DirectorCameraController : IDisposable
         }
         if (applyToMainCamera)
         {
-            double cutaway = 0d;
+            double cutaway = rig.ViewMode == CameraFollowViewMode.FirstPerson && rig.ShowBody ? 0.32d : 0d;
             if (rig.CutawayMargin > 0d && rig.ViewMode != CameraFollowViewMode.FirstPerson)
             {
                 double dx = output.X - targetPose.X, dy = output.Y - targetPose.Y, dz = output.Z - targetPose.Z;
@@ -1778,7 +1813,7 @@ internal sealed class DirectorCameraController : IDisposable
         if (near > 0.2d)
         {
             float value = (float)Math.Min(near, 256d);
-            if (!cutawayApplied) capi.Logger.Notification("[VSDirector] replay cutaway on: near plane {0:0.0} blocks", value);
+            if (!cutawayApplied) capi.Logger.Notification("[VSDirector] replay cutaway on: near plane {0:0.00} blocks", value);
             ReplayCutawayProjectionPatch.NearOverride = value;
             game.MainCamera.ZNear = value;
             cutawayApplied = true;
@@ -2035,7 +2070,7 @@ internal sealed class DirectorCameraController : IDisposable
 
     /// <summary>First-person follows hide the target's own model; weapon shots look at the player, so they never do.</summary>
     private static bool HidesTarget(CameraFollowRig rig)
-        => rig.ViewMode == CameraFollowViewMode.FirstPerson && !CameraFollowAnchors.IsWeapon(rig.Anchor);
+        => rig.ViewMode == CameraFollowViewMode.FirstPerson && !rig.ShowBody && !CameraFollowAnchors.IsWeapon(rig.Anchor);
 
     private static CameraFollowViewMode HiddenViewMode(CameraFollowRig rig)
         => HidesTarget(rig) ? CameraFollowViewMode.FirstPerson : CameraFollowViewMode.ThirdPerson;

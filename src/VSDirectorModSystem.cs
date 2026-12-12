@@ -1628,6 +1628,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             () => DirectorReplayRuntime.Manager?.IsVoiceRecording == true);
         replay.ActionDecoratorsActive = HasActiveReplayActionDecoration;
         controller.CanPresentReplayFollowPose = replay.CanPresentCameraPose;
+        controller.ReplayTrailPoint = ReplayTrailPoint;
         replay.RequiresFullActorSampling = RequiresFullReplayActorSampling;
         replay.RequiresActorPoseSampling = RequiresReplayCameraActorPoseSampling;
         replay.ActionFrameDecorator = UpdateActionWorkflowEnvironment;
@@ -15257,6 +15258,44 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return paths;
     }
 
+    /// <summary>
+    /// Trail camera: walks back along the subject's recorded path from <paramref name="time"/>
+    /// until <paramref name="back"/> blocks of path are behind it (up to 20 s back). Null while the
+    /// path is too short (the subject stood still), so the normal follow takes over.
+    /// </summary>
+    private (double X, double Y, double Z)? ReplayTrailPoint(string actorKey, Entity entity, double time, double back)
+    {
+        if (replay?.ActiveDocument is not { } document || string.IsNullOrEmpty(actorKey)) return null;
+        DirectorReplayActorTrack? track = document.Actors.FirstOrDefault(actor => actor.ActorKey == actorKey);
+        if (track?.Samples is not { Count: > 1 } samples) return null;
+        int lo = 0, hi = samples.Count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (samples[mid].TimeSeconds <= time) lo = mid; else hi = mid - 1;
+        }
+        DirectorReplayActorSample at = samples[lo];
+        if (Math.Abs(at.TimeSeconds - time) > 2d) return null;
+        // Live entity vs recorded coordinates (replays from other worlds are shifted).
+        double ox = entity.Pos.X - at.X, oy = entity.Pos.Y - at.Y, oz = entity.Pos.Z - at.Z;
+        double px = at.X, py = at.Y, pz = at.Z, walked = 0d;
+        for (int i = lo - 1; i >= 0 && time - samples[i].TimeSeconds <= 20d; i--)
+        {
+            DirectorReplayActorSample s = samples[i];
+            if (s.Dimension != at.Dimension) break;
+            double dx = s.X - px, dy = s.Y - py, dz = s.Z - pz;
+            double step = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (step > 6d) break; // teleport
+            if (walked + step >= back)
+            {
+                double f = (back - walked) / Math.Max(1e-6, step);
+                return (px + dx * f + ox, py + dy * f + oy, pz + dz * f + oz);
+            }
+            walked += step; px = s.X; py = s.Y; pz = s.Z;
+        }
+        return walked >= back * 0.6d ? (px + ox, py + oy, pz + oz) : null;
+    }
+
     private static CameraFollowRig ReplayFollowEntityRig(
         DirectorReplayElementKeyframe keyframe,
         Entity target)
@@ -15286,6 +15325,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             WorldAligned = keyframe.FollowWorldAligned,
             AvoidTerrain = keyframe.FollowAvoidTerrain,
             CutawayMargin = keyframe.FollowCutawayMargin,
+            Trail = keyframe.FollowTrail,
+            ShowBody = keyframe.FollowShowBody,
             RollDegrees = keyframe.Roll
         };
 

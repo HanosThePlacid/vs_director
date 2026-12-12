@@ -297,6 +297,12 @@ public sealed class DirectorReplayElementKeyframe
     /// </summary>
     public double FollowCutawayMargin { get; set; }
 
+    /// <summary>Trail camera: the camera rides the target's own recorded path, FollowDistance blocks behind.</summary>
+    public bool FollowTrail { get; set; }
+
+    /// <summary>First person with the body visible: only the head is cut away (hands, items, legs stay).</summary>
+    public bool FollowShowBody { get; set; }
+
     public DirectorReplayTrackMode TrackMode { get; set; }
 
     /// <summary>Second actor for two-shots (look-at blend) and over-the-shoulder anchors.</summary>

@@ -108,9 +108,10 @@ internal sealed partial class DirectorWorkspaceHud
             case ShotKind.LowGround: k.FollowAnchor = CameraFollowAnchor.Body; k.FollowDistance = 4d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 35d; k.FollowFov = 62f; k.FollowSmoothTimeSeconds = 0.7d; break;
             case ShotKind.Overhead: k.FollowDistance = 1d; k.FollowHeight = 18d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.8d; break;
             case ShotKind.Arc: k.FollowDistance = 6d; k.FollowHeight = 1.5d; k.FollowOrbitSpeedDegreesPerSecond = 18d; k.FollowFov = 60f; break;
-            case ShotKind.Pov: k.FollowViewMode = CameraFollowViewMode.FirstPerson; k.FollowFov = 75f; break;
+            case ShotKind.Pov: k.FollowViewMode = CameraFollowViewMode.FirstPerson; k.FollowShowBody = true; k.FollowFov = 75f; break;
             case ShotKind.Shoulder: RigShoulder(k); k.FollowDistance = 3.2d; k.FollowHeight = 0.6d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.8d; break;
-            case ShotKind.CaveShoulder: k.FollowDistance = 2.8d; k.FollowHeight = 0.5d; k.FollowOffsetX = 0.6d; k.FollowFov = 70f; k.FollowSmoothTimeSeconds = 0.6d; break;
+            // Caves: ride the player's own path 3.5 blocks back (always open space), smooth.
+            case ShotKind.CaveShoulder: k.FollowDistance = 3.5d; k.FollowHeight = 0.6d; k.FollowFov = 70f; k.FollowSmoothTimeSeconds = 0.7d; k.FollowTrail = true; break;
             case ShotKind.CaveLow: k.FollowAnchor = CameraFollowAnchor.Body; k.FollowDistance = 1.6d; k.FollowHeight = -0.5d; k.FollowOrbitAngleDegrees = 150d; k.FollowFov = 80f; k.FollowSmoothTimeSeconds = 0.15d; break;
             default: RigEstablish(k); break;
         }
@@ -582,7 +583,7 @@ internal sealed partial class DirectorWorkspaceHud
             // Entry: chase from behind as they walk in (a fixed camera at the mouth often faced the hill).
             new(Math.Max(c.Start, into - 4d), into + 1.5d, ShotKind.Following, player, mouth)
         };
-        ShotKind[] cycle = { ShotKind.CaveShoulder, ShotKind.Leading };
+        ShotKind[] cycle = { ShotKind.CaveShoulder, ShotKind.Pov };
         double t0 = into + 1.5d;
         int count = Math.Max(1, (int)Math.Round((inside - t0) / 8d));
         double step = (inside - t0) / count;
