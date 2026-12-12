@@ -11718,6 +11718,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
             if (document.WorldId != capi.World.SavegameIdentifier
                 && PrepareOtherWorldReplay(document, loading.Info.Path))
                 preloadPlan = preloadPlan.WithDimension(0);
+            else if (document.WorldId == capi.World.SavegameIdentifier && config.ReplayFoldDimensions
+                && FoldOtherDimensions(document) is int folded)
+                preloadPlan = preloadPlan.WithDimension(folded);
             if (document.ServerReplay is { RequiredForCompletePlayback: true, Available: false })
                 throw new InvalidDataException("This coordinated replay requires its server companion data. Copy the matching server replay directory beside the client volume and try again.");
             document.Name = loading.Info.Name;

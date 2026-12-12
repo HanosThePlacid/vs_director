@@ -160,6 +160,9 @@ public sealed class DirectorConfig
     /// </summary>
     public bool ReplayShowFarTerrain { get; set; } = true;
 
+    /// <summary>Show terrain and actors recorded in other dimensions (PvP arenas, minidimensions) in the dimension you are in.</summary>
+    public bool ReplayFoldDimensions { get; set; } = true;
+
     /// <summary>How the replay world catches up after a jump on the timeline.</summary>
     public DirectorReplaySeekMode ReplaySeekMode { get; set; } = DirectorReplaySeekMode.Fast;
 
@@ -574,6 +577,7 @@ public sealed class DirectorConfig
         ReplayTerrainCapture = source.ReplayTerrainCapture;
         ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
         ReplayShowFarTerrain = source.ReplayShowFarTerrain;
+        ReplayFoldDimensions = source.ReplayFoldDimensions;
         ReplaySeekMode = source.ReplaySeekMode;
         ReplaySeekNearRadiusChunks = source.ReplaySeekNearRadiusChunks;
         ReplaySeekCaveRadiusChunks = source.ReplaySeekCaveRadiusChunks;
