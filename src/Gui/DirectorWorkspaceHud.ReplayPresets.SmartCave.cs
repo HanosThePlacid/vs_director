@@ -74,7 +74,7 @@ internal sealed partial class DirectorWorkspaceHud
         // 1. Wide still cutaway of the whole route.
         double wide = Math.Clamp(Math.Max(along, depth) * 0.75d + 12d, 16d, 70d);
         double openEnd = Math.Min(to, into + 6d);
-        double wideMargin = Math.Clamp(Math.Max(along, depth) * 0.5d + 6d, 6d, wide - 2d);
+        const double wideMargin = 1.5d;
         tracks.Add(CrossSectionWide(c, player, from, openEnd, side, sideYaw, wide, wideMargin));
 
         // 2. Sliding along beside the player through the rock, near and far in turn (always the same side).
@@ -95,9 +95,9 @@ internal sealed partial class DirectorWorkspaceHud
                 k.FollowAnchor = CameraFollowAnchor.Body;
                 k.FollowDistance = distance; k.FollowHeight = 1d + distance * 0.08d;
                 k.FollowFov = 70f; k.FollowSmoothTimeSeconds = 0.8d;
-                // Camera stays in the rock; the cutaway skips drawing everything up to 3 blocks before the player.
+                // Camera stays in the rock; the cutaway skips drawing everything up to just before the player.
                 k.FollowAvoidTerrain = false;
-                k.FollowCutawayMargin = 3d;
+                k.FollowCutawayMargin = 1.25d;
             });
             t += length;
         }

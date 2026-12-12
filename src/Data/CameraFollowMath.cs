@@ -204,7 +204,7 @@ public static class CameraFollowMath
     public static float NormalizeFov(float value)
         => float.IsFinite(value) && value > 0f ? Math.Clamp(value, 10f, 170f) : DefaultFov;
 
-    private static (double Yaw, double Pitch) LookAt(
+    internal static (double Yaw, double Pitch) LookAt(
         double fromX,
         double fromY,
         double fromZ,

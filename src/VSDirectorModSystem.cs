@@ -15036,7 +15036,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                             continue;
                         }
                         cameraPose = tracking.FollowAvoidTerrain
-                            ? controller.KeepOutOfTerrain(lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose)
+                            ? controller.KeepOutOfTerrain(tracking.Id, cameraTime, lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose)
                             : lookPose;
                         cameraGuideTarget = lookTarget;
                         activeCameraId = tracking.Id;

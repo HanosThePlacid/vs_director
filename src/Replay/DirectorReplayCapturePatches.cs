@@ -1881,3 +1881,18 @@ internal static class ReplayGhostHeldLightPatch
         if (best is not null) __result = best;
     }
 }
+
+/// <summary>
+/// Replay cutaway: the game sets its near clipping plane back to the default in several places
+/// each frame; apply the cutaway distance whenever the 3D projection is built.
+/// </summary>
+[HarmonyPatch(typeof(Vintagestory.Client.NoObf.ClientMain), nameof(Vintagestory.Client.NoObf.ClientMain.Set3DProjection), new[] { typeof(float), typeof(float) })]
+internal static class ReplayCutawayProjectionPatch
+{
+    internal static float NearOverride;
+
+    private static void Prefix(Vintagestory.Client.NoObf.ClientMain __instance)
+    {
+        if (NearOverride > 0f) __instance.MainCamera.ZNear = NearOverride;
+    }
+}

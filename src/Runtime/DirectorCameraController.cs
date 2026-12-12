@@ -506,7 +506,13 @@ internal sealed class DirectorCameraController : IDisposable
 
         if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
         {
-            output = PullOutOfTerrain(targetPose, output);
+            var (cx, cy, cz) = FindClearView(rig.Id, timeSeconds, targetPose.X, targetPose.Y, targetPose.Z, targetPose.Dimension,
+                output.X, output.Y, output.Z);
+            if (cx != output.X || cy != output.Y || cz != output.Z)
+            {
+                var (yaw, pitch) = CameraFollowMath.LookAt(cx, cy, cz, targetPose.X, targetPose.Y, targetPose.Z);
+                output = output with { X = cx, Y = cy, Z = cz, YawDegrees = yaw, PitchDegrees = pitch };
+            }
         }
         if (applyToMainCamera)
         {
@@ -1616,15 +1622,139 @@ internal sealed class DirectorCameraController : IDisposable
     }
 
     /// <summary>Fixed and over-the-shoulder replay cameras: slide toward the target when terrain hides it.</summary>
-    internal CameraPreset KeepOutOfTerrain(double targetX, double targetY, double targetZ, int dimension, CameraPreset pose)
+    internal CameraPreset KeepOutOfTerrain(Guid key, double timeSeconds, double targetX, double targetY, double targetZ, int dimension, CameraPreset pose)
     {
-        var target = new CameraFollowTargetPose(targetX, targetY, targetZ, dimension, 0d, 0d);
-        var camera = new CameraFollowPose(pose.X, pose.Y, pose.Z, pose.Dimension, pose.Yaw, pose.Pitch, pose.Roll, pose.Fov);
-        CameraFollowPose moved = PullOutOfTerrain(target, camera);
-        if (moved.X == pose.X && moved.Y == pose.Y && moved.Z == pose.Z) return pose;
+        var (x, y, z) = FindClearView(key, timeSeconds, targetX, targetY, targetZ, dimension, pose.X, pose.Y, pose.Z);
+        if (x == pose.X && y == pose.Y && z == pose.Z) return pose;
         CameraPreset result = pose.DeepClone();
-        result.X = moved.X; result.Y = moved.Y; result.Z = moved.Z;
+        var (yaw, pitch) = CameraFollowMath.LookAt(x, y, z, targetX, targetY, targetZ);
+        result.X = x; result.Y = y; result.Z = z;
+        result.Yaw = (float)yaw; result.Pitch = (float)pitch;
         return result;
+    }
+
+    private sealed class ClearViewState
+    {
+        public double Yaw, Up, Scale = 1d;        // chosen offset
+        public double CurYaw, CurUp, CurScale = 1d; // eased offset actually used
+        public double ChosenAt, LastTime = double.NaN;
+    }
+    private readonly Dictionary<Guid, ClearViewState> clearViews = new();
+
+    private static readonly (double Yaw, double Up, double Scale)[] ClearViewCandidates = BuildClearViewCandidates();
+    private static (double, double, double)[] BuildClearViewCandidates()
+    {
+        var list = new List<(double, double, double)>();
+        foreach (double scale in new[] { 1d, 0.75d, 0.55d })
+            foreach (double up in new[] { 0d, 1.5d, 3d })
+                foreach (double yaw in new[] { 0d, 30d, -30d, 60d, -60d, 90d, -90d, 130d, -130d, 180d })
+                    if (!(scale == 1d && up == 0d && yaw == 0d)) list.Add((yaw, up, scale));
+        foreach (double up in new[] { 5d, 8d, 12d }) list.Add((0d, up, 0.4d));
+        return list.ToArray();
+    }
+
+    /// <summary>
+    /// Finds a camera spot from which nothing (rock, partial blocks, trunks, leaves, tall plants)
+    /// hides the target and nothing sits right in front of the lens. Tries the wanted spot, then
+    /// the same spot turned around the target, raised, or nearer. Remembers its choice per camera
+    /// and eases between choices, so the camera does not jitter.
+    /// </summary>
+    internal (double X, double Y, double Z) FindClearView(Guid key, double time, double tx, double ty, double tz, int dimension,
+        double cx, double cy, double cz)
+    {
+        if (!clearViews.TryGetValue(key, out ClearViewState? state) || !(time >= state.LastTime - 0.001d) || time - state.LastTime > 1d)
+        {
+            state = new ClearViewState { ChosenAt = time };
+            clearViews[key] = state;
+            if (clearViews.Count > 64) { clearViews.Clear(); clearViews[key] = state; }
+        }
+        double dt = double.IsNaN(state.LastTime) ? 10d : Math.Max(0d, time - state.LastTime);
+        state.LastTime = time;
+        double ox = cx - tx, oy = cy - ty, oz = cz - tz;
+        if (ox * ox + oy * oy + oz * oz < 0.01d) return (cx, cy, cz);
+
+        (double X, double Y, double Z) Place(double yaw, double up, double scale)
+        {
+            double r = yaw * Math.PI / 180d, cos = Math.Cos(r), sin = Math.Sin(r);
+            return (tx + (ox * cos - oz * sin) * scale, ty + oy * scale + up, tz + (ox * sin + oz * cos) * scale);
+        }
+        bool Clear((double X, double Y, double Z) p) => ViewClear(p.X, p.Y, p.Z, tx, ty, tz, dimension);
+
+        bool wantedClear = Clear((cx, cy, cz));
+        bool chosenIsWanted = state.Yaw == 0d && state.Up == 0d && state.Scale == 1d;
+        if (wantedClear && (chosenIsWanted || time - state.ChosenAt >= 1.5d))
+        {
+            if (!chosenIsWanted) { state.Yaw = 0d; state.Up = 0d; state.Scale = 1d; state.ChosenAt = time; }
+        }
+        else if (chosenIsWanted ? !wantedClear : !Clear(Place(state.Yaw, state.Up, state.Scale)))
+        {
+            bool found = false;
+            foreach (var c in ClearViewCandidates)
+            {
+                if (!Clear(Place(c.Yaw, c.Up, c.Scale))) continue;
+                state.Yaw = c.Yaw; state.Up = c.Up; state.Scale = c.Scale; state.ChosenAt = time; found = true;
+                break;
+            }
+            if (!found)
+            {
+                // Nothing clear: last resort, slide in along the wanted line, never into the target's head.
+                var pulled = PullOutOfTerrain(new CameraFollowTargetPose(tx, ty, tz, dimension, 0d, 0d),
+                    new CameraFollowPose(cx, cy, cz, dimension, 0d, 0d, 0d, 70f));
+                double px = pulled.X - tx, py = pulled.Y - ty, pz = pulled.Z - tz;
+                double len = Math.Sqrt(ox * ox + oy * oy + oz * oz);
+                double scale = Math.Clamp(Math.Sqrt(px * px + py * py + pz * pz) / len, Math.Min(1d, 1.2d / len), 1d);
+                state.Yaw = 0d; state.Up = 0d; state.Scale = scale; state.ChosenAt = time;
+            }
+        }
+
+        // Ease toward the choice (about half a second); snap when the eased spot is not clear.
+        double blend = 1d - Math.Exp(-dt * 5d);
+        double yawDelta = state.Yaw - state.CurYaw;
+        state.CurYaw += yawDelta * blend; state.CurUp += (state.Up - state.CurUp) * blend; state.CurScale += (state.Scale - state.CurScale) * blend;
+        var eased = Place(state.CurYaw, state.CurUp, state.CurScale);
+        if (!Clear(eased))
+        {
+            state.CurYaw = state.Yaw; state.CurUp = state.Up; state.CurScale = state.Scale;
+            eased = Place(state.Yaw, state.Up, state.Scale);
+        }
+        return eased;
+    }
+
+    /// <summary>Nothing hides the target (head and chest) from this spot and nothing fills the lens.</summary>
+    private bool ViewClear(double x, double y, double z, double tx, double ty, double tz, int dimension)
+    {
+        const double R = 0.4d;
+        for (int i = -1; i <= 1; i++)
+            for (int j = -1; j <= 1; j++)
+                for (int k = -1; k <= 1; k++)
+                    if (BlocksView(x + i * R, y + j * R, z + k * R, dimension)) return false;
+        return LineClear(x, y, z, tx, ty, tz, dimension) && LineClear(x, y, z, tx, ty - 0.7d, tz, dimension);
+    }
+
+    private bool LineClear(double x, double y, double z, double tx, double ty, double tz, int dimension)
+    {
+        double dx = tx - x, dy = ty - y, dz = tz - z;
+        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        for (double s = 0.2d; s < length - 0.45d; s += 0.2d)
+        {
+            double t = s / length;
+            if (BlocksView(x + dx * t, y + dy * t, z + dz * t, dimension)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Opaque or partial blocks, trunks, leaves and tall plants (and unloaded terrain).</summary>
+    private bool BlocksView(double x, double y, double z, int dimension)
+    {
+        IBlockAccessor accessor = capi.World.BlockAccessor;
+        var pos = new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension);
+        if (accessor.GetChunkAtBlockPos(pos) is null) return true;
+        Block block = accessor.GetBlock(pos, BlockLayersAccess.Solid);
+        if (block.Id == 0) return false;
+        if (block.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood or EnumBlockMaterial.Plant) return true;
+        bool full = true;
+        for (int face = 0; face < 6 && full; face++) full = block.SideOpaque[face];
+        return full || IsCameraPointBlocked(x, y, z, dimension);
     }
 
     private long cutawaySetAt = -1;
@@ -1639,7 +1769,10 @@ internal sealed class DirectorCameraController : IDisposable
     {
         if (near > 0.2d)
         {
-            game.MainCamera.ZNear = (float)Math.Min(near, 256d);
+            float value = (float)Math.Min(near, 256d);
+            if (!cutawayApplied) capi.Logger.Notification("[VSDirector] replay cutaway on: near plane {0:0.0} blocks", value);
+            ReplayCutawayProjectionPatch.NearOverride = value;
+            game.MainCamera.ZNear = value;
             cutawayApplied = true;
             cutawaySetAt = capi.ElapsedMilliseconds;
             capi.Event.RegisterCallback(_ => RestoreCutawayIfStale(), 250);
@@ -1657,6 +1790,7 @@ internal sealed class DirectorCameraController : IDisposable
 
     private void RestoreDefaultNear()
     {
+        ReplayCutawayProjectionPatch.NearOverride = 0f;
         game.MainCamera.ZNear = GameMath.Clamp(0.1f - ClientSettings.FieldOfView / 90f / 25f, 0.025f, 0.1f);
         cutawayApplied = false;
     }
