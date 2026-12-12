@@ -102,15 +102,15 @@ internal sealed partial class DirectorWorkspaceHud
     {
         switch (kind)
         {
-            case ShotKind.Following: RigChase(k); break;
-            case ShotKind.Leading: k.FollowDistance = 5.5d; k.FollowHeight = 0.5d; k.FollowOrbitAngleDegrees = 180d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.5d; break;
-            case ShotKind.SideTrack: k.FollowDistance = 7d; k.FollowHeight = 0.6d; k.FollowOrbitAngleDegrees = 90d; k.FollowFov = 55f; k.FollowSmoothTimeSeconds = 0.6d; break;
-            case ShotKind.LowGround: k.FollowAnchor = CameraFollowAnchor.Body; k.FollowDistance = 2.2d; k.FollowHeight = -0.75d; k.FollowOrbitAngleDegrees = 35d; k.FollowFov = 72f; k.FollowSmoothTimeSeconds = 0.2d; break;
+            case ShotKind.Following: RigChase(k); k.FollowSmoothTimeSeconds = 0.9d; break;
+            case ShotKind.Leading: k.FollowDistance = 5.5d; k.FollowHeight = 0.8d; k.FollowOrbitAngleDegrees = 180d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.9d; break;
+            case ShotKind.SideTrack: k.FollowDistance = 7d; k.FollowHeight = 1.2d; k.FollowOrbitAngleDegrees = 90d; k.FollowFov = 55f; k.FollowSmoothTimeSeconds = 1d; break;
+            case ShotKind.LowGround: k.FollowAnchor = CameraFollowAnchor.Body; k.FollowDistance = 4d; k.FollowHeight = 0.2d; k.FollowOrbitAngleDegrees = 35d; k.FollowFov = 62f; k.FollowSmoothTimeSeconds = 0.7d; break;
             case ShotKind.Overhead: k.FollowDistance = 1d; k.FollowHeight = 18d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.8d; break;
             case ShotKind.Arc: k.FollowDistance = 6d; k.FollowHeight = 1.5d; k.FollowOrbitSpeedDegreesPerSecond = 18d; k.FollowFov = 60f; break;
             case ShotKind.Pov: k.FollowViewMode = CameraFollowViewMode.FirstPerson; k.FollowFov = 75f; break;
-            case ShotKind.Shoulder: RigShoulder(k); k.FollowFov = 60f; break;
-            case ShotKind.CaveShoulder: k.FollowDistance = 1.7d; k.FollowHeight = 0.25d; k.FollowOffsetX = 0.5d; k.FollowFov = 78f; k.FollowSmoothTimeSeconds = 0.15d; break;
+            case ShotKind.Shoulder: RigShoulder(k); k.FollowDistance = 3.2d; k.FollowHeight = 0.6d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.8d; break;
+            case ShotKind.CaveShoulder: k.FollowDistance = 2.8d; k.FollowHeight = 0.5d; k.FollowOffsetX = 0.6d; k.FollowFov = 70f; k.FollowSmoothTimeSeconds = 0.6d; break;
             case ShotKind.CaveLow: k.FollowAnchor = CameraFollowAnchor.Body; k.FollowDistance = 1.6d; k.FollowHeight = -0.5d; k.FollowOrbitAngleDegrees = 150d; k.FollowFov = 80f; k.FollowSmoothTimeSeconds = 0.15d; break;
             default: RigEstablish(k); break;
         }
@@ -139,7 +139,7 @@ internal sealed partial class DirectorWorkspaceHud
         foreach (ActivityShot shot in shots)
         {
             double length = shot.End - shot.Start;
-            if (realSeconds > 0d && rate > 1.01d && length > realSeconds + 2d)
+            if (realSeconds > 0d && rate > 1.01d && length > realSeconds + 5d)
             {
                 rates.Add(new(shot.Start - c.Start, 1, IHold));
                 rates.Add(new(shot.Start + realSeconds - c.Start, 1, IEaseIn));
@@ -424,11 +424,12 @@ internal sealed partial class DirectorWorkspaceHud
         bool underground = PlayerSample(c, player.ActorKey, session[0].Time) is DirectorReplayActorSample first && Underground(c, first);
         ShotKind[] cycle = kind switch
         {
+            // Few shot types, long holds (research: deliberate cuts, minimum 4 s on calm work).
             "mining" => underground
-                ? new[] { ShotKind.CaveShoulder, ShotKind.WorkInsert, ShotKind.CaveLow, ShotKind.Pov, ShotKind.WorkInsert, ShotKind.CaveShoulder }
-                : new[] { ShotKind.Shoulder, ShotKind.WorkInsert, ShotKind.LowGround, ShotKind.SideTrack, ShotKind.WorkInsert },
-            "tree" => new[] { ShotKind.SideTrack, ShotKind.WorkInsert, ShotKind.LowGround, ShotKind.Shoulder, ShotKind.WorkInsert },
-            _ => new[] { ShotKind.SideTrack, ShotKind.WorkInsert, ShotKind.Overhead, ShotKind.LowGround, ShotKind.Shoulder, ShotKind.WorkInsert }
+                ? new[] { ShotKind.CaveShoulder, ShotKind.SideTrack }
+                : new[] { ShotKind.Shoulder, ShotKind.SideTrack },
+            "tree" => new[] { ShotKind.SideTrack, ShotKind.Shoulder },
+            _ => new[] { ShotKind.SideTrack, ShotKind.Shoulder, ShotKind.WorkInsert }
         };
         // Shot boundaries every ~8 s of work, a 3 s payoff shot round each payoff.
         var shots = new List<ActivityShot>();
@@ -460,18 +461,18 @@ internal sealed partial class DirectorWorkspaceHud
             shots.Add(new ActivityShot(to - 4d, to, ShotKind.AerialReveal, player));
         if (underground)
             GradePreset(c, true, new GradeStep(from - c.Start, Contrast: 0.2f, Vignette: 0.4f, Interpolation: IHold), new GradeStep(to - c.Start, Interpolation: IHold));
-        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 3.5d, rate: 4d, avoidTerrain: kind is "mining" or "tree");
+        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 5d, rate: 2d);
     }
 
     private static void AddWorkShots(List<ActivityShot> shots, List<WorkEvent> session, DirectorReplayActorPathSource player,
         ShotKind[] cycle, ref int index, double from, double to)
     {
-        if (to - from < 2d)
+        if (to - from < 4d)
         {
             if (shots.Count > 0 && to > shots[^1].End) shots[^1] = shots[^1] with { End = to };
             return;
         }
-        int count = Math.Max(1, (int)Math.Round((to - from) / 8d));
+        int count = Math.Max(1, (int)Math.Round((to - from) / 10d));
         double step = (to - from) / count;
         for (int i = 0; i < count; i++)
         {
@@ -520,15 +521,24 @@ internal sealed partial class DirectorWorkspaceHud
         if (chase - stalk >= 2d)
         {
             double half = stalk + (chase - stalk) / 2d;
-            shots.Add(new ActivityShot(stalk, half, ShotKind.LowGround, hunter));
-            shots.Add(new ActivityShot(half, chase, ShotKind.Shoulder, hunter));
+            if (chase - stalk >= 8d)
+            {
+                shots.Add(new ActivityShot(stalk, half, ShotKind.SideTrack, hunter));
+                shots.Add(new ActivityShot(half, chase, ShotKind.Shoulder, hunter));
+            }
+            else shots.Add(new ActivityShot(stalk, chase, ShotKind.Shoulder, hunter));
         }
         double kill0 = death - 2.5d;
-        if (kill0 - chase >= 2d)
+        if (kill0 - chase >= 8d)
         {
             double half = chase + (kill0 - chase) / 2d;
             shots.Add(new ActivityShot(chase, half, ShotKind.Leading, animal));
             shots.Add(new ActivityShot(half, kill0, ShotKind.Following, hunter));
+        }
+        else if (kill0 - chase >= 1d)
+        {
+            if (shots.Count > 0 && kill0 - chase < 4d) shots[^1] = shots[^1] with { End = kill0 };
+            else shots.Add(new ActivityShot(chase, kill0, ShotKind.Following, hunter));
         }
         Guid? id = BakeActivityShots(c, "smart-hunting", shots, "replay-preset-no-hunt", avoidTerrain: true);
         // The kill: over the hunter's shoulder at the prey, half speed, then a slow orbit of the catch.
@@ -569,13 +579,14 @@ internal sealed partial class DirectorWorkspaceHud
             ? new PresetPoint(m.X, m.Y, m.Z, m.Dimension) : null;
         var shots = new List<ActivityShot>
         {
-            new(Math.Max(c.Start, into - 4d), into + 1.5d, ShotKind.CaveMouth, player, mouth)
+            // Entry: chase from behind as they walk in (a fixed camera at the mouth often faced the hill).
+            new(Math.Max(c.Start, into - 4d), into + 1.5d, ShotKind.Following, player, mouth)
         };
-        ShotKind[] cycle = { ShotKind.CaveShoulder, ShotKind.CaveLow, ShotKind.Pov, ShotKind.CaveShoulder, ShotKind.Leading };
+        ShotKind[] cycle = { ShotKind.CaveShoulder, ShotKind.Leading };
         double t0 = into + 1.5d;
-        int count = Math.Max(1, (int)Math.Round((inside - t0) / 5d));
+        int count = Math.Max(1, (int)Math.Round((inside - t0) / 8d));
         double step = (inside - t0) / count;
-        for (int i = 0; i < count && step >= 2d; i++)
+        for (int i = 0; i < count && step >= 4d; i++)
             shots.Add(new ActivityShot(t0 + i * step, t0 + (i + 1) * step, cycle[i % cycle.Length], player));
         if (exit is double outAt && outAt <= into + 60d)
         {
@@ -587,7 +598,7 @@ internal sealed partial class DirectorWorkspaceHud
             new GradeStep(inside - c.Start, Contrast: 0.22f, Vignette: 0.45f), new GradeStep(inside + 1d - c.Start));
         c.AddedMarkers.Add(new DirectorReplayMarker { Label = "Cave", TimeSeconds = into });
         // Long dives: the first 4 s of each inside shot at 1x, the rest at 3x.
-        return BakeActivityShots(c, "smart-cave-dive", shots, "replay-preset-no-cave", realSeconds: 4d, rate: inside - into > 40d ? 3d : 1d,
+        return BakeActivityShots(c, "smart-cave-dive", shots, "replay-preset-no-cave", realSeconds: 5d, rate: inside - into > 40d ? 2d : 1d,
             avoidTerrain: true);
     }
 

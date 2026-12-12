@@ -1637,7 +1637,7 @@ internal sealed class DirectorCameraController : IDisposable
     {
         public double Yaw, Up, Scale = 1d;        // chosen offset
         public double CurYaw, CurUp, CurScale = 1d; // eased offset actually used
-        public double ChosenAt, LastTime = double.NaN;
+        public double ChosenAt, LastTime = double.NaN, BlockedSince = double.NaN;
     }
     private readonly Dictionary<Guid, ClearViewState> clearViews = new();
 
@@ -1645,11 +1645,13 @@ internal sealed class DirectorCameraController : IDisposable
     private static (double, double, double)[] BuildClearViewCandidates()
     {
         var list = new List<(double, double, double)>();
-        foreach (double scale in new[] { 1d, 0.75d, 0.55d })
-            foreach (double up in new[] { 0d, 1.5d, 3d })
-                foreach (double yaw in new[] { 0d, 30d, -30d, 60d, -60d, 90d, -90d, 130d, -130d, 180d })
+        // Small changes first: raise a little, turn a little, come a little closer. Big swings read as jitter.
+        foreach (double scale in new[] { 1d, 0.8d })
+            foreach (double up in new[] { 0d, 1d, 2d })
+                foreach (double yaw in new[] { 0d, 20d, -20d, 40d, -40d })
                     if (!(scale == 1d && up == 0d && yaw == 0d)) list.Add((yaw, up, scale));
-        foreach (double up in new[] { 5d, 8d, 12d }) list.Add((0d, up, 0.4d));
+        foreach (double yaw in new[] { 65d, -65d }) list.Add((yaw, 1.5d, 0.9d));
+        list.Add((0d, 3.5d, 0.85d));
         return list.ToArray();
     }
 
@@ -1682,11 +1684,18 @@ internal sealed class DirectorCameraController : IDisposable
 
         bool wantedClear = Clear((cx, cy, cz));
         bool chosenIsWanted = state.Yaw == 0d && state.Up == 0d && state.Scale == 1d;
-        if (wantedClear && (chosenIsWanted || time - state.ChosenAt >= 1.5d))
+        bool chosenClear = chosenIsWanted ? wantedClear : Clear(Place(state.Yaw, state.Up, state.Scale));
+        // A leaf or grass tuft passing for a moment is not worth a camera move: wait 0.6 s.
+        if (chosenClear) state.BlockedSince = double.NaN;
+        else if (double.IsNaN(state.BlockedSince)) state.BlockedSince = time;
+        bool firstFrame = dt >= 10d;
+        bool blockedLong = !chosenClear && (firstFrame || time - state.BlockedSince >= 0.6d);
+        if (wantedClear && !chosenIsWanted && time - state.ChosenAt >= 4d)
         {
-            if (!chosenIsWanted) { state.Yaw = 0d; state.Up = 0d; state.Scale = 1d; state.ChosenAt = time; }
+            // Back to the planned spot only after holding the detour 4 s.
+            state.Yaw = 0d; state.Up = 0d; state.Scale = 1d; state.ChosenAt = time;
         }
-        else if (chosenIsWanted ? !wantedClear : !Clear(Place(state.Yaw, state.Up, state.Scale)))
+        else if (blockedLong)
         {
             bool found = false;
             foreach (var c in ClearViewCandidates)
@@ -1702,22 +1711,17 @@ internal sealed class DirectorCameraController : IDisposable
                     new CameraFollowPose(cx, cy, cz, dimension, 0d, 0d, 0d, 70f));
                 double px = pulled.X - tx, py = pulled.Y - ty, pz = pulled.Z - tz;
                 double len = Math.Sqrt(ox * ox + oy * oy + oz * oz);
-                double scale = Math.Clamp(Math.Sqrt(px * px + py * py + pz * pz) / len, Math.Min(1d, 1.2d / len), 1d);
+                double scale = Math.Clamp(Math.Sqrt(px * px + py * py + pz * pz) / len, Math.Min(1d, 2.5d / len), 1d);
                 state.Yaw = 0d; state.Up = 0d; state.Scale = scale; state.ChosenAt = time;
             }
         }
 
-        // Ease toward the choice (about half a second); snap when the eased spot is not clear.
-        double blend = 1d - Math.Exp(-dt * 5d);
+        // Glide toward the choice (about 1.5 s), like a camera operator repositioning, never a snap.
+        double blend = 1d - Math.Exp(-Math.Min(dt, 1d) * 2d);
         double yawDelta = state.Yaw - state.CurYaw;
         state.CurYaw += yawDelta * blend; state.CurUp += (state.Up - state.CurUp) * blend; state.CurScale += (state.Scale - state.CurScale) * blend;
-        var eased = Place(state.CurYaw, state.CurUp, state.CurScale);
-        if (!Clear(eased))
-        {
-            state.CurYaw = state.Yaw; state.CurUp = state.Up; state.CurScale = state.Scale;
-            eased = Place(state.Yaw, state.Up, state.Scale);
-        }
-        return eased;
+        if (firstFrame) { state.CurYaw = state.Yaw; state.CurUp = state.Up; state.CurScale = state.Scale; }
+        return Place(state.CurYaw, state.CurUp, state.CurScale);
     }
 
     /// <summary>Nothing hides the target (head and chest) from this spot and nothing fills the lens.</summary>
