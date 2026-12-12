@@ -431,7 +431,7 @@ internal sealed class DirectorCameraController : IDisposable
         }
 
         pose = applyToMainCamera ? activeCamera?.DeepClone() ?? new CameraPreset()
-            : replayFollowPreviewState!.Pose.ToPreset(rig.Id, rig.Name);
+            : replayFollowPreviewState!.Presented.ToPreset(rig.Id, rig.Name);
         if (!applyToMainCamera) return true;
         replayElementClearViewEnabled = rig.OpenClearView;
         replayElementClearViewTarget = rig.OpenClearView ? target : null;
@@ -504,6 +504,9 @@ internal sealed class DirectorCameraController : IDisposable
             };
         }
 
+        // Smoothing history keeps the planned (not detoured) pose; otherwise each frame's
+        // clear-view turn is applied on top of the last one and the camera spins around the player.
+        CameraFollowPose smoothed = output;
         if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
         {
             var (cx, cy, cz) = FindClearView(rig.Id, timeSeconds, targetPose.X, targetPose.Y, targetPose.Z, targetPose.Dimension,
@@ -539,7 +542,8 @@ internal sealed class DirectorCameraController : IDisposable
         next.Target = target;
         next.ViewMode = HiddenViewMode(rig);
         next.TimeSeconds = timeSeconds;
-        next.Pose = output;
+        next.Pose = smoothed;
+        next.Presented = output;
         if (next.History.Count == 0)
         {
             next.History.Add(timeSeconds, desired, rig.DelaySeconds);
@@ -2411,7 +2415,11 @@ internal sealed class DirectorCameraController : IDisposable
             ViewMode = viewMode;
             TimeSeconds = timeSeconds;
             Pose = pose;
+            Presented = pose;
         }
+
+        /// <summary>The pose actually shown (after the clear-view detour); Pose is the smoothing history.</summary>
+        public CameraFollowPose Presented { get; set; }
 
         public Guid RigId { get; }
 
