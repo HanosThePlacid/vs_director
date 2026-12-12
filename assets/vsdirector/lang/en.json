@@ -2695,7 +2695,7 @@
   "replay-track-smooth": "Pan smoothing (s)",
   "replay-follow-world-aligned": "Orbit angle is a map direction",
   "replay-follow-trail": "Trail camera (rides the subject's own path, Distance blocks behind: never inside rock)",
-  "replay-follow-show-body": "First person: show body (only the head is hidden; hands and items stay)",
+  "replay-follow-show-body": "First person: show hands (arms and held items visible, rest of the body hidden)",
   "replay-follow-cutaway": "Cutaway (blocks kept in front of the target, 0 = off)",
   "replay-follow-avoid-terrain": "Keep camera out of terrain (slides in toward the target)",
   "replay-follow-blend": "Animate to end keyframe",

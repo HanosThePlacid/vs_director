@@ -487,7 +487,7 @@ internal sealed class DirectorCameraController : IDisposable
         bool onTrail = false;
         if (rig.ViewMode == CameraFollowViewMode.FirstPerson && rig.ShowBody)
         {
-            // Eye a little in front of the face; the near plane (below) cuts the head away.
+            // Eye a touch forward so the shoulders sit behind the lens.
             double yawR = desired.YawDegrees * Math.PI / 180d, pitchR = desired.PitchDegrees * Math.PI / 180d;
             desired = desired with
             {
@@ -554,7 +554,13 @@ internal sealed class DirectorCameraController : IDisposable
         }
         if (applyToMainCamera)
         {
-            double cutaway = rig.ViewMode == CameraFollowViewMode.FirstPerson && rig.ShowBody ? 0.32d : 0d;
+            double cutaway = 0d;
+            if (rig.ViewMode == CameraFollowViewMode.FirstPerson && rig.ShowBody)
+            {
+                // Hands only: the rest of this player's body is not drawn (see ReplayHandsOnlyMesh).
+                ReplayHandsOnlyMesh.EntityId = target.EntityId;
+                ReplayHandsOnlyMesh.SetAtMs = capi.ElapsedMilliseconds;
+            }
             if (rig.CutawayMargin > 0d && rig.ViewMode != CameraFollowViewMode.FirstPerson)
             {
                 double dx = output.X - targetPose.X, dy = output.Y - targetPose.Y, dz = output.Z - targetPose.Z;

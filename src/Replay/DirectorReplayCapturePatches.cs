@@ -1896,3 +1896,93 @@ internal static class ReplayCutawayProjectionPatch
         if (NearOverride > 0f) __instance.MainCamera.ZNear = NearOverride;
     }
 }
+
+/// <summary>
+/// First person "hands only" for replay ghosts: vanilla builds an arms-only mesh just for the
+/// local player. Keep each player renderer's full mesh data, build the same arms-only mesh on
+/// demand, and draw it instead of the full body for the entity the camera is looking out of.
+/// </summary>
+internal static class ReplayHandsOnlyMesh
+{
+    /// <summary>Entity drawn as hands only, refreshed every frame by the follow camera; 0 = none.</summary>
+    internal static long EntityId;
+    internal static long SetAtMs;
+
+    private sealed class Meshes
+    {
+        public MeshData? Source;
+        public MultiTextureMeshRef? Arms;
+        public bool Failed;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Vintagestory.GameContent.EntityShapeRenderer, Meshes> meshes = new();
+    private static readonly AccessTools.FieldRef<Vintagestory.GameContent.EntityShapeRenderer, MultiTextureMeshRef> MeshRefOpaque =
+        AccessTools.FieldRefAccess<Vintagestory.GameContent.EntityShapeRenderer, MultiTextureMeshRef>("meshRefOpaque");
+
+    internal static void Remember(Vintagestory.GameContent.EntityShapeRenderer renderer, MeshData meshData)
+    {
+        Meshes entry = meshes.GetOrCreateValue(renderer);
+        entry.Arms?.Dispose();
+        entry.Arms = null;
+        entry.Failed = false;
+        entry.Source = meshData;
+    }
+
+    internal static MultiTextureMeshRef? Swap(Vintagestory.GameContent.EntityShapeRenderer renderer, ICoreClientAPI capi)
+    {
+        Entity entity = renderer.entity;
+        if (EntityId == 0 || entity.EntityId != EntityId || capi.ElapsedMilliseconds - SetAtMs > 300) return null;
+        if (!meshes.TryGetValue(renderer, out Meshes? entry) || entry.Failed || entry.Source is null) return null;
+        if (entry.Arms is null)
+        {
+            IAnimator? animator = entity.AnimManager?.Animator;
+            if (animator is null || entry.Source.CustomInts is null) return null;
+            var joints = new HashSet<int>();
+            void Add(ElementPose? pose)
+            {
+                if (pose is null) return;
+                joints.Add(pose.ForElement.JointId);
+                foreach (ElementPose child in pose.ChildElementPoses) Add(child);
+            }
+            Add(animator.GetPosebyName(entity.GetBoneName("upperArmRBoneName", "UpperArmR"), StringComparison.InvariantCultureIgnoreCase));
+            Add(animator.GetPosebyName(entity.GetBoneName("upperArmLBoneName", "UpperArmL"), StringComparison.InvariantCultureIgnoreCase));
+            if (joints.Count == 0) { entry.Failed = true; return null; }
+            MeshData source = entry.Source;
+            MeshData arms = source.EmptyClone();
+            arms.AddMeshData(source, i => joints.Contains(source.CustomInts.Values[i * 4]));
+            entry.Arms = capi.Render.UploadMultiTextureMesh(arms);
+        }
+        MultiTextureMeshRef previous = MeshRefOpaque(renderer);
+        MeshRefOpaque(renderer) = entry.Arms;
+        return previous;
+    }
+
+    internal static void Restore(Vintagestory.GameContent.EntityShapeRenderer renderer, MultiTextureMeshRef previous)
+        => MeshRefOpaque(renderer) = previous;
+}
+
+[HarmonyPatch(typeof(Vintagestory.GameContent.EntityShapeRenderer), "onMeshReady")]
+internal static class ReplayHandsOnlyMeshReadyPatch
+{
+    private static void Prefix(Vintagestory.GameContent.EntityShapeRenderer __instance, MeshData meshData)
+    {
+        if (__instance is Vintagestory.GameContent.EntityPlayerShapeRenderer && meshData is not null)
+            ReplayHandsOnlyMesh.Remember(__instance, meshData);
+    }
+}
+
+[HarmonyPatch(typeof(Vintagestory.GameContent.EntityShapeRenderer), nameof(Vintagestory.GameContent.EntityShapeRenderer.DoRender3DOpaqueBatched))]
+internal static class ReplayHandsOnlyRenderPatch
+{
+    private static void Prefix(Vintagestory.GameContent.EntityShapeRenderer __instance, bool isShadowPass, out MultiTextureMeshRef? __state)
+    {
+        __state = null;
+        if (isShadowPass || ReplayHandsOnlyMesh.EntityId == 0 || __instance is not Vintagestory.GameContent.EntityPlayerShapeRenderer) return;
+        __state = ReplayHandsOnlyMesh.Swap(__instance, (ICoreClientAPI)__instance.entity.World.Api);
+    }
+
+    private static void Postfix(Vintagestory.GameContent.EntityShapeRenderer __instance, MultiTextureMeshRef? __state)
+    {
+        if (__state is not null) ReplayHandsOnlyMesh.Restore(__instance, __state);
+    }
+}
