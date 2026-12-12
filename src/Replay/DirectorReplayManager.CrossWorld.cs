@@ -351,6 +351,7 @@ internal sealed partial class DirectorReplayManager
         int recordedDimension = RecordedDimension(document);
         if (recordedDimension != 0)
         {
+            DropOverlappingDimensionChunks(document);
             DirectorReplayDimensionNormalizer.Apply(document, 0);
             flattened = true;
             capi.Logger.Notification(
@@ -424,7 +425,27 @@ internal sealed partial class DirectorReplayManager
         var others = time.Keys.Concat(chunkDimensions).Where(d => d != viewer).Distinct().OrderBy(d => d).ToList();
         if (others.Count == 0) return null;
 
-        // Same chunk recorded in two dimensions: keep the busier dimension's copy.
+        int removed = DropOverlappingDimensionChunks(document);
+        DirectorReplayDimensionNormalizer.Apply(document, viewer);
+        capi.Logger.Notification(
+            "VS Director: replay '{0}' visited dimension(s) {1}; showing them in dimension {2} ({3} overlapping chunks dropped).",
+            document.Name, string.Join(", ", others), viewer, removed);
+        capi.ShowChatMessage(Lang.Get("vsdirector:replay-folded-dimensions", string.Join(", ", others)));
+        return viewer;
+    }
+
+    /// <summary>Same chunk recorded in two dimensions: keep the copy of the dimension the actors spent more time in.</summary>
+    private static int DropOverlappingDimensionChunks(DirectorReplayDocument document)
+    {
+        var time = new Dictionary<int, int>();
+        foreach (DirectorReplayActorTrack actor in document.Actors ?? new())
+        {
+            if (actor?.Samples is not { Count: > 0 } samples) continue;
+            int step = Math.Max(1, samples.Count / 256);
+            for (int i = 0; i < samples.Count; i += step)
+                if (samples[i] is { } s) time[s.Dimension] = time.GetValueOrDefault(s.Dimension) + step;
+        }
+        DirectorReplayWorldSnapshot snapshot = document.WorldSnapshot;
         int removed = 0;
         foreach (var group in snapshot.Chunks.Where(c => c is not null)
                      .GroupBy(c => (c.ChunkX, c.ChunkY, c.ChunkZ)).Where(g => g.Select(c => c.Dimension).Distinct().Count() > 1).ToList())
@@ -436,12 +457,7 @@ internal sealed partial class DirectorReplayManager
                 removed++;
             }
         }
-        DirectorReplayDimensionNormalizer.Apply(document, viewer);
-        capi.Logger.Notification(
-            "VS Director: replay '{0}' visited dimension(s) {1}; showing them in dimension {2} ({3} overlapping chunks dropped).",
-            document.Name, string.Join(", ", others), viewer, removed);
-        capi.ShowChatMessage(Lang.Get("vsdirector:replay-folded-dimensions", string.Join(", ", others)));
-        return viewer;
+        return removed;
     }
 
     /// <summary>
