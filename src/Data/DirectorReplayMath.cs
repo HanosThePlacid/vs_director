@@ -50,6 +50,14 @@ public static class DirectorReplayMath
                 source?.ParticleCaptureVersion ?? 0,
                 0,
                 DirectorReplayDocument.CurrentParticleCaptureVersion),
+            WeatherCaptureVersion = Math.Clamp(
+                source?.WeatherCaptureVersion ?? 0,
+                0,
+                DirectorReplayDocument.CurrentWeatherCaptureVersion),
+            AmbientCaptureVersion = Math.Clamp(
+                source?.AmbientCaptureVersion ?? 0,
+                0,
+                DirectorReplayDocument.CurrentAmbientCaptureVersion),
             WorldSnapshot = NormalizeWorldSnapshot(source?.WorldSnapshot, cancellationToken)
         };
         result.IncludesWorldSnapshot = result.WorldSnapshot.Chunks.Count > 0;
@@ -131,7 +139,10 @@ public static class DirectorReplayMath
                     CalendarSpeedMul = Math.Clamp(NormalizeFinite(item.CalendarSpeedMul), 0f, 1000f),
                     SeasonOverride = item.SeasonOverride is float season && float.IsFinite(season)
                         ? Math.Clamp(season, 0f, 1f)
-                        : null
+                        : null,
+                    PrecipitationType = Math.Clamp(item.PrecipitationType, 0, 16),
+                    PrecipitationIntensity = Math.Clamp(NormalizeFinite(item.PrecipitationIntensity), 0f, 1f),
+                    LightningRate = Math.Clamp(NormalizeFinite(item.LightningRate), 0f, 1f)
                 })
                 .GroupBy(item => item.TimeSeconds)
                 .Select(group => group.Last())
@@ -622,7 +633,10 @@ public static class DirectorReplayMath
             TimeSeconds = time,
             TotalHours = Lerp(left.TotalHours, right.TotalHours, amount),
             CalendarSpeedMul = (float)Lerp(left.CalendarSpeedMul, right.CalendarSpeedMul, amount),
-            SeasonOverride = amount < 0.5d ? left.SeasonOverride : right.SeasonOverride
+            SeasonOverride = amount < 0.5d ? left.SeasonOverride : right.SeasonOverride,
+            PrecipitationType = amount < 0.5d ? left.PrecipitationType : right.PrecipitationType,
+            PrecipitationIntensity = (float)Lerp(left.PrecipitationIntensity, right.PrecipitationIntensity, amount),
+            LightningRate = (float)Lerp(left.LightningRate, right.LightningRate, amount)
         };
         return true;
     }

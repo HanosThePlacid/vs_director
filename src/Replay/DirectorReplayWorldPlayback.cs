@@ -27,10 +27,26 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private bool backgroundCompared;
     private readonly Dictionary<ReplayChunkKey, BlockKey[]> recordedChangesByChunk;
 
-    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn> columns) => observation = columns;
+    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn>? columns) => observation = columns;
+
+    /// <summary>Chunk height layers that count as near the camera (underground scope); null = all layers.</summary>
+    private (int Min, int Max)? observationChunkY;
+    internal void SetObservationChunkY((int Min, int Max)? range) => observationChunkY = range;
+
+    /// <summary>How jumps on the timeline are caught up (set from the config by the manager).</summary>
+    internal DirectorReplaySeekMode SeekMode { get; set; } = DirectorReplaySeekMode.Fast;
+
+    /// <summary>More changed positions than this between two times fall back to a full rebuild.</summary>
+    private const int IncrementalSeekMaxPositions = 400_000;
+    private bool incrementalActive;
+    private double incrementalLow, incrementalHigh;
+
+    /// <summary>Why the world last started catching up; logged by the manager when playback stalls.</summary>
+    internal string SyncReason { get; private set; } = string.Empty;
 
     private bool InObservation(ReplayChunkKey key) => observation is null
-        || observation.Contains(new(key.X, key.Z, document.WorldSnapshot.Dimension));
+        || (observation.Contains(new(key.X, key.Z, document.WorldSnapshot.Dimension))
+            && (observationChunkY is not (int minY, int maxY) || (key.Y >= minY && key.Y <= maxY)));
 
     internal bool HasPendingColumn(DirectorReplayPreloadColumn column)
         => column.Dimension == document.WorldSnapshot.Dimension
@@ -49,7 +65,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         foreach (var c in deferredBaseline)
         {
             if (InObservation(c)) { next = c; break; }
-            next ??= c;
+            // Near only: far chunks wait until the camera comes close.
+            if (SeekMode != DirectorReplaySeekMode.NearOnly) next ??= c;
         }
         if (next is not { } key || (HasPendingChunkRefresh && !InObservation(key))) return;
         deferredBaseline.Remove(key);
@@ -84,6 +101,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             }
             if (historyRefreshChunk == key) historyRefreshIndex = 0;
             else if (historyRefreshSet.Add(key)) historyRefreshQueue.Enqueue(key);
+            if (phase != ApplyPhase.Baseline)
+                SyncReason = $"server sent chunk {x},{y},{z} (dimension {dimension}){(InObservation(key) ? string.Empty : " outside camera area, background")}";
         }
     }
     private const int ChunkSize = GlobalConstants.ChunkSize;
@@ -357,8 +376,20 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         => phase != ApplyPhase.None || HasPendingChunkRefresh || deferredBaseline.Count > 0 || pendingChunkRedraws.Count > 0;
 
     public bool IsSynchronizing => synchronizing
-        || (HasPendingChunkRefresh && (observation is null || historyRefreshSet.Any(InObservation)))
-        || (observation is not null && deferredBaseline.Any(InObservation));
+        || (HasPendingChunkRefresh && (observation is null
+            || historyRefreshSet.Any(k => InObservation(k) && (HoldNearChunks || k != backgroundRefresh))))
+        || (HoldNearChunks && observation is not null && deferredBaseline.Any(InObservation));
+
+    /// <summary>
+    /// Playback waits for chunks left for later (deferred) only right after loading or a
+    /// jump. When the camera merely moves (a cut to another place), those chunks are
+    /// restored first but playback keeps running; Full mode always waits.
+    /// </summary>
+    private bool holdNearChunks = true;
+    private bool HoldNearChunks => holdNearChunks || SeekMode == DirectorReplaySeekMode.Full;
+
+    private int ObservedDeferredCount()
+        => deferredBaseline.Count(InObservation) + (backgroundRefresh is { } b && InObservation(b) ? 1 : 0);
 
     internal bool IsReplayBlockEntity(BlockEntity blockEntity)
         => started
@@ -448,10 +479,15 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         if (synchronize)
         {
             synchronizing = true;
+            SyncReason = $"seek to {time:0.###}s (applied {appliedTime:0.###}s)";
         }
         if (phase == ApplyPhase.Baseline)
         {
-            if (time + 0.000001d < baselineTime) BeginBaseline(time);
+            if (time + 0.000001d < baselineTime)
+            {
+                SyncReason = $"full rebuild: time {time:0.###}s before running rebuild {baselineTime:0.###}s";
+                BeginBaseline(time);
+            }
             return;
         }
 
@@ -461,6 +497,13 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             || (historicalSolid is not null && historicalChunkIndex < historicalChunks.Length
                 && time + 0.000001d < historicalChunks[historicalChunkIndex].CapturedAtSeconds))
         {
+            if (TryBeginIncrementalSeek(time))
+            {
+                return;
+            }
+            SyncReason = time + 0.000001d < appliedTime
+                ? $"full rebuild: time went back {appliedTime - time:0.####}s ({appliedTime:0.###}s to {time:0.###}s)"
+                : $"full rebuild: indexed seek {appliedTime:0.###}s to {time:0.###}s";
             BeginBaseline(time);
             return;
         }
@@ -499,6 +542,12 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             }
 
             ScheduleDeferredBaseline();
+            if (holdNearChunks && observation is not null)
+            {
+                int waiting = ObservedDeferredCount();
+                if (waiting > 0) SyncReason = $"restoring {waiting} chunks near the camera left for later after the jump";
+                else if (!synchronizing && phase == ApplyPhase.None) holdNearChunks = false;
+            }
             if (HasPendingChunkRefresh && (IsSynchronizing || phase == ApplyPhase.None))
             {
                 long refreshStart = Stopwatch.GetTimestamp();
@@ -547,6 +596,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private void BeginBaseline(double targetTime)
     {
         indexedSeek?.Dispose(); indexedSeek = null; nextIndexedChange = null;
+        incrementalActive = false;
+        holdNearChunks = true;
         deferredBaseline.Clear();
         firstBaseline = false;
         backgroundRefresh = null;
@@ -598,6 +649,166 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         nextDeferredBlock = deferredChunks.MoveNext() ? deferredChunks.Current : null;
     }
 
+    /// <summary>
+    /// Seek by redoing only the blocks that changed between the applied time and
+    /// <paramref name="time"/>: each gets its last recorded state at the target (or its
+    /// baseline / original block when it had none yet). Cost follows the number of edits,
+    /// not the size of the recorded world. Falls back (false) to a full rebuild when a
+    /// later-captured chunk or an inferred legacy completion lies between the two times.
+    /// </summary>
+    private bool TryBeginIncrementalSeek(double time)
+    {
+        // Scrubbing: a new jump while the last incremental seek is still applying widens its
+        // range; every position changed anywhere in it is set to the new target, so blocks the
+        // last seek already touched are redone and the world ends up consistent.
+        bool restarting = incrementalActive && phase == ApplyPhase.Events;
+        // Chunks still being restored in the background (or after a server packet) read the
+        // seek time block by block, so a seek may start while they run.
+        if (SeekMode == DirectorReplaySeekMode.Full || !UseIndexedSeek) return false;
+        if (!restarting && (phase != ApplyPhase.None || nextIndexedChange is not null || pendingEventBlockEntities.Count > 0))
+        {
+            capi.Logger.Debug("VS Director: full rebuild instead of incremental seek to {0:0.###} s: busy ({1}, pending block entities {2}).",
+                time, phase, pendingEventBlockEntities.Count);
+            return false;
+        }
+        double low = Math.Min(time, appliedTime), high = Math.Max(time, appliedTime);
+        if (restarting)
+        {
+            low = Math.Min(low, incrementalLow);
+            high = Math.Max(high, incrementalHigh);
+        }
+        // Server recordings capture chunks all through the take. A chunk captured inside the
+        // jumped range is handled on its own: going forward it is restored whole from its
+        // recorded baseline; going back its blocks return to the live terrain they replaced.
+        var crossed = document.WorldSnapshot.Chunks
+            .Where(c => c.CapturedAtSeconds > low + 0.000001d && c.CapturedAtSeconds <= high + 0.000001d).ToList();
+        string? refuse = crossed.Count > 0 && !document.HasHistoricalBaselines ? "a chunk was first recorded inside the jumped range"
+            : crossed.Count > 96 ? $"{crossed.Count} chunks were first recorded inside the jumped range"
+            : legacyCompletions.Any(c => c.TimeSeconds > low + 0.000001d && c.TimeSeconds <= high + 0.000001d) ? "legacy completions in range"
+            : nextDeferredBlock is not null && nextDeferredBlock.TimeSeconds <= high + 0.000001d ? "deferred blocks pending"
+            : null;
+        if (refuse is not null)
+        {
+            capi.Logger.Debug("VS Director: full rebuild instead of incremental seek to {0:0.###} s: {1}.", time, refuse);
+            return false;
+        }
+        var keys = new HashSet<BlockKey>();
+        var restoreWhole = new List<ReplayChunkKey>();
+        foreach (DirectorReplayChunkSnapshot c in crossed)
+        {
+            var chunkKey = new ReplayChunkKey(c.ChunkX, c.ChunkY, c.ChunkZ, c.Dimension);
+            if (c.CapturedAtSeconds <= time + 0.000001d) restoreWhole.Add(chunkKey);
+            else foreach (BlockKey original in baselineOriginalKeys.GetValueOrDefault(chunkKey) ?? []) keys.Add(original);
+        }
+        int end = LastEventAtOrBefore(high);
+        for (int i = LastEventAtOrBefore(low); i < end; i++)
+        {
+            DirectorReplayBlockEvent change = document.BlockEvents[i];
+            var key = new BlockKey(change.X, change.Y, change.Z, change.Dimension);
+            if (legacyEmptyStarts.Contains(key))
+            {
+                capi.Logger.Debug("VS Director: full rebuild instead of incremental seek to {0:0.###} s: legacy empty start.", time);
+                return false;
+            }
+            keys.Add(key);
+            if (keys.Count > IncrementalSeekMaxPositions)
+            {
+                capi.Logger.Debug("VS Director: full rebuild instead of incremental seek to {0:0.###} s: over {1} changed blocks.", time, IncrementalSeekMaxPositions);
+                return false;
+            }
+        }
+        Stopwatch timer = Stopwatch.StartNew();
+        indexedSeek?.Dispose(); indexedSeek = null; nextIndexedChange = null;
+        pendingEventBlockEntities.Clear();
+        pendingEventBlockEntityKeys.Clear();
+        incrementalActive = true;
+        holdNearChunks = true;
+        incrementalLow = low;
+        incrementalHigh = high;
+        requestedTime = time;
+        baselineTime = time;
+        appliedTime = Math.Min(appliedTime, time);
+        nextBlockEvent = LastEventAtOrBefore(time);
+        synchronizing = true;
+        SyncReason = $"incremental seek to {time:0.###}s ({keys.Count} changed blocks)";
+        foreach (ReplayChunkKey whole in restoreWhole)
+            if (historyRefreshSet.Add(whole)) historyRefreshQueue.Enqueue(whole);
+        if (keys.Count == 0)
+        {
+            appliedTime = time;
+            phase = HasPendingEvent(time) ? ApplyPhase.Events : ApplyPhase.None;
+            synchronizing = phase != ApplyPhase.None;
+            incrementalActive = false;
+            return true;
+        }
+        indexedSeek = IncrementalStates(keys.OrderBy(k => (k.Dimension, k.Y >> 5, k.X >> 5, k.Z >> 5)).ToList(), time).GetEnumerator();
+        nextIndexedChange = indexedSeek.MoveNext() ? indexedSeek.Current : null;
+        phase = ApplyPhase.Events;
+        capi.Logger.Debug("VS Director: incremental seek to {0:0.###} s, {1} changed blocks found in {2:0.0} ms ({3} chunks restored whole).",
+            time, keys.Count, timer.Elapsed.TotalMilliseconds, restoreWhole.Count);
+        return true;
+    }
+
+    /// <summary>State of each position at <paramref name="time"/>, as block events the event phase applies.</summary>
+    private IEnumerable<DirectorReplayBlockEvent> IncrementalStates(List<BlockKey> keys, double time)
+    {
+        ReplayChunkKey? decoded = null;
+        int[]? solid = null, fluid = null;
+        foreach (BlockKey key in keys)
+        {
+            if (!blockEventsByPosition.TryGetValue(key, out var changes)) continue;
+            int index = LastPositionEvent(changes, time);
+            if (index >= 0)
+            {
+                var change = changes[index].DeepClone();
+                if (!change.BlockEntityCaptured)
+                {
+                    for (int i = index - 1; i >= 0; i--)
+                    {
+                        var previous = changes[i];
+                        if (!previous.BlockEntityCaptured) continue;
+                        change.BlockEntityCaptured = true; change.BlockEntityClass = previous.BlockEntityClass;
+                        change.BlockEntityData = previous.BlockEntityData; break;
+                    }
+                }
+                change.TimeSeconds = Math.Min(change.TimeSeconds, time);
+                yield return change;
+                continue;
+            }
+            // Before its first recorded change: the recorded baseline, or the live block it replaced.
+            var chunkKey = new ReplayChunkKey(key.X >> 5, key.Y >> 5, key.Z >> 5, key.Dimension);
+            if (baselineChunks.TryGetValue(chunkKey, out var chunk)
+                && !(document.HasHistoricalBaselines && chunk.CapturedAtSeconds > time + 0.000001d))
+            {
+                if (decoded != chunkKey)
+                {
+                    bool empty = !document.HasHistoricalBaselines && chunk.CapturedAtSeconds > 0;
+                    solid = DirectorReplayChunkCodec.Decode(empty ? null : chunk.SolidRuns, ChunkBlockCount);
+                    fluid = DirectorReplayChunkCodec.Decode(empty ? null : chunk.FluidRuns, ChunkBlockCount);
+                    decoded = chunkKey;
+                }
+                int local = (key.Y & 31) * 1024 + (key.Z & 31) * 32 + (key.X & 31);
+                DirectorReplayBlockEntitySnapshot? entity = baselineBlockEntitySnapshots.GetValueOrDefault(key);
+                yield return new DirectorReplayBlockEvent
+                {
+                    TimeSeconds = time, X = key.X, Y = key.Y, Z = key.Z, Dimension = key.Dimension,
+                    SolidBlockId = solid![local], FluidBlockId = fluid![local],
+                    BlockEntityCaptured = true,
+                    BlockEntityClass = entity?.ClassName ?? string.Empty,
+                    BlockEntityData = entity?.Data ?? Array.Empty<byte>()
+                };
+            }
+            else if (originalBlocks.TryGetValue(key, out var original))
+            {
+                yield return new DirectorReplayBlockEvent
+                {
+                    TimeSeconds = time, X = key.X, Y = key.Y, Z = key.Z, Dimension = key.Dimension,
+                    SolidBlockId = original.SolidBlockId, FluidBlockId = original.FluidBlockId
+                };
+            }
+        }
+    }
+
     private IEnumerable<DirectorReplayBlockEvent> DeferredEvents(double targetTime)
     {
         int i = 0;
@@ -630,8 +841,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             var chunkKey = new ReplayChunkKey(chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ, chunk.Dimension);
             // Before the first frame these columns still contain live terrain. Restore them
             // from the recorded baseline and position history as the camera approaches.
-            if (firstBaseline && observation is not null && !InObservation(chunkKey)
-                && !baselineChunkPrepared && chunk.CapturedAtSeconds == 0)
+            // Every rebuild (not only the first) restores far chunks in the background
+            // after playback resumes, unless the user asked for full rebuilds.
+            if ((firstBaseline || SeekMode != DirectorReplaySeekMode.Full) && observation is not null && !InObservation(chunkKey)
+                && !baselineChunkPrepared
+                && (chunk.CapturedAtSeconds == 0 || (document.HasHistoricalBaselines && chunk.CapturedAtSeconds <= baselineTime)))
             {
                 deferredBaseline.Add(chunkKey);
                 baselineProcessedBlocks += ChunkBlockCount;
@@ -1129,6 +1343,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             appliedTime = requestedTime;
             phase = ApplyPhase.None;
             synchronizing = false;
+            incrementalActive = false;
         }
     }
 

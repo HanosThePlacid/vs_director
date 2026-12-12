@@ -15,8 +15,64 @@ namespace VSDirector.Replay;
 /// reader and climate field remain owned by the game, which is important
 /// because precipitation is consumed by an asynchronous particle callback.
 /// </summary>
+/// <summary>Weather recorded at the player, sampled for the current replay time.</summary>
+internal sealed record DirectorReplayRecordedWeather(int PrecipitationType, float Intensity, float LightningRate);
+
 internal static class DirectorReplayWeatherVisualPatch
 {
+    // Vanilla EnumPrecipitationType order: Rain, Snow, Hail, Auto (Auto = rain or snow by temperature).
+    private static readonly string[] PrecipitationTypeNames = ["Rain", "Snow", "Hail", "Auto"];
+    private const int SnowType = 1;
+
+    private static volatile DirectorReplayRecordedWeather? recordedWeather;
+
+    /// <summary>
+    /// Set by playback for replays with WeatherCaptureVersion 1. In the default
+    /// "Recorded" weather mode the game then spawns rain/snow live at the
+    /// recorded intensity, instead of drawing stored weather particles (which
+    /// were half of all particles in a rainy take).
+    /// </summary>
+    internal static DirectorReplayRecordedWeather? RecordedWeather
+    {
+        get => recordedWeather;
+        set => recordedWeather = value;
+    }
+
+    private static Type? weatherSystemType;
+
+    private static object? LiveWeatherData(ICoreClientAPI capi)
+    {
+        weatherSystemType ??= AccessTools.TypeByName("Vintagestory.GameContent.WeatherSystemClient");
+        if (weatherSystemType is null) return null;
+        object? system = capi.ModLoader.Systems.FirstOrDefault(candidate => weatherSystemType.IsInstanceOfType(candidate));
+        object? reader = system is null ? null : GetFieldValue(system, "WeatherDataAtPlayer");
+        return reader is null ? null : GetFieldValue(reader, "BlendedWeatherData");
+    }
+
+    internal static bool CanReadLiveWeather(ICoreClientAPI capi)
+    {
+        try { return LiveWeatherData(capi) is { } data && FindField(data.GetType(), "PrecIntensity") is not null; }
+        catch { return false; }
+    }
+
+    internal static bool TryReadLiveWeather(ICoreClientAPI capi, out int precipitationType, out float intensity, out float lightningRate)
+    {
+        precipitationType = 0; intensity = 0f; lightningRate = 0f;
+        try
+        {
+            if (LiveWeatherData(capi) is not { } data) return false;
+            object? type = GetFieldValue(data, "BlendedPrecType") ?? GetFieldValue(data, "nowPrecType");
+            precipitationType = type is Enum value ? Convert.ToInt32(value) : 0;
+            intensity = GetFieldValue(data, "PrecIntensity") is float amount && float.IsFinite(amount) ? Math.Clamp(amount, 0f, 1f) : 0f;
+            lightningRate = GetFieldValue(data, "nearLightningRate") is float rate && float.IsFinite(rate) ? Math.Clamp(rate, 0f, 1f) : 0f;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private const BindingFlags InstanceFlags = BindingFlags.Instance
         | BindingFlags.Public
         | BindingFlags.NonPublic;
@@ -126,6 +182,7 @@ internal static class DirectorReplayWeatherVisualPatch
             precipitation = 0f;
             precipitationInitialized = false;
         }
+        recordedWeather = null;
     }
 
     private static FieldInfo? weatherDataAtPlayerField;
@@ -331,6 +388,13 @@ internal static class DirectorReplayWeatherVisualPatch
             DirectorReplayWeatherMode.Clear => "Auto",
             _ => "Rain"
         };
+        if (recordedWeather is { } recordedType && environment.Weather != DirectorReplayWeatherMode.Clear
+            && DirectorReplayVisualRuntime.Current?.Environment?.Weather == DirectorReplayWeatherMode.Recorded
+            && (uint)recordedType.PrecipitationType < (uint)PrecipitationTypeNames.Length)
+        {
+            // Exact recorded type; "Auto" lets the game pick rain or snow from the temperature as it did live.
+            typeName = PrecipitationTypeNames[recordedType.PrecipitationType];
+        }
         SetEnumField(clone, "nowPrecType", typeName);
         SetEnumField(clone, "BlendedPrecType", typeName);
         SetFloatField(clone, "PrecIntensity", amount);
@@ -338,11 +402,16 @@ internal static class DirectorReplayWeatherVisualPatch
         float lightningScale = environment.Weather == DirectorReplayWeatherMode.Storm
             ? amount
             : 0f;
-        SetFloatField(clone, "nearLightningRate", StormNearLightningRate * lightningScale);
+        float nearLightning = StormNearLightningRate * lightningScale;
+        if (recordedWeather is { } weather && DirectorReplayVisualRuntime.Current?.Environment?.Weather == DirectorReplayWeatherMode.Recorded)
+        {
+            nearLightning = weather.LightningRate;
+        }
+        SetFloatField(clone, "nearLightningRate", nearLightning);
         SetFloatField(
             clone,
             "distantLightningRate",
-            StormDistantLightningRate * lightningScale);
+            nearLightning * (StormDistantLightningRate / StormNearLightningRate));
         return clone;
     }
 
@@ -365,8 +434,10 @@ internal static class DirectorReplayWeatherVisualPatch
         {
             if (!precipitationInitialized || precipitationMode != environment.Weather)
             {
+                // Recorded weather moves between rain, storm and snow as it was
+                // recorded: keep the current amount and let it ramp, no blink to zero.
+                if (!precipitationInitialized || recordedWeather is null) precipitation = 0f;
                 precipitationMode = environment.Weather;
-                precipitation = 0f;
                 precipitationInitialized = true;
             }
 
@@ -385,8 +456,10 @@ internal static class DirectorReplayWeatherVisualPatch
         {
             if (!precipitationInitialized || precipitationMode != environment.Weather)
             {
+                // Recorded weather moves between rain, storm and snow as it was
+                // recorded: keep the current amount and let it ramp, no blink to zero.
+                if (!precipitationInitialized || recordedWeather is null) precipitation = 0f;
                 precipitationMode = environment.Weather;
-                precipitation = 0f;
                 precipitationInitialized = true;
             }
             return precipitation;
@@ -481,12 +554,29 @@ internal static class DirectorReplayWeatherVisualPatch
     private static DirectorReplayEnvironmentVisuals? ActiveEnvironment()
     {
         DirectorReplayVisualSettings? visuals = DirectorReplayVisualRuntime.Current;
-        if (visuals?.Environment is not { } environment
-            || environment.Weather == DirectorReplayWeatherMode.Recorded)
+        if (visuals?.Environment is not { } environment)
         {
             return null;
         }
-        return environment;
+        if (environment.Weather != DirectorReplayWeatherMode.Recorded)
+        {
+            return environment;
+        }
+        if (recordedWeather is not { } weather)
+        {
+            return null;
+        }
+        // Recorded weather replays through the same live path as the overrides.
+        DirectorReplayEnvironmentVisuals recorded = environment.DeepClone();
+        recorded.Weather = weather.Intensity < 0.005f
+            ? DirectorReplayWeatherMode.Clear
+            : weather.PrecipitationType == SnowType
+                ? DirectorReplayWeatherMode.Snow
+                : weather.LightningRate > 0f
+                    ? DirectorReplayWeatherMode.Storm
+                    : DirectorReplayWeatherMode.Rain;
+        recorded.Precipitation = weather.Intensity;
+        return recorded;
     }
 
     private static void SetEnumField(object target, string name, string value)

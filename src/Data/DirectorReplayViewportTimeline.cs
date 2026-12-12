@@ -288,6 +288,21 @@ public sealed class DirectorReplayElementKeyframe
     /// <summary>Follow orbit angle is measured from world north instead of the target's facing.</summary>
     public bool FollowWorldAligned { get; set; }
 
+    /// <summary>Camera slides in toward the target when terrain is between them, so it never shows the inside of blocks.</summary>
+    public bool FollowAvoidTerrain { get; set; }
+
+    /// <summary>
+    /// Cutaway: nothing nearer to the camera than (distance to the target minus this many
+    /// blocks) is drawn, so a camera inside rock looks straight through it. 0 = off.
+    /// </summary>
+    public double FollowCutawayMargin { get; set; }
+
+    /// <summary>Trail camera: the camera rides the target's own recorded path, FollowDistance blocks behind.</summary>
+    public bool FollowTrail { get; set; }
+
+    /// <summary>First person with the body visible: only the head is cut away (hands, items, legs stay).</summary>
+    public bool FollowShowBody { get; set; }
+
     public DirectorReplayTrackMode TrackMode { get; set; }
 
     /// <summary>Second actor for two-shots (look-at blend) and over-the-shoulder anchors.</summary>

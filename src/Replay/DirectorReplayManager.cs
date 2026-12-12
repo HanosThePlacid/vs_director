@@ -220,6 +220,61 @@ internal sealed partial class DirectorReplayManager : IDisposable
     internal System.Func<bool>? RestrictUnderground { private get; set; }
     private DirectorReplayPreloadPlan? lastRoute, lastStreamingPlan;
     private List<DirectorReplayPreloadColumn>? lastObservationCenters;
+    private int lastObservationRadius = -1;
+
+    // Dynamic world scope: underground the rebuilt area shrinks to a few chunks and the
+    // camera's own height layers. Switches only after the state held for a second.
+    private bool scopeUnderground;
+    private long scopePendingSince = -1;
+    private (int Min, int Max)? scopeChunkY;
+
+    /// <summary>Radius (chunks) of the area rebuilt first after a jump, and the height layers when underground.</summary>
+    private int UpdateWorldScope(DirectorReplayDocument document, double timeSeconds)
+    {
+        if (!config.ReplaySeekDynamicScope || !controller.IsActive || controller.CurrentPose is not { } pose)
+        {
+            scopeUnderground = false; scopePendingSince = -1; scopeChunkY = null;
+            return Math.Max(PlaybackPreloadWindowRadiusChunks, config.ReplaySeekNearRadiusChunks);
+        }
+        bool under = IsUnderground(pose.X, pose.Y, pose.Z, pose.Dimension);
+        long now = capi.World.ElapsedMilliseconds;
+        if (under != scopeUnderground)
+        {
+            if (scopePendingSince < 0) scopePendingSince = now;
+            if (now - scopePendingSince >= 1000) { scopeUnderground = under; scopePendingSince = -1; }
+        }
+        else scopePendingSince = -1;
+        if (!scopeUnderground)
+        {
+            scopeChunkY = null;
+            return Math.Max(PlaybackPreloadWindowRadiusChunks, config.ReplaySeekNearRadiusChunks);
+        }
+        int cameraY = (int)Math.Floor(pose.Y / GlobalConstants.ChunkSize);
+        int min = cameraY - 1, max = cameraY + 1;
+        if (DirectorReplayAnchorSelector.TrySelect(document, Math.Clamp(timeSeconds, 0d, document.DurationSeconds),
+                capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor)
+            && anchor.Dimension == pose.Dimension)
+        {
+            int anchorY = (int)Math.Floor(anchor.Y / GlobalConstants.ChunkSize);
+            min = Math.Min(min, anchorY - 1); max = Math.Max(max, anchorY + 1);
+        }
+        scopeChunkY = (min, max);
+        return config.ReplaySeekCaveRadiusChunks;
+    }
+
+    private bool IsUnderground(double x, double y, double z, int dimension)
+    {
+        int height = capi.World.BlockAccessor.GetRainMapHeightAt(
+            new BlockPos((int)Math.Floor(x), 0, (int)Math.Floor(z), dimension));
+        return height > 0 && height > y + 4d;
+    }
+
+    private void ApplyWorldScopeSettings(DirectorReplayWorldPlayback world)
+    {
+        // Exports never show half-restored far terrain: they always rebuild everything.
+        world.SeekMode = IsExporting ? DirectorReplaySeekMode.Full : config.ReplaySeekMode;
+        world.SetObservationChunkY(IsExporting ? null : scopeChunkY);
+    }
     private DirectorReplayPreloadColumn? pendingCameraColumn;
 
     internal bool CanPresentCameraPose(CameraPreset pose)
@@ -236,6 +291,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
         pendingCameraColumn = column;
         active.WorldPlayback?.SetObservationColumns(BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan).ObservationColumnSet);
+        if (active.WorldPlayback is { } scoped) ApplyWorldScopeSettings(scoped);
         SetPlaybackChunkBuffering(true);
         return false;
     }
@@ -352,6 +408,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
     public string ReplaySaveError => pendingSave?.Error ?? string.Empty;
 
     public bool IsPlaying => playback is not null;
+
+    /// <summary>
+    /// Where held-item lights (lanterns, torches) are gathered from during playback: the
+    /// director camera, not the live player body, which may be far from the replay.
+    /// </summary>
+    /// <summary>Replay ghost entities: they are not in chunk entity lists, so vanilla range searches never find them.</summary>
+    internal IEnumerable<Entity> ReplayGhostEntities()
+    {
+        if (playback is null || capi.World is not ClientMain game) yield break;
+        foreach (long id in replayGhostIds)
+            if (game.LoadedEntities.TryGetValue(id, out Entity? entity)) yield return entity;
+    }
+
+    internal bool TryGetReplayLightCenter(out Vec3d center)
+    {
+        center = null!;
+        if (playback is null || !controller.IsActive || controller.CurrentPose is not { } pose) return false;
+        center = new Vec3d(pose.X, pose.Y + pose.Dimension * (double)GlobalConstants.DimensionSizeInChunks * GlobalConstants.ChunkSize, pose.Z);
+        return true;
+    }
     internal DirectorReplayPages? PlaybackPages => playback?.Document.Pages;
     internal IReadOnlyList<DirectorReplayVoiceFrame>? OpenTimelineVoiceView()
         => playback?.Document.Pages?.OpenVoiceView() ?? playback?.Document.VoiceFrames;
@@ -868,11 +944,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
         }
 
-        if (ReferenceEquals(lastRoute, fallbackPlan) && lastObservationCenters!.SequenceEqual(centers))
+        int radius = UpdateWorldScope(document, timeSeconds);
+        if (ReferenceEquals(lastRoute, fallbackPlan) && lastObservationCenters!.SequenceEqual(centers)
+            && radius == lastObservationRadius)
             return lastStreamingPlan!;
+        lastObservationRadius = radius;
         List<DirectorReplayPreloadColumn> window = new();
         HashSet<DirectorReplayPreloadColumn> unique = new();
-        int radius = PlaybackPreloadWindowRadiusChunks;
         int radiusSquared = radius * radius;
         foreach (DirectorReplayPreloadColumn center in centers)
         {
@@ -1889,6 +1967,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
             SampleRate = DirectorReplayMath.NormalizeSampleRate(config.ReplaySampleRate),
             ParticleCaptureVersion = config.ReplayCaptureParticles
                 ? DirectorReplayDocument.CurrentParticleCaptureVersion
+                : 0,
+            WeatherCaptureVersion = DirectorReplayWeatherVisualPatch.CanReadLiveWeather(capi)
+                ? DirectorReplayDocument.CurrentWeatherCaptureVersion
+                : 0,
+            AmbientCaptureVersion = DirectorReplayAmbientParticlePatch.IsAvailable
+                ? DirectorReplayDocument.CurrentAmbientCaptureVersion
                 : 0
         };
         StampRecordingWorld(document);
@@ -2492,6 +2576,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             {
                 if (CanPreloadRemoteTerrain?.Invoke() == true)
                     worldPlayback.SetObservationColumns(BuildPlaybackPreloadWindow(document, 0d, preloadPlan).ObservationColumnSet);
+                    ApplyWorldScopeSettings(worldPlayback);
                 worldPlayback.Start();
             }
             catch (Exception exception)
@@ -2626,6 +2711,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // the continuous event path so particles retain their live age and
         // do not get cleared/rebuilt for every rendered frame.
         bool continuous = advancing && next >= active.TimeSeconds && next - active.TimeSeconds <= .5;
+        if (!continuous && advancing)
+            capi.Logger.Notification("VS Director: timeline playback jumped {0:0.###}s to {1:0.###}s; treated as a seek.",
+                active.TimeSeconds, next);
         active.TimeSeconds = next;
         if (!continuous) active.TimedEventSeekPending = true;
         ApplyPlaybackFrame(active);
@@ -4319,6 +4407,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         ResetUnreachableChunkWindows();
         lastRoute = lastStreamingPlan = null;
         lastObservationCenters = null;
+        lastObservationRadius = -1;
+        scopeUnderground = false; scopePendingSince = -1; scopeChunkY = null;
         pendingCameraColumn = null;
         replayLoadOverlayVisible = false;
         StopIndependentVoiceExport();
@@ -4362,6 +4452,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 exception.GetBaseException().Message);
         }
         playback = null;
+        if (capi.World is ClientMain ambientGame)
+        {
+            DirectorReplayAmbientParticlePatch.Release(ambientGame);
+        }
         visualEnvironment.Restore();
         ResetReplayParticleFrameState();
         SetPlaybackChunkBuffering(false);
@@ -4615,6 +4709,27 @@ internal sealed partial class DirectorReplayManager : IDisposable
     /// True when recorded terrain the server will not send is built on the client
     /// instead: multiplayer, and the server does not stream terrain for replays.
     /// </summary>
+    private const int GhostObservationRadiusChunks = 2;
+
+    private HashSet<DirectorReplayPreloadColumn>? GhostObservationColumns(Playback active)
+    {
+        var columns = new HashSet<DirectorReplayPreloadColumn>();
+        void Around(double x, double z, int dimension)
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(z)) return;
+            int cx = (int)Math.Floor(x / GlobalConstants.ChunkSize), cz = (int)Math.Floor(z / GlobalConstants.ChunkSize);
+            for (int dx = -GhostObservationRadiusChunks; dx <= GhostObservationRadiusChunks; dx++)
+            for (int dz = -GhostObservationRadiusChunks; dz <= GhostObservationRadiusChunks; dz++)
+                columns.Add(new DirectorReplayPreloadColumn(cx + dx, cz + dz, dimension));
+        }
+        if (controller.IsActive && controller.CurrentPose is { } pose) Around(pose.X, pose.Z, pose.Dimension);
+        if (DirectorReplayAnchorSelector.TrySelect(active.Document, active.TimeSeconds,
+                capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor))
+            Around(anchor.X, anchor.Z, anchor.Dimension);
+        // Nothing to anchor to (yet): keep the old rule, every chunk holds playback.
+        return columns.Count == 0 ? null : columns;
+    }
+
     private bool UsesGhostTerrain(DirectorReplayDocument document)
         => config.ReplayShowFarTerrain
             && !capi.IsSinglePlayer
@@ -5372,6 +5487,16 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             return;
         }
+        // Weather is stored as clock data and rain/snow are spawned live on playback.
+        if (active.WeatherCaptureVersion > 0 && DirectorReplayWeatherVisualPatch.IsWeatherParticleSpawnScope)
+        {
+            return;
+        }
+        // Block ambient emitters are regenerated from terrain on playback.
+        if (active.AmbientCaptureVersion > 0 && DirectorReplayAmbientParticlePatch.IsAmbientParticleSpawnScope)
+        {
+            return;
+        }
 
         try
         {
@@ -5417,6 +5542,15 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         DirectorReplayDocument? active = recording;
         if (active is null || applyingReplayState || !CaptureParticles || !CanCaptureEvent(active))
+        {
+            return;
+        }
+        if (active.WeatherCaptureVersion > 0 && DirectorReplayWeatherVisualPatch.IsWeatherParticleSpawnScope)
+        {
+            return;
+        }
+        // Block ambient emitters are regenerated from terrain on playback.
+        if (active.AmbientCaptureVersion > 0 && DirectorReplayAmbientParticlePatch.IsAmbientParticleSpawnScope)
         {
             return;
         }
@@ -6018,6 +6152,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 ReverbDecayTime = parameters.ReverbDecayTime,
                 SoundType = (int)parameters.SoundType
             };
+            // Ambient loops (creek, waves, waterfall) report an update every tick
+            // with almost nothing changed: 119k of 128k sound events in a 100 s
+            // take. Keep an update only when it moves or sounds different, or
+            // half a second after the last one kept for that sound.
+            if (action == DirectorReplaySoundAction.Update && captured.InstanceId != 0)
+            {
+                if (lastCapturedSoundUpdate.TryGetValue(captured.InstanceId, out DirectorReplaySoundEvent? kept)
+                    && ReferenceEquals(lastCapturedSoundUpdateDocument, active)
+                    && captured.TimeSeconds - kept.TimeSeconds < 0.5d
+                    && !SoundUpdateDiffers(kept, captured))
+                {
+                    return;
+                }
+                if (!ReferenceEquals(lastCapturedSoundUpdateDocument, active))
+                {
+                    lastCapturedSoundUpdate.Clear();
+                    lastCapturedSoundUpdateDocument = active;
+                }
+                lastCapturedSoundUpdate[captured.InstanceId] = captured;
+            }
             if (action == DirectorReplaySoundAction.Update
                 && active.SoundEvents.LastOrDefault() is DirectorReplaySoundEvent previous
                 && previous.Action == DirectorReplaySoundAction.Update
@@ -6031,6 +6185,21 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 active.SoundEvents.Add(captured);
             }
         }
+    }
+
+    private readonly Dictionary<long, DirectorReplaySoundEvent> lastCapturedSoundUpdate = new();
+    private DirectorReplayDocument? lastCapturedSoundUpdateDocument;
+
+    private static bool SoundUpdateDiffers(DirectorReplaySoundEvent kept, DirectorReplaySoundEvent next)
+    {
+        static bool Far(double a, double b, double tolerance) => Math.Abs(a - b) > tolerance;
+        static bool Relative(float a, float b) => Math.Abs(a - b) > 0.02f * Math.Max(0.05f, Math.Max(Math.Abs(a), Math.Abs(b)));
+        return Far(kept.X, next.X, 0.25) || Far(kept.Y, next.Y, 0.25) || Far(kept.Z, next.Z, 0.25)
+            || kept.RelativePosition != next.RelativePosition || kept.ShouldLoop != next.ShouldLoop
+            || Relative(kept.Volume, next.Volume) || Relative(kept.Pitch, next.Pitch)
+            || Far(kept.PitchOffset, next.PitchOffset, 0.01) || Relative(kept.LowPassFilter, next.LowPassFilter)
+            || Far(kept.ReverbDecayTime, next.ReverbDecayTime, 0.05) || kept.Range != next.Range
+            || kept.Location != next.Location;
     }
 
     private static float ReadSoundPlaybackPosition(ILoadedSound sound)
@@ -6215,6 +6384,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
             CalendarSpeedMul = capi.World.Calendar.CalendarSpeedMul,
             SeasonOverride = capi.World.Calendar.SeasonOverride
         };
+        if (active.WeatherCaptureVersion > 0
+            && DirectorReplayWeatherVisualPatch.TryReadLiveWeather(capi, out int precipitationType, out float intensity, out float lightning))
+        {
+            sample.PrecipitationType = precipitationType;
+            sample.PrecipitationIntensity = intensity;
+            sample.LightningRate = lightning;
+        }
         if (active.ClockSamples.Count > 0
             && Math.Abs(active.ClockSamples[^1].TimeSeconds - timeSeconds) <= TimeEpsilon)
         {
@@ -8019,6 +8195,15 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             var plan = BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan);
             world.SetObservationColumns(plan.ObservationColumnSet);
+            ApplyWorldScopeSettings(world);
+        }
+        else if (active.WorldPlayback is { } ghostWorld && UsesGhostTerrain(active.Document))
+        {
+            // Without VS Director on the server there is no preload plan. Only
+            // chunks around the camera and the recorded player hold playback;
+            // a chunk the server sends anywhere else is restored in the background.
+            ghostWorld.SetObservationColumns(GhostObservationColumns(active));
+            ghostWorld.SeekMode = IsExporting ? DirectorReplaySeekMode.Full : config.ReplaySeekMode;
         }
         long updateStarted = Stopwatch.GetTimestamp();
         double audioWorkMs = 0;
@@ -8069,10 +8254,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
                     active.WorldPlayback.Advance(config.ReplayWorldOperationsPerFrame);
                     if (active.WorldPlayback.IsSynchronizing)
                     {
+                        LogPlaybackStall(active, active.WorldPlayback.SyncReason);
                         return;
                     }
                 }
             }
+            EndPlaybackStall(active);
             if (resetTimedEvents || active.VisualClockDirty || Math.Abs(active.TimeSeconds - previousTime) > TimeEpsilon
                 || VSDirector.Runtime.DirectorCreationRuntime.Current?.ActiveVisuals is not null
                 || active.Document.ViewportTimeline.Tracks.Any(t => t.TrackType == DirectorReplayElementTrackType.Weather))
@@ -9103,13 +9290,22 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private void ApplyClock(Playback active, double timelineTimeSeconds)
     {
+        DirectorReplayAmbientParticlePatch.LiveAmbientDuringPlayback = active.Document.AmbientCaptureVersion > 0;
+        if (capi.World is ClientMain ambientGame)
+        {
+            DirectorReplayAmbientParticlePatch.FollowCamera(ambientGame, capi.World.ElapsedMilliseconds / 1000d);
+        }
         if (!DirectorReplayMath.TrySampleClock(
             active.Document.ClockSamples,
             active.TimeSeconds,
             out DirectorReplayClockSample clock))
         {
+            DirectorReplayWeatherVisualPatch.RecordedWeather = null;
             return;
         }
+        DirectorReplayWeatherVisualPatch.RecordedWeather = active.Document.WeatherCaptureVersion > 0
+            ? new DirectorReplayRecordedWeather(clock.PrecipitationType, clock.PrecipitationIntensity, clock.LightningRate)
+            : null;
 
         double hoursPerDay = Math.Max(1d, capi.World.Calendar.HoursPerDay);
         bool sampledTime = DirectorReplayElementTimeline.TrySample(
@@ -11724,6 +11920,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
             CleanupFailedPlaybackStart();
             PlaybackStateChanged?.Invoke();
         }
+    }
+
+    private long playbackStallStartedMs = -1;
+    private string playbackStallReason = string.Empty;
+
+    private void LogPlaybackStall(Playback active, string reason)
+    {
+        if (playbackStallStartedMs >= 0) return;
+        playbackStallStartedMs = Environment.TickCount64;
+        playbackStallReason = string.IsNullOrEmpty(reason) ? "unknown" : reason;
+        capi.Logger.Notification("VS Director: replay paused to catch up the world at {0:0.###}s: {1}.",
+            active.TimeSeconds, playbackStallReason);
+    }
+
+    private void EndPlaybackStall(Playback active)
+    {
+        if (playbackStallStartedMs < 0) return;
+        capi.Logger.Notification("VS Director: replay resumed at {0:0.###}s after {1} ms ({2}).",
+            active.TimeSeconds, Environment.TickCount64 - playbackStallStartedMs, playbackStallReason);
+        playbackStallStartedMs = -1;
     }
 
     private bool IsPlaybackObservationAreaReady(DirectorReplayDocument document, double timeSeconds)

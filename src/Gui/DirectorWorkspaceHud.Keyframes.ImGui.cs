@@ -389,6 +389,10 @@ internal sealed partial class DirectorWorkspaceHud
                     ("followSmooth", "smooth-time"), ("followDelay", "delay"), ("followFov", "fov") }) N(field.Item1, "follow-" + field.Item2);
                 N("roll", "roll");
                 Check("followWorld", "replay-follow-world-aligned");
+                Check("followAvoidTerrain", "replay-follow-avoid-terrain");
+                Check("followTrail", "replay-follow-trail");
+                Check("followShowBody", "replay-follow-show-body");
+                N("followCutaway", "replay-follow-cutaway");
                 Select("followBlend", "replay-follow-blend", ("hold", "replay-follow-blend-none"), ("linear", "replay-speed-interpolation-linear"),
                     ("ease-in", "replay-element-interpolation-ease-in"), ("ease-out", "replay-element-interpolation-ease-out"),
                     ("ease-in-out", "replay-element-interpolation-ease-in-out"));

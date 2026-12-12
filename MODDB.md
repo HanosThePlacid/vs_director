@@ -1,4 +1,4 @@
-# VS Director Fork 1.5.5
+# VS Director Fork 1.5.6
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 

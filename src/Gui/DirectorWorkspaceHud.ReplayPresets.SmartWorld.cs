@@ -13,8 +13,13 @@ internal sealed partial class DirectorWorkspaceHud
 
     private static void AddWorldSmartPresets(PresetAdder add)
     {
+        AddMoodPacks(add);
+        AddActivityPresets(add);
+        AddSocialPresets(add);
+        AddCavePresets(add);
+        AddMoodPacksBatch2(add);
         add("smart-build-timelapse", PresetSmartGroup, "Smart: build timelapse",
-            "The whole recording's main building site, from its first block to its last, squeezed into 20 s from a high three-quarter view that slowly swings round, with the time of day held at noon.",
+            "The whole recording's main building site, first block to last, squeezed into 20 s from a high three-quarter view swinging a quarter turn, while the sun runs from sunrise to sunset; ends on a 6 s golden-hour hero shot of the finished build.",
             c =>
             {
                 if (MainBuildSite(c) is not BuildSite site)
@@ -27,13 +32,15 @@ internal sealed partial class DirectorWorkspaceHud
                 double at = first - c.Start;
                 double distance = Math.Clamp(site.Radius * 2.6d + 8d, 12d, 160d);
                 TimelapsePreset(c, "smart-build-timelapse", at, last - first, 20d);
-                TimeOfDayPreset(c, (at, 12000, IHold), (last - c.Start, 12000, IHold));
+                TimeOfDayPreset(c, (at, (int)SunriseTick, ILinear), (last - c.Start, (int)SunsetTick, IHold));
                 c.AddedMarkers.Add(new DirectorReplayMarker { Label = "Build timelapse", TimeSeconds = first });
-                return OrbitPreset(c, "smart-build-timelapse", site.Center,
+                Guid? orbit = OrbitPreset(c, "smart-build-timelapse", site.Center,
                     new(at, c.Pose.Yaw - 45d, -35, distance), new(last - c.Start, c.Pose.Yaw + 45d, -35, distance));
+                HeroShotPreset(c, site, last - c.Start + 0.1d);
+                return orbit;
             });
         add("smart-base-orbit", PresetSmartGroup, "Smart: base orbit",
-            "Circles the base once over 30 s from the playhead: the place with the most building in the recording, or where players spent the most time.",
+            "Establishing shot of the base: one slow turn over 28 s from the playhead at golden hour in clear weather with a warm grade, slightly from above. The base is the place with the most building, or where players spent the most time.",
             c =>
             {
                 BuildSite? site = MainBuildSite(c) ?? MostVisitedSite(c);
@@ -42,36 +49,20 @@ internal sealed partial class DirectorWorkspaceHud
                     c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-build-site"));
                     return null;
                 }
-                double distance = Math.Clamp(found.Radius * 2.2d + 8d, 10d, 140d);
+                double distance = Math.Clamp(found.Radius * 1.6d + 8d, 10d, 140d);
+                VisualPreset(c, DirectorReplayElementTrackType.Weather, 28d, v => v.Environment.Weather = DirectorReplayWeatherMode.Clear);
+                TimeOfDayPreset(c, (0d, (int)GoldenHourTick, IHold), (28d, (int)GoldenHourTick, IHold));
+                GradePreset(c, true, new GradeStep(0d, Sepia: 0.12f, Contrast: 0.1f, Bloom: 0.35f, Vignette: 0.15f, Interpolation: IHold),
+                    new GradeStep(28d, Interpolation: IHold));
                 return OrbitPreset(c, "smart-base-orbit", found.Center,
-                    new(0d, c.Pose.Yaw, -28, distance), new(30d, c.Pose.Yaw + 360d, -28, distance));
+                    new(0d, c.Pose.Yaw, -20, distance), new(28d, c.Pose.Yaw + 360d, -20, distance));
             });
-        add("smart-discovery-cuts", PresetSmartGroup, "Smart: discovery cuts",
-            "Over the whole recording, cuts to a player for 5 s whenever they find their first copper, tin or clay, open their first chest or meet their first trader (uses the discovery markers).",
-            c =>
-            {
-                var shots = new List<SmartShot>();
-                if (c.Document is not null)
-                {
-                    List<DirectorReplayActorPathSource> players = c.Hud.owner.ReplayActorPathSources.Where(source => source.IsPlayer).ToList();
-                    double lastEnd = double.NegativeInfinity;
-                    foreach (DirectorReplayMarker marker in c.Document.Markers.OrderBy(m => m.TimeSeconds))
-                    {
-                        if (!DirectorDiscovery.TryParseLabel(marker.Label, out string name, out _)) continue;
-                        DirectorReplayActorPathSource? who = players.FirstOrDefault(p =>
-                            string.Equals(PrettyActorName(p), name, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(p.DisplayName, name, StringComparison.OrdinalIgnoreCase));
-                        if (who is null && players.Count == 1) who = players[0];
-                        if (who is not DirectorReplayActorPathSource player) continue;
-                        double start = Math.Max(Math.Max(0d, marker.TimeSeconds - 1d), lastEnd);
-                        double end = Math.Min(c.Duration, marker.TimeSeconds + 4d);
-                        if (end - start < 1d) continue;
-                        shots.Add(new SmartShot(start, end - start, player, RigFaceOn));
-                        lastEnd = end;
-                    }
-                }
-                return SmartCuts(c, "smart-discovery-cuts", shots, "replay-preset-no-discoveries", allowGaps: true);
-            });
+        add("smart-hero-shot", PresetSmartGroup, "Smart: hero shot",
+            "6 s low, near-level push-in on the main build at golden hour with a warm grade, from the playhead. Good as the last shot of a build video.",
+            c => HeroShotPreset(c));
+        add("smart-discovery-cuts", PresetSmartGroup, "Smart: discovery reveal",
+            "Over the whole recording, every discovery (first copper, tin, clay, chest, trader): from behind the player 2 s before, pushing in over the shoulder onto the find, held 3 s after, with a warm lift. Uses the discovery markers.",
+            DiscoveryRevealPreset);
         add("smart-mob-chase", PresetSmartGroup, "Smart: mob chase",
             "Finds the next creature running at or away from a player after the playhead and follows it from behind until the chase ends (at most 20 s).",
             c =>

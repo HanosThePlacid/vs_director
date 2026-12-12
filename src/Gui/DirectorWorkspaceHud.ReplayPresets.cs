@@ -315,7 +315,9 @@ internal sealed partial class DirectorWorkspaceHud
         FollowHeight = CameraFollowMath.DefaultHeight,
         FollowSmoothTimeSeconds = CameraFollowMath.DefaultSmoothTimeSeconds,
         FollowDelaySeconds = CameraFollowMath.DefaultDelaySeconds,
-        FollowFov = CameraFollowMath.DefaultFov
+        FollowFov = CameraFollowMath.DefaultFov,
+        // Every preset camera keeps terrain, trunks, leaves and tall plants out of its view.
+        FollowAvoidTerrain = true
     };
 
     /// <summary>
@@ -540,7 +542,9 @@ internal sealed partial class DirectorWorkspaceHud
         ViewOffsetX = 0.55d,
         ViewOffsetY = 0.3d,
         ViewOffsetZ = 1.8d,
-        TrackFrameSize = 0.45d
+        TrackFrameSize = 0.45d,
+        // Preset cameras slide toward their subject when terrain or plants hide it.
+        FollowAvoidTerrain = true
     };
 
     /// <summary>

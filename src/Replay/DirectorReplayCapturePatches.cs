@@ -1496,7 +1496,9 @@ internal static class ReplayAsyncParticleCapturePatch
 
     internal static bool ShouldAllowParticleSpawn(bool suppressLiveParticleSpawns)
         => DirectorCreationRuntime.Current?.ActiveVisuals?.Particles.ShowParticles != false
-            && (!suppressLiveParticleSpawns || DirectorReplayWeatherVisualPatch.AllowsLiveParticleSpawns);
+            && (!suppressLiveParticleSpawns
+                || DirectorReplayWeatherVisualPatch.AllowsLiveParticleSpawns
+                || DirectorReplayAmbientParticlePatch.AllowsLiveParticleSpawns);
 }
 
 [HarmonyPatch(
@@ -1810,5 +1812,191 @@ internal static class ReplayMinimalBulkBlockCapturePatch
         {
             DirectorReplayRuntime.Manager?.QueueBlockChanges(__state);
         }
+    }
+}
+
+/// <summary>
+/// Vanilla gathers held-item lights (lantern, torch in either hand) only from entities
+/// within 120 blocks of the live player body. During replay playback the camera and the
+/// recorded players are often far from that body, so their lanterns gave no light.
+/// Gather around the director camera instead.
+/// </summary>
+[HarmonyPatch(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "onBeforeRender")]
+internal static class ReplayHeldLightCenterPatch
+{
+    private static readonly System.Reflection.FieldInfo? GameField =
+        AccessTools.Field(typeof(Vintagestory.Client.NoObf.ClientSystem), "game");
+    private static readonly System.Reflection.FieldInfo? MaxField =
+        AccessTools.Field(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "maxDynLights");
+    private static readonly System.Reflection.MethodInfo? AddEntityLight =
+        AccessTools.Method(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "AddPointLight",
+            new[] { typeof(byte[]), typeof(EntityPos) });
+    private static readonly System.Reflection.MethodInfo? AddBlockLight =
+        AccessTools.Method(typeof(Vintagestory.Client.NoObf.SystemRenderPlayerEffects), "AddPointLight",
+            new[] { typeof(Vec3f), typeof(Vec3d) });
+
+    [HarmonyPrefix]
+    private static bool Prefix(Vintagestory.Client.NoObf.SystemRenderPlayerEffects __instance, float dt)
+    {
+        if (DirectorReplayRuntime.Manager?.TryGetReplayLightCenter(out Vec3d center) != true
+            || GameField?.GetValue(__instance) is not Vintagestory.Client.NoObf.ClientMain game
+            || AddEntityLight is null || AddBlockLight is null)
+        {
+            return true;
+        }
+        try
+        {
+            game.shUniforms.PointLightsCount = 0;
+            int max = MaxField?.GetValue(__instance) is int value ? value : 0;
+            static bool Lit(Entity e) => e.LightHsv is { Length: >= 3 } hsv && hsv[2] > 0;
+            Entity[] lights = game.GetEntitiesAround(center, 120f, 120f, Lit)
+                .Concat(DirectorReplayRuntime.Manager!.ReplayGhostEntities()
+                    .Where(e => e.State != EnumEntityState.Despawned && Lit(e) && e.Pos.SquareDistanceTo(center) <= 120d * 120d))
+                .Distinct().ToArray();
+            if (lights.Length > max) lights = lights.OrderBy(e => e.Pos.SquareDistanceTo(center)).ToArray();
+            foreach (Entity entity in lights) AddEntityLight.Invoke(__instance, new object[] { entity.LightHsv, entity.Pos });
+            foreach (IPointLight light in DirectorOffscreenEngineBindings.GetPointLights(game)) AddBlockLight.Invoke(__instance, new object[] { light.Color, light.Pos });
+            game.api.Render.PerceptionEffects.OnBeforeGameRender(dt);
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// Replay ghosts keep the recorded player's UID, so vanilla's LightHsv can resolve the
+/// live player (spectator mode returns no light). Ghost light always comes from the
+/// recorded right and left hand items: a lantern in the offhand lights up.
+/// </summary>
+[HarmonyPatch(typeof(EntityPlayer), nameof(EntityPlayer.LightHsv), MethodType.Getter)]
+internal static class ReplayGhostHeldLightPatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(EntityPlayer __instance, ref byte[]? __result)
+    {
+        DirectorReplayManager? manager = DirectorReplayRuntime.Manager;
+        if (manager is null
+            || manager.TryGetReplayHandSlot(__instance.EntityId, rightHand: true, out ItemSlot? right) != true
+            || manager.TryGetReplayHandSlot(__instance.EntityId, rightHand: false, out ItemSlot? left) != true
+            || __instance.World is null)
+        {
+            return;
+        }
+        byte[]? best = null;
+        foreach (ItemSlot? slot in new[] { right, left })
+        {
+            if (slot?.Itemstack is not { } stack) continue;
+            byte[]? hsv = stack.Collectible?.GetLightHsv(__instance.World.BlockAccessor, null, stack);
+            if (hsv is { Length: >= 3 } && hsv[2] > 0 && (best is null || hsv[2] > best[2])) best = hsv;
+        }
+        if (best is not null) __result = best;
+    }
+}
+
+/// <summary>
+/// Replay cutaway: the game sets its near clipping plane back to the default in several places
+/// each frame; apply the cutaway distance whenever the 3D projection is built.
+/// </summary>
+[HarmonyPatch(typeof(Vintagestory.Client.NoObf.ClientMain), nameof(Vintagestory.Client.NoObf.ClientMain.Set3DProjection), new[] { typeof(float), typeof(float) })]
+internal static class ReplayCutawayProjectionPatch
+{
+    internal static float NearOverride;
+
+    private static void Prefix(Vintagestory.Client.NoObf.ClientMain __instance)
+    {
+        if (NearOverride > 0f) __instance.MainCamera.ZNear = NearOverride;
+    }
+}
+
+/// <summary>
+/// First person "hands only" for replay ghosts: vanilla builds an arms-only mesh just for the
+/// local player. Keep each player renderer's full mesh data, build the same arms-only mesh on
+/// demand, and draw it instead of the full body for the entity the camera is looking out of.
+/// </summary>
+internal static class ReplayHandsOnlyMesh
+{
+    /// <summary>Entity drawn as hands only, refreshed every frame by the follow camera; 0 = none.</summary>
+    internal static long EntityId;
+    internal static long SetAtMs;
+
+    private sealed class Meshes
+    {
+        public MeshData? Source;
+        public MultiTextureMeshRef? Arms;
+        public bool Failed;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Vintagestory.GameContent.EntityShapeRenderer, Meshes> meshes = new();
+    private static readonly AccessTools.FieldRef<Vintagestory.GameContent.EntityShapeRenderer, MultiTextureMeshRef> MeshRefOpaque =
+        AccessTools.FieldRefAccess<Vintagestory.GameContent.EntityShapeRenderer, MultiTextureMeshRef>("meshRefOpaque");
+
+    internal static void Remember(Vintagestory.GameContent.EntityShapeRenderer renderer, MeshData meshData)
+    {
+        Meshes entry = meshes.GetOrCreateValue(renderer);
+        entry.Arms?.Dispose();
+        entry.Arms = null;
+        entry.Failed = false;
+        entry.Source = meshData;
+    }
+
+    internal static MultiTextureMeshRef? Swap(Vintagestory.GameContent.EntityShapeRenderer renderer, ICoreClientAPI capi)
+    {
+        Entity entity = renderer.entity;
+        if (EntityId == 0 || entity.EntityId != EntityId || capi.ElapsedMilliseconds - SetAtMs > 300) return null;
+        if (!meshes.TryGetValue(renderer, out Meshes? entry) || entry.Failed || entry.Source is null) return null;
+        if (entry.Arms is null)
+        {
+            IAnimator? animator = entity.AnimManager?.Animator;
+            if (animator is null || entry.Source.CustomInts is null) return null;
+            var joints = new HashSet<int>();
+            void Add(ElementPose? pose)
+            {
+                if (pose is null) return;
+                joints.Add(pose.ForElement.JointId);
+                foreach (ElementPose child in pose.ChildElementPoses) Add(child);
+            }
+            Add(animator.GetPosebyName("UpperArmR", StringComparison.InvariantCultureIgnoreCase));
+            Add(animator.GetPosebyName("UpperArmL", StringComparison.InvariantCultureIgnoreCase));
+            if (joints.Count == 0) { entry.Failed = true; return null; }
+            MeshData source = entry.Source;
+            MeshData arms = source.EmptyClone();
+            arms.AddMeshData(source, i => joints.Contains(source.CustomInts.Values[i * 4]));
+            entry.Arms = capi.Render.UploadMultiTextureMesh(arms);
+        }
+        MultiTextureMeshRef previous = MeshRefOpaque(renderer);
+        MeshRefOpaque(renderer) = entry.Arms;
+        return previous;
+    }
+
+    internal static void Restore(Vintagestory.GameContent.EntityShapeRenderer renderer, MultiTextureMeshRef previous)
+        => MeshRefOpaque(renderer) = previous;
+}
+
+[HarmonyPatch(typeof(Vintagestory.GameContent.EntityShapeRenderer), "onMeshReady")]
+internal static class ReplayHandsOnlyMeshReadyPatch
+{
+    private static void Prefix(Vintagestory.GameContent.EntityShapeRenderer __instance, MeshData meshData)
+    {
+        if (__instance is Vintagestory.GameContent.EntityPlayerShapeRenderer && meshData is not null)
+            ReplayHandsOnlyMesh.Remember(__instance, meshData);
+    }
+}
+
+[HarmonyPatch(typeof(Vintagestory.GameContent.EntityShapeRenderer), nameof(Vintagestory.GameContent.EntityShapeRenderer.DoRender3DOpaqueBatched))]
+internal static class ReplayHandsOnlyRenderPatch
+{
+    private static void Prefix(Vintagestory.GameContent.EntityShapeRenderer __instance, bool isShadowPass, out MultiTextureMeshRef? __state)
+    {
+        __state = null;
+        if (isShadowPass || ReplayHandsOnlyMesh.EntityId == 0 || __instance is not Vintagestory.GameContent.EntityPlayerShapeRenderer) return;
+        __state = ReplayHandsOnlyMesh.Swap(__instance, (ICoreClientAPI)__instance.entity.World.Api);
+    }
+
+    private static void Postfix(Vintagestory.GameContent.EntityShapeRenderer __instance, MultiTextureMeshRef? __state)
+    {
+        if (__state is not null) ReplayHandsOnlyMesh.Restore(__instance, __state);
     }
 }

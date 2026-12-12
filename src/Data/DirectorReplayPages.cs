@@ -10,7 +10,10 @@ public sealed class DirectorReplayPages
     public const string Suffix = ".pages";
     public const string PrimaryExtension = ".vsdreplay";
     private const uint PrimaryMagic = 0x52445356;
-    private const int PrimaryVersion = 1;
+    // 2: block entities and terrain runs are batched into shared pages (see ChunkRuns).
+    private const int PrimaryVersion = 2;
+    private const int BytePageMagic = 0xB8;
+    private const int ChunkRunPageSize = 8192;
     private const int PrimaryPrefixBytes = 32;
     internal static bool IsPrimary(string path) => path.EndsWith(PrimaryExtension, StringComparison.OrdinalIgnoreCase);
     private const int PageSize = 256;
@@ -47,6 +50,8 @@ public sealed class DirectorReplayPages
         public Guid Generation { get; set; }
         public Dictionary<string, Page> Entries { get; set; } = new();
         public List<BlockIndex> Blocks { get; set; } = new();
+        /// <summary>Per snapshot chunk: solid start, solid count, fluid start, fluid count in the shared run lists.</summary>
+        public List<int[]> ChunkRuns { get; set; } = new();
     }
     public sealed class Page
     {
@@ -115,7 +120,7 @@ public sealed class DirectorReplayPages
         if (primary)
         {
             int version = binary.ReadInt32();
-            if (version != PrimaryVersion) throw new NotSupportedException($"Unsupported replay container version {version}.");
+            if (version is < 1 or > PrimaryVersion) throw new NotSupportedException($"Unsupported replay container version {version}.");
             generation = new Guid(binary.ReadBytes(16));
             if (generation == Guid.Empty) throw new InvalidDataException("Missing replay generation.");
         }
@@ -159,15 +164,36 @@ public sealed class DirectorReplayPages
             document.Actors[i].Samples = pages.List<DirectorReplayActorSample>($"actor/{i}/samples");
             document.Actors[i].States = pages.List<DirectorReplayActorState>($"actor/{i}/states");
         }
+        bool batchedEntities = h.Counts.ContainsKey("blockentities");
         for (int i = 0; i < document.WorldSnapshot.BlockEntities.Count; i++)
         {
             int entityIndex = i;
-            document.WorldSnapshot.BlockEntities[i].DataReader = () => pages.Read<byte[]>($"blockentity/{entityIndex}", 0);
+            document.WorldSnapshot.BlockEntities[i].DataReader = batchedEntities
+                ? () => pages.Read<byte[]>("blockentities", entityIndex)
+                : () => pages.Read<byte[]>($"blockentity/{entityIndex}", 0);
         }
-        for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+        if (h.ChunkRuns.Count == document.WorldSnapshot.Chunks.Count && h.ChunkRuns.Count > 0)
         {
-            document.WorldSnapshot.Chunks[i].SolidRuns = pages.List<DirectorReplayBlockRun>($"chunk/{i}/solid");
-            document.WorldSnapshot.Chunks[i].FluidRuns = pages.List<DirectorReplayBlockRun>($"chunk/{i}/fluid");
+            var solid = pages.List<DirectorReplayBlockRun>("chunkruns/solid");
+            var fluid = pages.List<DirectorReplayBlockRun>("chunkruns/fluid");
+            for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+            {
+                int[] slice = h.ChunkRuns[i];
+                if (slice is not { Length: 4 } || slice.Any(v => v < 0)
+                    || slice[0] + slice[1] > solid.Count || slice[2] + slice[3] > fluid.Count)
+                    throw new InvalidDataException("Invalid replay terrain index.");
+                int solidStart = slice[0], fluidStart = slice[2];
+                document.WorldSnapshot.Chunks[i].SolidRuns = new(slice[1], index => solid[solidStart + index]);
+                document.WorldSnapshot.Chunks[i].FluidRuns = new(slice[3], index => fluid[fluidStart + index]);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+            {
+                document.WorldSnapshot.Chunks[i].SolidRuns = pages.List<DirectorReplayBlockRun>($"chunk/{i}/solid");
+                document.WorldSnapshot.Chunks[i].FluidRuns = pages.List<DirectorReplayBlockRun>($"chunk/{i}/fluid");
+            }
         }
         return document;
     }
@@ -318,6 +344,7 @@ public sealed class DirectorReplayPages
     private static T[] ReadPage<T>(Stream stream)
     {
         int first = stream.ReadByte();
+        if (first == BytePageMagic && typeof(T) == typeof(byte[])) return (T[])(object)ReadBytePage(stream);
         if (DirectorReplayBinaryPageCodec.IsMagic(first)) return DirectorReplayBinaryPageCodec.Read<T>(stream, null, first);
         if (first < 0) throw new InvalidDataException("Empty replay page.");
         using var rest = new MemoryStream();
@@ -325,6 +352,39 @@ public sealed class DirectorReplayPages
         stream.CopyTo(rest);
         rest.Position = 0;
         return JsonSerializer.Deserialize<T[]>(rest, Options) ?? throw new InvalidDataException("Empty replay page.");
+    }
+
+    /// <summary>Raw byte arrays (block entity and actor state blobs): count, then length-prefixed data, no base64.</summary>
+    private static long WriteBytePage(Stream output, byte[][] page)
+    {
+        using var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, true);
+        writer.Write((byte)BytePageMagic);
+        writer.Write7BitEncodedInt(page.Length);
+        long bytes = 1 + 5;
+        foreach (byte[] item in page)
+        {
+            byte[] data = item ?? Array.Empty<byte>();
+            writer.Write7BitEncodedInt(data.Length);
+            writer.Write(data);
+            bytes += 5 + data.Length;
+        }
+        return bytes;
+    }
+
+    private static byte[][] ReadBytePage(Stream stream)
+    {
+        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
+        int count = reader.Read7BitEncodedInt();
+        if (count < 0 || count > 1 << 20) throw new InvalidDataException("Invalid replay byte page.");
+        var values = new byte[count][];
+        for (int i = 0; i < count; i++)
+        {
+            int length = reader.Read7BitEncodedInt();
+            if (length < 0 || length > 1 << 28) throw new InvalidDataException("Invalid replay byte page entry.");
+            values[i] = reader.ReadBytes(length);
+            if (values[i].Length != length) throw new EndOfStreamException("Truncated replay byte page.");
+        }
+        return values;
     }
 
     public static void Write(string sourcePath, DirectorReplayDocument document, string companionStamp = "", CancellationToken token = default,
@@ -350,7 +410,7 @@ public sealed class DirectorReplayPages
             CreatedUtc = document.CreatedUtc, SampleRate = document.SampleRate, DurationSeconds = document.DurationSeconds,
             CaptureScope = document.CaptureScope, ServerRecording = document.ServerRecording, ServerReplay = document.ServerReplay,
             SessionMerge = document.SessionMerge, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
-            ParticleCaptureVersion = document.ParticleCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
+            ParticleCaptureVersion = document.ParticleCaptureVersion, WeatherCaptureVersion = document.WeatherCaptureVersion, AmbientCaptureVersion = document.AmbientCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
             ViewportTimeline = document.ViewportTimeline, IncludedPreloadColumns = document.IncludedPreloadColumns, ExcludedPreloadColumns = document.ExcludedPreloadColumns,
             WorldSnapshot = new() { FollowCaptureArea = document.WorldSnapshot.FollowCaptureArea,
                 Dimension = document.WorldSnapshot.Dimension, MapSizeY = document.WorldSnapshot.MapSizeY,
@@ -365,11 +425,11 @@ public sealed class DirectorReplayPages
                 binary.Write(primary ? PrimaryMagic : Magic); binary.Write(0L);
                 if (primary) { binary.Write(PrimaryVersion); binary.Write(Guid.NewGuid().ToByteArray()); }
                 int equipmentSlots = 0, backpackSlots = 0;
-                void WriteList<T>(string key, IReadOnlyList<T> items)
+                void WriteList<T>(string key, IReadOnlyList<T> items, int pageSize = 0)
                 {
                     h.Counts[key] = items.Count;
                     bool delta = primary && typeof(T) == typeof(DirectorReplayActorSample);
-                    int size = delta ? 64 : typeof(T) == typeof(DirectorReplayActorSample) ? 16
+                    int size = pageSize > 0 ? pageSize : delta ? 64 : typeof(T) == typeof(DirectorReplayActorSample) ? 16
                         : typeof(T) == typeof(DirectorReplayActorState) ? 8
                         : typeof(T) == typeof(DirectorReplayVoiceFrame) ? 16 : PageSize;
                     h.PageSizes[key] = size;
@@ -402,6 +462,12 @@ public sealed class DirectorReplayPages
                             {
                                 using var buffer = new MemoryStream();
                                 decodedBytes = DirectorReplaySampleCodec.WriteBinary(buffer, (DirectorReplayActorSample[])(object)page);
+                                output.Write(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)));
+                            }
+                            else if (primary && typeof(T) == typeof(byte[]))
+                            {
+                                using var buffer = new MemoryStream();
+                                decodedBytes = WriteBytePage(buffer, (byte[][])(object)page);
                                 output.Write(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)));
                             }
                             else if (primary && typeof(T).IsClass && typeof(T) != typeof(byte[]) && typeof(T) != typeof(string))
@@ -437,19 +503,50 @@ public sealed class DirectorReplayPages
                         EquipmentSlotCapacity = equipmentSlots, BackpackSlotCapacity = backpackSlots,
                         ReplayEntityId = actor.ReplayEntityId, SimulationRange = actor.SimulationRange, Lifetimes = actor.Lifetimes });
                 }
-                for (int i = 0; i < document.WorldSnapshot.BlockEntities.Count; i++)
+                // Primary files batch the many small block entity blobs and chunk run
+                // lists into shared pages: one page each compressed very poorly and
+                // bloated the header index (27k block entities = 27k pages).
+                if (primary)
                 {
-                    var entity = document.WorldSnapshot.BlockEntities[i];
-                    WriteList<byte[]>($"blockentity/{i}", new[] { entity.Data });
-                    h.Document.WorldSnapshot.BlockEntities.Add(new() { X = entity.X, Y = entity.Y, Z = entity.Z, Dimension = entity.Dimension, ClassName = entity.ClassName });
+                    var entityData = new List<byte[]>(document.WorldSnapshot.BlockEntities.Count);
+                    foreach (var entity in document.WorldSnapshot.BlockEntities)
+                    {
+                        entityData.Add(entity.Data ?? Array.Empty<byte>());
+                        h.Document.WorldSnapshot.BlockEntities.Add(new() { X = entity.X, Y = entity.Y, Z = entity.Z, Dimension = entity.Dimension, ClassName = entity.ClassName });
+                    }
+                    WriteList<byte[]>("blockentities", entityData);
+                    var solidRuns = new List<DirectorReplayBlockRun>();
+                    var fluidRuns = new List<DirectorReplayBlockRun>();
+                    foreach (var chunk in document.WorldSnapshot.Chunks)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int solidStart = solidRuns.Count, fluidStart = fluidRuns.Count;
+                        for (int j = 0; j < chunk.SolidRuns.Count; j++) solidRuns.Add(chunk.SolidRuns[j]);
+                        for (int j = 0; j < chunk.FluidRuns.Count; j++) fluidRuns.Add(chunk.FluidRuns[j]);
+                        h.ChunkRuns.Add([solidStart, solidRuns.Count - solidStart, fluidStart, fluidRuns.Count - fluidStart]);
+                        h.Document.WorldSnapshot.Chunks.Add(new() { ChunkX = chunk.ChunkX, ChunkY = chunk.ChunkY, ChunkZ = chunk.ChunkZ,
+                            ChunkHash = chunk.ChunkHash, ChunkVersion = chunk.ChunkVersion, CapturedAtSeconds = chunk.CapturedAtSeconds,
+                            Dimension = chunk.Dimension, PreserveOnTrim = chunk.PreserveOnTrim });
+                    }
+                    WriteList("chunkruns/solid", solidRuns, ChunkRunPageSize);
+                    WriteList("chunkruns/fluid", fluidRuns, ChunkRunPageSize);
                 }
-                for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+                else
                 {
-                    var chunk = document.WorldSnapshot.Chunks[i];
-                    WriteList($"chunk/{i}/solid", chunk.SolidRuns); WriteList($"chunk/{i}/fluid", chunk.FluidRuns);
-                    h.Document.WorldSnapshot.Chunks.Add(new() { ChunkX = chunk.ChunkX, ChunkY = chunk.ChunkY, ChunkZ = chunk.ChunkZ,
-                        ChunkHash = chunk.ChunkHash, ChunkVersion = chunk.ChunkVersion, CapturedAtSeconds = chunk.CapturedAtSeconds,
-                        Dimension = chunk.Dimension, PreserveOnTrim = chunk.PreserveOnTrim });
+                    for (int i = 0; i < document.WorldSnapshot.BlockEntities.Count; i++)
+                    {
+                        var entity = document.WorldSnapshot.BlockEntities[i];
+                        WriteList<byte[]>($"blockentity/{i}", new[] { entity.Data });
+                        h.Document.WorldSnapshot.BlockEntities.Add(new() { X = entity.X, Y = entity.Y, Z = entity.Z, Dimension = entity.Dimension, ClassName = entity.ClassName });
+                    }
+                    for (int i = 0; i < document.WorldSnapshot.Chunks.Count; i++)
+                    {
+                        var chunk = document.WorldSnapshot.Chunks[i];
+                        WriteList($"chunk/{i}/solid", chunk.SolidRuns); WriteList($"chunk/{i}/fluid", chunk.FluidRuns);
+                        h.Document.WorldSnapshot.Chunks.Add(new() { ChunkX = chunk.ChunkX, ChunkY = chunk.ChunkY, ChunkZ = chunk.ChunkZ,
+                            ChunkHash = chunk.ChunkHash, ChunkVersion = chunk.ChunkVersion, CapturedAtSeconds = chunk.CapturedAtSeconds,
+                            Dimension = chunk.Dimension, PreserveOnTrim = chunk.PreserveOnTrim });
+                    }
                 }
                 long headerOffset = file.Position;
                 using (Stream output = primary ? new BrotliStream(file, compression, true) : new GZipStream(file, compression, true))

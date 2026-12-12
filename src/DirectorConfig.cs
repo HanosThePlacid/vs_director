@@ -160,6 +160,18 @@ public sealed class DirectorConfig
     /// </summary>
     public bool ReplayShowFarTerrain { get; set; } = true;
 
+    /// <summary>How the replay world catches up after a jump on the timeline.</summary>
+    public DirectorReplaySeekMode ReplaySeekMode { get; set; } = DirectorReplaySeekMode.Fast;
+
+    /// <summary>Chunks around the camera and recorded player rebuilt before playback resumes (surface).</summary>
+    public int ReplaySeekNearRadiusChunks { get; set; } = 2;
+
+    /// <summary>Underground the area shrinks to this many chunks around the camera, and to its own height layers.</summary>
+    public int ReplaySeekCaveRadiusChunks { get; set; } = 1;
+
+    /// <summary>Shrink the rebuilt area automatically when the camera is underground.</summary>
+    public bool ReplaySeekDynamicScope { get; set; } = true;
+
     /// <summary>Show the spectated player's hotbar (and backpack on request) during live spectate.</summary>
     public bool LiveSpectateShowInventory { get; set; } = true;
 
@@ -309,6 +321,9 @@ public sealed class DirectorConfig
     /// <summary>Set once the old FOV-shift was folded into the FOV 40 values.</summary>
     public bool GunCameraFov40Migrated { get; set; } = true;
 
+    /// <summary>One-time switch of every existing config to the Fast seek mode (1.5.7).</summary>
+    public bool ReplaySeekFastMigrated { get; set; }
+
 
     public bool ReplayCaptureSounds { get; set; } = true;
 
@@ -397,6 +412,9 @@ public sealed class DirectorConfig
             : DirectorReplayTerrainCapture.ViewDistance;
         ReplayRangeBelowBlocks = Math.Clamp(ReplayRangeBelowBlocks, 1, ReplayRangeMaxBlocks);
         ReplayRangeAboveBlocks = Math.Clamp(ReplayRangeAboveBlocks, 1, ReplayRangeMaxBlocks);
+        ReplaySeekMode = Enum.IsDefined(ReplaySeekMode) ? ReplaySeekMode : DirectorReplaySeekMode.Fast;
+        ReplaySeekNearRadiusChunks = Math.Clamp(ReplaySeekNearRadiusChunks, 1, 8);
+        ReplaySeekCaveRadiusChunks = Math.Clamp(ReplaySeekCaveRadiusChunks, 1, 4);
         ReplayOutputDirectory = ReplayOutputDirectory?.Trim().Trim('"') ?? string.Empty;
         ReplayVoiceCaptureRadiusChunks = Math.Clamp(ReplayVoiceCaptureRadiusChunks, 0, 16);
         ReplayEntityStateRate = double.IsFinite(ReplayEntityStateRate)
@@ -453,6 +471,11 @@ public sealed class DirectorConfig
         GunCameraBlade90SidearmYaw = double.IsFinite(GunCameraBlade90SidearmYaw) ? Math.Clamp(GunCameraBlade90SidearmYaw, -90d, 90d) : 0d;
         GunCameraBlade115LongYaw = double.IsFinite(GunCameraBlade115LongYaw) ? Math.Clamp(GunCameraBlade115LongYaw, -90d, 90d) : 0d;
         GunCameraBlade115SidearmYaw = double.IsFinite(GunCameraBlade115SidearmYaw) ? Math.Clamp(GunCameraBlade115SidearmYaw, -90d, 90d) : 0d;
+        if (!ReplaySeekFastMigrated)
+        {
+            ReplaySeekMode = DirectorReplaySeekMode.Fast;
+            ReplaySeekFastMigrated = true;
+        }
         if (!GunCameraFov40Migrated)
         {
             // The unprefixed values were tuned at FOV 40 with a per-degree shift added on top; keep that look.
@@ -551,6 +574,10 @@ public sealed class DirectorConfig
         ReplayTerrainCapture = source.ReplayTerrainCapture;
         ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
         ReplayShowFarTerrain = source.ReplayShowFarTerrain;
+        ReplaySeekMode = source.ReplaySeekMode;
+        ReplaySeekNearRadiusChunks = source.ReplaySeekNearRadiusChunks;
+        ReplaySeekCaveRadiusChunks = source.ReplaySeekCaveRadiusChunks;
+        ReplaySeekDynamicScope = source.ReplaySeekDynamicScope;
         ReplayRangeBelowBlocks = source.ReplayRangeBelowBlocks;
         ReplayRangeAboveBlocks = source.ReplayRangeAboveBlocks;
         ReplayOutputDirectory = source.ReplayOutputDirectory;
@@ -584,6 +611,7 @@ public sealed class DirectorConfig
         GunCamera115SidearmHeight = source.GunCamera115SidearmHeight;
         GunCamera115SidearmTopTilt = source.GunCamera115SidearmTopTilt;
         GunCameraFov40Migrated = source.GunCameraFov40Migrated;
+        ReplaySeekFastMigrated = source.ReplaySeekFastMigrated;
         GunCameraBlade40LongYaw = source.GunCameraBlade40LongYaw;
         GunCameraBlade40SidearmYaw = source.GunCameraBlade40SidearmYaw;
         GunCameraBlade90LongYaw = source.GunCameraBlade90LongYaw;
@@ -657,6 +685,16 @@ public sealed class DirectorConfig
             ? "#" + code.ToUpperInvariant()
             : "#00FF00";
     }
+}
+
+public enum DirectorReplaySeekMode
+{
+    /// <summary>Only blocks that changed between the two times are redone; nearby chunks first, the rest in the background.</summary>
+    Fast,
+    /// <summary>Like Fast, but chunks far from the camera are only redone when the camera comes close.</summary>
+    NearOnly,
+    /// <summary>Every recorded chunk is rebuilt before playback resumes (old behaviour, slow on big recordings).</summary>
+    Full
 }
 
 public enum DirectorReplayTerrainCapture

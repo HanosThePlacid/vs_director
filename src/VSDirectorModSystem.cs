@@ -1628,6 +1628,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             () => DirectorReplayRuntime.Manager?.IsVoiceRecording == true);
         replay.ActionDecoratorsActive = HasActiveReplayActionDecoration;
         controller.CanPresentReplayFollowPose = replay.CanPresentCameraPose;
+        controller.ReplayTrailPoint = ReplayTrailPoint;
         replay.RequiresFullActorSampling = RequiresFullReplayActorSampling;
         replay.RequiresActorPoseSampling = RequiresReplayCameraActorPoseSampling;
         replay.ActionFrameDecorator = UpdateActionWorkflowEnvironment;
@@ -1703,6 +1704,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         ReplayFallingBlockIsolationPatch.TryPatch(harmony, api.Logger);
         ReplayRemoteParticleViewPatch.TryPatch(harmony, api.Logger);
         DirectorReplayWeatherVisualPatch.TryPatch(harmony, api.Logger);
+        DirectorReplayAmbientParticlePatch.TryPatch(harmony, api.Logger);
         ReplayChunkTessellationRevisionPatch.TryPatch(harmony, api.Logger);
         ReplayRemoteChunkPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayBlockEntityStateCapturePatch.TryPatch(harmony, api.Logger);
@@ -12205,6 +12207,84 @@ public sealed partial class VSDirectorModSystem : ModSystem
         QueueAutomaticReplayRestart();
     }
 
+    private CancellationTokenSource? replayUpgrade;
+
+    /// <summary>.director replay upgrade: converts old (container 1) replays in the background.</summary>
+    internal bool TryStartReplayUpgrade(string mode, out string message)
+    {
+        if (capi is null) { message = "Not in a world."; return false; }
+        string root = ReplayDirectory;
+        if (mode == "cancel")
+        {
+            if (replayUpgrade is null) { message = "No replay upgrade is running."; return false; }
+            replayUpgrade.Cancel();
+            message = "Replay upgrade will stop after the current file.";
+            return true;
+        }
+        if (mode == "status" || mode == "check")
+        {
+            int pending = DirectorReplayUpgrader.FindOldReplays(root).Count;
+            message = replayUpgrade is not null
+                ? "Replay upgrade is running."
+                : pending == 0 ? "All replays already use the new format." : $"{pending} replay(s) use the old format. Run .director replay upgrade to convert them.";
+            return true;
+        }
+        if (replayUpgrade is not null) { message = "A replay upgrade is already running (.director replay upgrade cancel)."; return false; }
+        if (replay is { } manager && (manager.IsRecording || manager.IsPlaying || manager.IsLoading))
+        {
+            message = "Stop recording or playing replays before upgrading them.";
+            return false;
+        }
+        IReadOnlyList<string> files = DirectorReplayUpgrader.FindOldReplays(root);
+        if (files.Count == 0) { message = "All replays already use the new format."; return true; }
+
+        var cancel = new CancellationTokenSource();
+        replayUpgrade = cancel;
+        var compression = DirectorReplayIO.ResolveCompressionLevel(config.ReplayCompression);
+        string backupRoot = DirectorReplayUpgrader.BackupRoot(root);
+        ICoreClientAPI api = capi;
+        void Chat(string text) => api.Event.EnqueueMainThreadTask(() => api.ShowChatMessage("VS Director: " + text), "vsdirector-replay-upgrade");
+        _ = Task.Run(() =>
+        {
+            int converted = 0, failed = 0;
+            long before = 0, after = 0;
+            try
+            {
+                for (int i = 0; i < files.Count; i++)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    if (replay is { } active && (active.IsRecording || active.IsPlaying || active.IsLoading))
+                    {
+                        Chat("replay upgrade paused: a replay is recording or playing. Run the command again later.");
+                        break;
+                    }
+                    var result = DirectorReplayUpgrader.Upgrade(root, files[i], compression, cancel.Token);
+                    string name = Path.GetFileNameWithoutExtension(files[i]);
+                    if (result.Converted)
+                    {
+                        converted++; before += result.BytesBefore; after += result.BytesAfter;
+                        Chat($"upgraded {i + 1}/{files.Count} {name}: {result.BytesBefore / 1e6:F1} MB -> {result.BytesAfter / 1e6:F1} MB");
+                    }
+                    else
+                    {
+                        failed++;
+                        api.Logger.Warning("VS Director: replay upgrade skipped {0}: {1}", files[i], result.Error);
+                        Chat($"could not upgrade {name} ({result.Error}); the original is unchanged.");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { Chat("replay upgrade cancelled; finished files stay converted."); }
+            catch (Exception exception) { api.Logger.Error("VS Director: replay upgrade failed: {0}", exception); Chat("replay upgrade stopped: " + exception.GetBaseException().Message); }
+            finally
+            {
+                Chat($"replay upgrade done: {converted} converted ({before / 1e6:F1} MB -> {after / 1e6:F1} MB), {failed} failed. Originals are kept in {backupRoot}");
+                api.Event.EnqueueMainThreadTask(() => { if (ReferenceEquals(replayUpgrade, cancel)) replayUpgrade = null; cancel.Dispose(); }, "vsdirector-replay-upgrade-end");
+            }
+        });
+        message = $"Upgrading {files.Count} replay(s) in the background. Originals are kept in {backupRoot}. Cancel with .director replay upgrade cancel.";
+        return true;
+    }
+
     internal string ReplayStatusText()
     {
         string state = CurrentReplayStateLabel();
@@ -14956,7 +15036,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
                         {
                             continue;
                         }
-                        cameraPose = lookPose;
+                        cameraPose = tracking.FollowAvoidTerrain
+                            ? controller.KeepOutOfTerrain(tracking.Id, cameraTime, lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose)
+                            : lookPose;
                         cameraGuideTarget = lookTarget;
                         activeCameraId = tracking.Id;
                         preserveReplayFollowState = false;
@@ -15176,6 +15258,44 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return paths;
     }
 
+    /// <summary>
+    /// Trail camera: walks back along the subject's recorded path from <paramref name="time"/>
+    /// until <paramref name="back"/> blocks of path are behind it (up to 20 s back). Null while the
+    /// path is too short (the subject stood still), so the normal follow takes over.
+    /// </summary>
+    private (double X, double Y, double Z)? ReplayTrailPoint(string actorKey, Entity entity, double time, double back)
+    {
+        if (replay?.ActiveDocument is not { } document || string.IsNullOrEmpty(actorKey)) return null;
+        DirectorReplayActorTrack? track = document.Actors.FirstOrDefault(actor => actor.ActorKey == actorKey);
+        if (track?.Samples is not { Count: > 1 } samples) return null;
+        int lo = 0, hi = samples.Count - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (samples[mid].TimeSeconds <= time) lo = mid; else hi = mid - 1;
+        }
+        DirectorReplayActorSample at = samples[lo];
+        if (Math.Abs(at.TimeSeconds - time) > 2d) return null;
+        // Live entity vs recorded coordinates (replays from other worlds are shifted).
+        double ox = entity.Pos.X - at.X, oy = entity.Pos.Y - at.Y, oz = entity.Pos.Z - at.Z;
+        double px = at.X, py = at.Y, pz = at.Z, walked = 0d;
+        for (int i = lo - 1; i >= 0 && time - samples[i].TimeSeconds <= 20d; i--)
+        {
+            DirectorReplayActorSample s = samples[i];
+            if (s.Dimension != at.Dimension) break;
+            double dx = s.X - px, dy = s.Y - py, dz = s.Z - pz;
+            double step = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (step > 6d) break; // teleport
+            if (walked + step >= back)
+            {
+                double f = (back - walked) / Math.Max(1e-6, step);
+                return (px + dx * f + ox, py + dy * f + oy, pz + dz * f + oz);
+            }
+            walked += step; px = s.X; py = s.Y; pz = s.Z;
+        }
+        return walked >= back * 0.6d ? (px + ox, py + oy, pz + oz) : null;
+    }
+
     private static CameraFollowRig ReplayFollowEntityRig(
         DirectorReplayElementKeyframe keyframe,
         Entity target)
@@ -15203,6 +15323,10 @@ public sealed partial class VSDirectorModSystem : ModSystem
             DelaySeconds = keyframe.FollowDelaySeconds,
             Fov = keyframe.FollowFov,
             WorldAligned = keyframe.FollowWorldAligned,
+            AvoidTerrain = keyframe.FollowAvoidTerrain,
+            CutawayMargin = keyframe.FollowCutawayMargin,
+            Trail = keyframe.FollowTrail,
+            ShowBody = keyframe.FollowShowBody,
             RollDegrees = keyframe.Roll
         };
 
