@@ -2694,6 +2694,7 @@
   "replay-track-frame-size": "Subject size on screen",
   "replay-track-smooth": "Pan smoothing (s)",
   "replay-follow-world-aligned": "Orbit angle is a map direction",
+  "replay-follow-cutaway": "Cutaway (blocks kept in front of the target, 0 = off)",
   "replay-follow-avoid-terrain": "Keep camera out of terrain (slides in toward the target)",
   "replay-follow-blend": "Animate to end keyframe",
   "replay-follow-blend-none": "No (hold start)",

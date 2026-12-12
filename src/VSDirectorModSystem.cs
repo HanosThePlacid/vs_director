@@ -15035,7 +15035,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
                         {
                             continue;
                         }
-                        cameraPose = lookPose;
+                        cameraPose = tracking.FollowAvoidTerrain
+                            ? controller.KeepOutOfTerrain(lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose)
+                            : lookPose;
                         cameraGuideTarget = lookTarget;
                         activeCameraId = tracking.Id;
                         preserveReplayFollowState = false;
@@ -15283,6 +15285,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             Fov = keyframe.FollowFov,
             WorldAligned = keyframe.FollowWorldAligned,
             AvoidTerrain = keyframe.FollowAvoidTerrain,
+            CutawayMargin = keyframe.FollowCutawayMargin,
             RollDegrees = keyframe.Roll
         };
 

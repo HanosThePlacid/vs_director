@@ -73,9 +73,9 @@ internal sealed partial class DirectorWorkspaceHud
         var tracks = new List<Guid>();
         // 1. Wide still cutaway of the whole route.
         double wide = Math.Clamp(Math.Max(along, depth) * 0.75d + 12d, 16d, 70d);
-        PresetPoint wideCamera = new(cx + side.X * wide, cy + 2d + depth * 0.2d, cz + side.Z * wide, dim);
         double openEnd = Math.Min(to, into + 6d);
-        tracks.Add(CrossSectionTripod(c, player, wideCamera, from, openEnd, Math.Clamp(0.9d * 16d / wide, 0.12d, 0.5d)));
+        double wideMargin = Math.Clamp(Math.Max(along, depth) * 0.5d + 6d, 6d, wide - 2d);
+        tracks.Add(CrossSectionWide(c, player, from, openEnd, side, sideYaw, wide, wideMargin));
 
         // 2. Sliding along beside the player through the rock, near and far in turn (always the same side).
         DirectorReplayElementTrack slideA = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, "smart-cave-xray", "A");
@@ -95,7 +95,9 @@ internal sealed partial class DirectorWorkspaceHud
                 k.FollowAnchor = CameraFollowAnchor.Body;
                 k.FollowDistance = distance; k.FollowHeight = 1d + distance * 0.08d;
                 k.FollowFov = 70f; k.FollowSmoothTimeSeconds = 0.8d;
+                // Camera stays in the rock; the cutaway skips drawing everything up to 3 blocks before the player.
                 k.FollowAvoidTerrain = false;
+                k.FollowCutawayMargin = 3d;
             });
             t += length;
         }
@@ -105,12 +107,30 @@ internal sealed partial class DirectorWorkspaceHud
 
         // 3. Back to the wide cutaway as they come out.
         if (exit is double leave && leave <= into + 90d)
-            tracks.Add(CrossSectionTripod(c, player, wideCamera, leave - 1d, Math.Min(c.Duration, leave + 3d), Math.Clamp(0.9d * 16d / wide, 0.12d, 0.5d)));
+            tracks.Add(CrossSectionWide(c, player, leave - 1d, Math.Min(c.Duration, leave + 3d), side, sideYaw, wide, wideMargin));
 
         GradePreset(c, true, new GradeStep(from - c.Start), new GradeStep(from + 1d - c.Start, Contrast: 0.15f, Vignette: 0.25f),
             new GradeStep(to - 1d - c.Start, Contrast: 0.15f, Vignette: 0.25f), new GradeStep(to - c.Start));
         c.AddedMarkers.Add(new DirectorReplayMarker { Label = "Cave cross-section", TimeSeconds = into });
         return tracks[0];
+    }
+
+    /// <summary>Wide, slow cutaway from the chosen side: the near plane sits <paramref name="margin"/> blocks before the player.</summary>
+    private static Guid CrossSectionWide(ReplayPresetContext c, DirectorReplayActorPathSource player, double from, double to,
+        (double X, double Z) side, double sideYaw, double distance, double margin)
+    {
+        DirectorReplayElementTrack track = PresetNewTrack(c, DirectorReplayElementTrackType.FollowEntity, "smart-cave-xray", "wide");
+        AddFollowInterval(c, track, player, from - c.Start, to - from, k =>
+        {
+            k.FollowWorldAligned = true;
+            k.FollowOrbitAngleDegrees = OrbitAngleForSide(c, player, from, side, sideYaw);
+            k.FollowAnchor = CameraFollowAnchor.Body;
+            k.FollowDistance = distance; k.FollowHeight = 2d + distance * 0.1d;
+            k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 2.5d;
+            k.FollowAvoidTerrain = false;
+            k.FollowCutawayMargin = margin;
+        });
+        return track.Id;
     }
 
     private static Guid CrossSectionTripod(ReplayPresetContext c, DirectorReplayActorPathSource player, PresetPoint camera,

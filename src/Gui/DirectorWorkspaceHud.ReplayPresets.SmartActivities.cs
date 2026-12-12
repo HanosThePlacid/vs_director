@@ -122,7 +122,7 @@ internal sealed partial class DirectorWorkspaceHud
     /// that much of each shot at 1x and runs the rest at <paramref name="rate"/>.
     /// </summary>
     private static Guid? BakeActivityShots(ReplayPresetContext c, string id, List<ActivityShot> shots, string emptyKey,
-        double realSeconds = 0d, double rate = 1d, bool avoidTerrain = false)
+        double realSeconds = 0d, double rate = 1d, bool avoidTerrain = true)
     {
         shots = shots.Where(s => s.End - s.Start > 0.3d).OrderBy(s => s.Start).ToList();
         if (shots.Count == 0)

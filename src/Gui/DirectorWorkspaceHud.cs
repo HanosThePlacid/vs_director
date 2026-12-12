@@ -87,7 +87,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         "time", "x", "y", "z", "dimension", "distance", "yaw", "pitch", "roll", "fov",
         "offsetX", "offsetY", "offsetZ", "viewOffsetX", "viewOffsetY", "viewOffsetZ",
         "followOffsetX", "followOffsetY", "followOffsetZ", "followDistance", "followHeight",
-        "followOrbitAngle", "followOrbitSpeed", "followSmooth", "followDelay", "followFov",
+        "followOrbitAngle", "followOrbitSpeed", "followSmooth", "followDelay", "followFov", "followCutaway",
         "frequencyX", "amplitudeX", "frequencyY", "amplitudeY", "timelapseTick",
         "timelapseDuration", "timeOfDay", "speed", "freezeDelay", "blockX", "blockY", "blockZ",
         "volume", "audioTrimStart", "audioTrimEnd", "audioPitch", "targetBlend", "frameSize", "trackSmooth", "effectSeconds", "effectRate",
@@ -14758,6 +14758,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         Number("followSmooth", keyframe.FollowSmoothTimeSeconds);
         Number("followDelay", keyframe.FollowDelaySeconds);
         Number("followFov", keyframe.FollowFov);
+        Number("followCutaway", keyframe.FollowCutawayMargin);
         Number("offsetX", keyframe.OffsetX);
         Number("offsetY", keyframe.OffsetY);
         Number("offsetZ", keyframe.OffsetZ);
@@ -15106,6 +15107,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         keyframe.Roll = TryReplayElementFloat("roll", out float followRoll) ? followRoll : keyframe.Roll;
         keyframe.FollowWorldAligned = ReplayElementField("followWorld") == "true";
         keyframe.FollowAvoidTerrain = ReplayElementField("followAvoidTerrain") == "true";
+        if (TryReplayElementDouble("followCutaway", out double cutaway)) keyframe.FollowCutawayMargin = Math.Clamp(cutaway, 0d, 64d);
         keyframe.FollowBlend = ReplayElementField("followBlend", "hold") switch
         {
             "linear" => DirectorReplayElementInterpolation.Linear,

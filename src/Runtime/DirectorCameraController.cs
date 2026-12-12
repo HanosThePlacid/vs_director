@@ -504,9 +504,19 @@ internal sealed class DirectorCameraController : IDisposable
             };
         }
 
-        if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson)
+        if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
         {
             output = PullOutOfTerrain(targetPose, output);
+        }
+        if (applyToMainCamera)
+        {
+            double cutaway = 0d;
+            if (rig.CutawayMargin > 0d && rig.ViewMode != CameraFollowViewMode.FirstPerson)
+            {
+                double dx = output.X - targetPose.X, dy = output.Y - targetPose.Y, dz = output.Z - targetPose.Z;
+                cutaway = Math.Sqrt(dx * dx + dy * dy + dz * dz) - rig.CutawayMargin;
+            }
+            SetCutawayNear(cutaway);
         }
 
         if (applyToMainCamera && CanPresentReplayFollowPose?.Invoke(output.ToPreset(rig.Id, rig.Name)) == false)
@@ -1603,6 +1613,52 @@ internal sealed class DirectorCameraController : IDisposable
             free.X = fallback.X; free.Y = fallback.Y; free.Z = fallback.Z;
         }
         return safe;
+    }
+
+    /// <summary>Fixed and over-the-shoulder replay cameras: slide toward the target when terrain hides it.</summary>
+    internal CameraPreset KeepOutOfTerrain(double targetX, double targetY, double targetZ, int dimension, CameraPreset pose)
+    {
+        var target = new CameraFollowTargetPose(targetX, targetY, targetZ, dimension, 0d, 0d);
+        var camera = new CameraFollowPose(pose.X, pose.Y, pose.Z, pose.Dimension, pose.Yaw, pose.Pitch, pose.Roll, pose.Fov);
+        CameraFollowPose moved = PullOutOfTerrain(target, camera);
+        if (moved.X == pose.X && moved.Y == pose.Y && moved.Z == pose.Z) return pose;
+        CameraPreset result = pose.DeepClone();
+        result.X = moved.X; result.Y = moved.Y; result.Z = moved.Z;
+        return result;
+    }
+
+    private long cutawaySetAt = -1;
+    private bool cutawayApplied;
+
+    /// <summary>
+    /// Pushes the main camera's near clipping plane out to <paramref name="near"/> blocks
+    /// (cutaway: everything closer is not drawn). The game rebuilds its projection from
+    /// MainCamera.ZNear every frame. A watchdog restores the default when follow stops.
+    /// </summary>
+    private void SetCutawayNear(double near)
+    {
+        if (near > 0.2d)
+        {
+            game.MainCamera.ZNear = (float)Math.Min(near, 256d);
+            cutawayApplied = true;
+            cutawaySetAt = capi.ElapsedMilliseconds;
+            capi.Event.RegisterCallback(_ => RestoreCutawayIfStale(), 250);
+        }
+        else if (cutawayApplied)
+        {
+            RestoreDefaultNear();
+        }
+    }
+
+    private void RestoreCutawayIfStale()
+    {
+        if (cutawayApplied && capi.ElapsedMilliseconds - cutawaySetAt >= 200) RestoreDefaultNear();
+    }
+
+    private void RestoreDefaultNear()
+    {
+        game.MainCamera.ZNear = GameMath.Clamp(0.1f - ClientSettings.FieldOfView / 90f / 25f, 0.025f, 0.1f);
+        cutawayApplied = false;
     }
 
     /// <summary>

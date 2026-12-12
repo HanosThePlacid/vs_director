@@ -107,6 +107,10 @@ public sealed class CameraFollowRig
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AvoidTerrain { get; set; }
 
+    /// <summary>Replay only: blocks nearer than (target distance - margin) are not drawn. 0 = off.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double CutawayMargin { get; set; }
+
     /// <summary>Extra camera roll in degrees (Dutch angle).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public double RollDegrees { get; set; }
@@ -148,6 +152,7 @@ public sealed class CameraFollowRig
             Fov = Fov,
             WorldAligned = WorldAligned,
             AvoidTerrain = AvoidTerrain,
+            CutawayMargin = CutawayMargin,
             RollDegrees = RollDegrees,
             QuickSlot = QuickSlot,
             CreatedUtc = CreatedUtc,

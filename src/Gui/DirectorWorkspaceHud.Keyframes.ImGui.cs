@@ -390,6 +390,7 @@ internal sealed partial class DirectorWorkspaceHud
                 N("roll", "roll");
                 Check("followWorld", "replay-follow-world-aligned");
                 Check("followAvoidTerrain", "replay-follow-avoid-terrain");
+                N("followCutaway", "replay-follow-cutaway");
                 Select("followBlend", "replay-follow-blend", ("hold", "replay-follow-blend-none"), ("linear", "replay-speed-interpolation-linear"),
                     ("ease-in", "replay-element-interpolation-ease-in"), ("ease-out", "replay-element-interpolation-ease-out"),
                     ("ease-in-out", "replay-element-interpolation-ease-in-out"));
