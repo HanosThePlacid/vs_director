@@ -636,7 +636,8 @@ internal sealed partial class DirectorWorkspaceHud
     }
 
     private static bool ViewBlockingMaterial(Block block)
-        => block.BlockMaterial is Vintagestory.API.Common.EnumBlockMaterial.Leaves or Vintagestory.API.Common.EnumBlockMaterial.Wood;
+        => block.BlockMaterial is Vintagestory.API.Common.EnumBlockMaterial.Leaves or Vintagestory.API.Common.EnumBlockMaterial.Wood
+            or Vintagestory.API.Common.EnumBlockMaterial.Plant;
 
     // ----- Rigs shared by smart cuts ------------------------------------------------------
 

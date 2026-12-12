@@ -50,7 +50,7 @@ internal sealed partial class DirectorWorkspaceHud
     {
         Block block = c.Hud.capi.World.BlockAccessor.GetBlock(
             new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension), BlockLayersAccess.Solid);
-        return block.Id != 0 && block.CollisionBoxes is { Length: > 0 };
+        return block.Id != 0 && (block.CollisionBoxes is { Length: > 0 } || ViewBlockingMaterial(block));
     }
 
     /// <summary>0 = clear view of the subject for the whole shot, 1 = camera buried.</summary>

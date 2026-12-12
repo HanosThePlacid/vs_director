@@ -1632,12 +1632,13 @@ internal sealed class DirectorCameraController : IDisposable
         return pose with { X = target.X + dx * k, Y = target.Y + dy * k, Z = target.Z + dz * k };
     }
 
-    /// <summary>Leaves or a trunk at this point (they block the view even without a collision box).</summary>
+    /// <summary>Leaves, a trunk or tall plants at this point (they block the view even without a collision box).</summary>
     private bool InsideFoliage(double x, double y, double z, int dimension)
     {
         Block block = capi.World.BlockAccessor.GetBlock(
             new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension), BlockLayersAccess.Solid);
-        return block.Id != 0 && block.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood;
+        // Plant = tall grass, bushes, ferns, reeds: they hide low camera angles.
+        return block.Id != 0 && block.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood or EnumBlockMaterial.Plant;
     }
 
     /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>

@@ -530,7 +530,7 @@ internal sealed partial class DirectorWorkspaceHud
             shots.Add(new ActivityShot(chase, half, ShotKind.Leading, animal));
             shots.Add(new ActivityShot(half, kill0, ShotKind.Following, hunter));
         }
-        Guid? id = BakeActivityShots(c, "smart-hunting", shots, "replay-preset-no-hunt");
+        Guid? id = BakeActivityShots(c, "smart-hunting", shots, "replay-preset-no-hunt", avoidTerrain: true);
         // The kill: over the hunter's shoulder at the prey, half speed, then a slow orbit of the catch.
         double at = death - c.Start;
         DirectorReplayElementTrack view = PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity, "smart-hunting", PrettyActorName(hunter));
