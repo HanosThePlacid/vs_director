@@ -504,6 +504,11 @@ internal sealed class DirectorCameraController : IDisposable
             };
         }
 
+        if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson)
+        {
+            output = PullOutOfTerrain(targetPose, output);
+        }
+
         if (applyToMainCamera && CanPresentReplayFollowPose?.Invoke(output.ToPreset(rig.Id, rig.Name)) == false)
             return false;
         if (applyToMainCamera && !TryActivatePose(output.ToPreset(rig.Id, rig.Name), out error))
@@ -1598,6 +1603,32 @@ internal sealed class DirectorCameraController : IDisposable
             free.X = fallback.X; free.Y = fallback.Y; free.Z = fallback.Z;
         }
         return safe;
+    }
+
+    /// <summary>
+    /// Walks from the follow target to the camera and stops just before the first block
+    /// that would put the camera inside terrain (vanilla third-person style). Unloaded
+    /// terrain counts as solid.
+    /// </summary>
+    private CameraFollowPose PullOutOfTerrain(CameraFollowTargetPose target, CameraFollowPose pose)
+    {
+        double dx = pose.X - target.X, dy = pose.Y - target.Y, dz = pose.Z - target.Z;
+        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < 0.05d || pose.Dimension != target.Dimension) return pose;
+        const double Step = 0.1d, Back = 0.25d;
+        double reached = length;
+        for (double s = Step; s <= length + 1e-6; s += Step)
+        {
+            double t = Math.Min(1d, s / length);
+            if (InsideSolid(target.X + dx * t, target.Y + dy * t, target.Z + dz * t))
+            {
+                reached = Math.Max(0d, s - Step - Back);
+                break;
+            }
+        }
+        if (reached >= length - 1e-6) return pose;
+        double k = reached / length;
+        return pose with { X = target.X + dx * k, Y = target.Y + dy * k, Z = target.Z + dz * k };
     }
 
     /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>

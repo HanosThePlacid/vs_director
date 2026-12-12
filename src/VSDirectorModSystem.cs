@@ -15282,6 +15282,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             DelaySeconds = keyframe.FollowDelaySeconds,
             Fov = keyframe.FollowFov,
             WorldAligned = keyframe.FollowWorldAligned,
+            AvoidTerrain = keyframe.FollowAvoidTerrain,
             RollDegrees = keyframe.Roll
         };
 

@@ -75,13 +75,19 @@ internal sealed partial class DirectorWorkspaceHud
     {
         PresetPoint best = camera;
         double bestBlocked = double.MaxValue;
-        for (int lift = 0; lift <= 8; lift += 2)
+        // Lift first, then walk in toward the subject: a spot inside a hill is never kept when a clear one exists.
+        foreach (double toward in new[] { 0d, 0.25d, 0.45d, 0.6d, 0.75d })
         {
-            PresetPoint candidate = camera with { Y = camera.Y + lift };
-            double blocked = (SolidAt(c, candidate.X, candidate.Y, candidate.Z, candidate.Dimension) ? 1d : 0d)
-                + ConversationBlocked(c, target, candidate);
-            if (blocked < bestBlocked) { best = candidate; bestBlocked = blocked; }
-            if (blocked < 0.08d) break;
+            PresetPoint moved = new(camera.X + (target.X - camera.X) * toward, camera.Y + (target.Y - camera.Y) * toward,
+                camera.Z + (target.Z - camera.Z) * toward, camera.Dimension);
+            for (int lift = 0; lift <= 8; lift += 2)
+            {
+                PresetPoint candidate = moved with { Y = moved.Y + lift };
+                double blocked = (SolidAt(c, candidate.X, candidate.Y, candidate.Z, candidate.Dimension) ? 1d : 0d)
+                    + ConversationBlocked(c, target, candidate) + toward * 0.05d;
+                if (blocked < bestBlocked) { best = candidate; bestBlocked = blocked; }
+                if (blocked < 0.08d) return best;
+            }
         }
         return best;
     }
@@ -116,7 +122,7 @@ internal sealed partial class DirectorWorkspaceHud
     /// that much of each shot at 1x and runs the rest at <paramref name="rate"/>.
     /// </summary>
     private static Guid? BakeActivityShots(ReplayPresetContext c, string id, List<ActivityShot> shots, string emptyKey,
-        double realSeconds = 0d, double rate = 1d)
+        double realSeconds = 0d, double rate = 1d, bool avoidTerrain = false)
     {
         shots = shots.Where(s => s.End - s.Start > 0.3d).OrderBy(s => s.Start).ToList();
         if (shots.Count == 0)
@@ -144,7 +150,7 @@ internal sealed partial class DirectorWorkspaceHud
             {
                 case ShotKind.AerialReveal:
                     AddDirectedFollow(c, scene, follow++ % 2 == 0 ? a : b, shot.Actor, shot.Start, length,
-                        k => { k.FollowDistance = 4d; k.FollowHeight = 1.6d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.4d; },
+                        k => { k.FollowDistance = 4d; k.FollowHeight = 1.6d; k.FollowFov = 60f; k.FollowSmoothTimeSeconds = 0.4d; k.FollowAvoidTerrain = avoidTerrain; },
                         k => { k.FollowDistance = 28d; k.FollowHeight = 24d; k.FollowOrbitAngleDegrees = 25d; k.FollowFov = 55f; });
                     first ??= a.Id;
                     break;
@@ -153,7 +159,12 @@ internal sealed partial class DirectorWorkspaceHud
                     first ??= tripod;
                     break;
                 default:
-                    AddDirectedFollow(c, scene, follow++ % 2 == 0 ? a : b, shot.Actor, shot.Start, length, k => ApplyRig(shot.Kind, k));
+                    AddDirectedFollow(c, scene, follow++ % 2 == 0 ? a : b, shot.Actor, shot.Start, length, k =>
+                    {
+                        ApplyRig(shot.Kind, k);
+                        // Runtime guard: the camera slides in toward the player whenever rock is in the way.
+                        k.FollowAvoidTerrain = avoidTerrain;
+                    });
                     first ??= a.Id;
                     break;
             }
@@ -448,7 +459,7 @@ internal sealed partial class DirectorWorkspaceHud
             shots.Add(new ActivityShot(to - 4d, to, ShotKind.AerialReveal, player));
         if (underground)
             GradePreset(c, true, new GradeStep(from - c.Start, Contrast: 0.2f, Vignette: 0.4f, Interpolation: IHold), new GradeStep(to - c.Start, Interpolation: IHold));
-        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 3.5d, rate: 4d);
+        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 3.5d, rate: 4d, avoidTerrain: kind == "mining");
     }
 
     private static void AddWorkShots(List<ActivityShot> shots, List<WorkEvent> session, DirectorReplayActorPathSource player,
@@ -547,33 +558,10 @@ internal sealed partial class DirectorWorkspaceHud
             c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-player"));
             return null;
         }
-        double end = SmartEnd(c, 1800d);
-        double? surfaceSince = null, entry = null;
-        for (double t = c.Start; t < end; t += 0.5d)
-        {
-            if (PlayerSample(c, player.ActorKey, t) is not DirectorReplayActorSample s) continue;
-            bool under = Underground(c, s);
-            if (!under) { surfaceSince ??= t; continue; }
-            if (surfaceSince is double since && t - since >= 3d)
-            {
-                // Must stay under for 5 s to count as going in.
-                bool stays = true;
-                for (double u = t; u < Math.Min(end, t + 5d); u += 1d)
-                    if (PlayerSample(c, player.ActorKey, u) is DirectorReplayActorSample v && !Underground(c, v)) { stays = false; break; }
-                if (stays) { entry = t; break; }
-            }
-            surfaceSince = null;
-        }
-        if (entry is not double into)
+        if (FindCaveDive(c, player) is not (double into, var exit))
         {
             c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-cave"));
             return null;
-        }
-        double? exit = null;
-        for (double t = into + 5d; t < Math.Min(end, into + 240d); t += 0.5d)
-        {
-            if (PlayerSample(c, player.ActorKey, t) is DirectorReplayActorSample s && !Underground(c, s)
-                && PlayerSample(c, player.ActorKey, t + 2d) is DirectorReplayActorSample s2 && !Underground(c, s2)) { exit = t; break; }
         }
         double inside = Math.Min(exit ?? into + 60d, into + 60d);
         PresetPoint? mouth = PlayerSample(c, player.ActorKey, into) is DirectorReplayActorSample m
@@ -598,6 +586,37 @@ internal sealed partial class DirectorWorkspaceHud
             new GradeStep(inside - c.Start, Contrast: 0.22f, Vignette: 0.45f), new GradeStep(inside + 1d - c.Start));
         c.AddedMarkers.Add(new DirectorReplayMarker { Label = "Cave", TimeSeconds = into });
         // Long dives: the first 4 s of each inside shot at 1x, the rest at 3x.
-        return BakeActivityShots(c, "smart-cave-dive", shots, "replay-preset-no-cave", realSeconds: 4d, rate: inside - into > 40d ? 3d : 1d);
+        return BakeActivityShots(c, "smart-cave-dive", shots, "replay-preset-no-cave", realSeconds: 4d, rate: inside - into > 40d ? 3d : 1d,
+            avoidTerrain: true);
+    }
+
+    /// <summary>First time after the playhead the player goes underground (3 s on the surface, then 5 s under) and when they come out (within 4 min).</summary>
+    private static (double Into, double? Exit)? FindCaveDive(ReplayPresetContext c, DirectorReplayActorPathSource player)
+    {
+        double end = SmartEnd(c, 1800d);
+        double? surfaceSince = null, entry = null;
+        for (double t = c.Start; t < end; t += 0.5d)
+        {
+            if (PlayerSample(c, player.ActorKey, t) is not DirectorReplayActorSample s) continue;
+            bool under = Underground(c, s);
+            if (!under) { surfaceSince ??= t; continue; }
+            if (surfaceSince is double since && t - since >= 3d)
+            {
+                // Must stay under for 5 s to count as going in.
+                bool stays = true;
+                for (double u = t; u < Math.Min(end, t + 5d); u += 1d)
+                    if (PlayerSample(c, player.ActorKey, u) is DirectorReplayActorSample v && !Underground(c, v)) { stays = false; break; }
+                if (stays) { entry = t; break; }
+            }
+            surfaceSince = null;
+        }
+        if (entry is not double into) return null;
+        double? exit = null;
+        for (double t = into + 5d; t < Math.Min(end, into + 240d); t += 0.5d)
+        {
+            if (PlayerSample(c, player.ActorKey, t) is DirectorReplayActorSample s && !Underground(c, s)
+                && PlayerSample(c, player.ActorKey, t + 2d) is DirectorReplayActorSample s2 && !Underground(c, s2)) { exit = t; break; }
+        }
+        return (into, exit);
     }
 }

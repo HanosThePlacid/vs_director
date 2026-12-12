@@ -14813,6 +14813,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         Number("frameSize", keyframe.TrackFrameSize);
         Number("trackSmooth", keyframe.TrackSmoothTimeSeconds);
         replayElementFieldValues["followWorld"] = keyframe.FollowWorldAligned ? "true" : "false";
+        replayElementFieldValues["followAvoidTerrain"] = keyframe.FollowAvoidTerrain ? "true" : "false";
         replayElementFieldValues["followBlend"] = keyframe.FollowBlend switch
         {
             DirectorReplayElementInterpolation.Linear => "linear",
@@ -15104,6 +15105,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         keyframe.FollowFov = fov;
         keyframe.Roll = TryReplayElementFloat("roll", out float followRoll) ? followRoll : keyframe.Roll;
         keyframe.FollowWorldAligned = ReplayElementField("followWorld") == "true";
+        keyframe.FollowAvoidTerrain = ReplayElementField("followAvoidTerrain") == "true";
         keyframe.FollowBlend = ReplayElementField("followBlend", "hold") switch
         {
             "linear" => DirectorReplayElementInterpolation.Linear,

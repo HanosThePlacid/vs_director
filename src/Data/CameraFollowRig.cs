@@ -103,6 +103,10 @@ public sealed class CameraFollowRig
     [System.Text.Json.Serialization.JsonIgnore]
     public bool WorldAligned { get; set; }
 
+    /// <summary>Replay only: pull the camera in toward the target when terrain is in the way.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AvoidTerrain { get; set; }
+
     /// <summary>Extra camera roll in degrees (Dutch angle).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public double RollDegrees { get; set; }
@@ -143,6 +147,7 @@ public sealed class CameraFollowRig
             DelaySeconds = DelaySeconds,
             Fov = Fov,
             WorldAligned = WorldAligned,
+            AvoidTerrain = AvoidTerrain,
             RollDegrees = RollDegrees,
             QuickSlot = QuickSlot,
             CreatedUtc = CreatedUtc,

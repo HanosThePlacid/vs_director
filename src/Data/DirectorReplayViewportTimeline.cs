@@ -288,6 +288,9 @@ public sealed class DirectorReplayElementKeyframe
     /// <summary>Follow orbit angle is measured from world north instead of the target's facing.</summary>
     public bool FollowWorldAligned { get; set; }
 
+    /// <summary>Camera slides in toward the target when terrain is between them, so it never shows the inside of blocks.</summary>
+    public bool FollowAvoidTerrain { get; set; }
+
     public DirectorReplayTrackMode TrackMode { get; set; }
 
     /// <summary>Second actor for two-shots (look-at blend) and over-the-shoulder anchors.</summary>
