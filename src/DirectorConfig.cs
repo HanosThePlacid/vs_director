@@ -160,6 +160,18 @@ public sealed class DirectorConfig
     /// </summary>
     public bool ReplayShowFarTerrain { get; set; } = true;
 
+    /// <summary>How the replay world catches up after a jump on the timeline.</summary>
+    public DirectorReplaySeekMode ReplaySeekMode { get; set; } = DirectorReplaySeekMode.Fast;
+
+    /// <summary>Chunks around the camera and recorded player rebuilt before playback resumes (surface).</summary>
+    public int ReplaySeekNearRadiusChunks { get; set; } = 2;
+
+    /// <summary>Underground the area shrinks to this many chunks around the camera, and to its own height layers.</summary>
+    public int ReplaySeekCaveRadiusChunks { get; set; } = 1;
+
+    /// <summary>Shrink the rebuilt area automatically when the camera is underground.</summary>
+    public bool ReplaySeekDynamicScope { get; set; } = true;
+
     /// <summary>Show the spectated player's hotbar (and backpack on request) during live spectate.</summary>
     public bool LiveSpectateShowInventory { get; set; } = true;
 
@@ -397,6 +409,9 @@ public sealed class DirectorConfig
             : DirectorReplayTerrainCapture.ViewDistance;
         ReplayRangeBelowBlocks = Math.Clamp(ReplayRangeBelowBlocks, 1, ReplayRangeMaxBlocks);
         ReplayRangeAboveBlocks = Math.Clamp(ReplayRangeAboveBlocks, 1, ReplayRangeMaxBlocks);
+        ReplaySeekMode = Enum.IsDefined(ReplaySeekMode) ? ReplaySeekMode : DirectorReplaySeekMode.Fast;
+        ReplaySeekNearRadiusChunks = Math.Clamp(ReplaySeekNearRadiusChunks, 1, 8);
+        ReplaySeekCaveRadiusChunks = Math.Clamp(ReplaySeekCaveRadiusChunks, 1, 4);
         ReplayOutputDirectory = ReplayOutputDirectory?.Trim().Trim('"') ?? string.Empty;
         ReplayVoiceCaptureRadiusChunks = Math.Clamp(ReplayVoiceCaptureRadiusChunks, 0, 16);
         ReplayEntityStateRate = double.IsFinite(ReplayEntityStateRate)
@@ -551,6 +566,10 @@ public sealed class DirectorConfig
         ReplayTerrainCapture = source.ReplayTerrainCapture;
         ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
         ReplayShowFarTerrain = source.ReplayShowFarTerrain;
+        ReplaySeekMode = source.ReplaySeekMode;
+        ReplaySeekNearRadiusChunks = source.ReplaySeekNearRadiusChunks;
+        ReplaySeekCaveRadiusChunks = source.ReplaySeekCaveRadiusChunks;
+        ReplaySeekDynamicScope = source.ReplaySeekDynamicScope;
         ReplayRangeBelowBlocks = source.ReplayRangeBelowBlocks;
         ReplayRangeAboveBlocks = source.ReplayRangeAboveBlocks;
         ReplayOutputDirectory = source.ReplayOutputDirectory;
@@ -657,6 +676,16 @@ public sealed class DirectorConfig
             ? "#" + code.ToUpperInvariant()
             : "#00FF00";
     }
+}
+
+public enum DirectorReplaySeekMode
+{
+    /// <summary>Only blocks that changed between the two times are redone; nearby chunks first, the rest in the background.</summary>
+    Fast,
+    /// <summary>Like Fast, but chunks far from the camera are only redone when the camera comes close.</summary>
+    NearOnly,
+    /// <summary>Every recorded chunk is rebuilt before playback resumes (old behaviour, slow on big recordings).</summary>
+    Full
 }
 
 public enum DirectorReplayTerrainCapture
