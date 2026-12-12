@@ -1,8 +1,55 @@
-# VS Director Fork 1.5.6
+# VS Director Fork 1.5.7
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
 > Alpha: expect bugs. Please report fork bugs on this page's issue tracker, not to the original author.
+
+---
+
+## What's new in 1.5.7
+
+### Smart presets: a director that knows the future
+Smart presets read the replay first and then plan the shots, so the camera is already in place when something happens. All of them now follow the same directing rules: start a little before the moment, hold a little after, no flip-flopping between shots, stay on one side of the action, slow motion only on the payoff.
+
+**New activity presets**
+- **Smart: tree felling**: steady side and shoulder shots while you chop, a wide shot when the tree comes down.
+- **Smart: mining**: follows you through the tunnel, with a darker cave look underground.
+- **Smart: hunting**: stalks with the hunter, follows the chase, over-the-shoulder on the kill, then a slow orbit of the catch.
+- **Smart: cave dive**: follows you in, rides your own path through the tunnels, switches to your point of view, and picks you up again as you come out.
+- **Smart: cave cross-section**: films the dive from *inside* the rock. The hill is cut open in front of the camera, so you see the cave and the player from the side, like a cutaway drawing.
+- **Smart: journey montage** and **Smart: farming**.
+
+**New social presets** (best with friends)
+- **Smart: group arrival**: pulls out wide when three or more players meet up.
+- **Smart: reaction**: cuts to the nearest listener for a moment when someone laughs or shouts (voice chat).
+- **Smart: duel**: two players fighting: a two-shot from one side, over the shoulder on hits, slow motion on the final blow.
+
+**New mood packs**: Cozy homestead, Grim aftermath, Nature documentary (grade, time of day and weather in one click).
+
+### Cameras that don't get stuck in terrain
+- Every preset camera keeps rock, tree trunks, leaves, tall grass and bushes out of the view. When something blocks the shot, the camera smoothly raises, turns a little or comes closer, then holds that spot, so it doesn't jitter.
+- **Trail camera** (new follow option): the camera rides along the player's own path a few blocks behind. The player walked through every spot on that path, so the camera never ends up inside rock. Great for caves.
+- **First person: show hands** (new follow option): first-person view where you see your arms, tools and weapons, like in normal play.
+- **Cutaway** (new follow option): don't draw anything between the camera and the player, so you can film through walls and hills.
+
+### Much faster seeking
+- Jumping around the timeline only redoes the blocks that changed, nearby terrain first, the rest while it plays. Big server recordings went from 5 to 12 seconds per jump to almost instant.
+- Settings → Replay → **"Jumping on the timeline"**: Fast (default), Near only, or Full (old behaviour). You can also set how much terrain is rebuilt first, and use a smaller area when the camera is underground.
+- Video exports always rebuild everything, so videos are complete.
+
+### Lighting and weather
+- Held lanterns and torches light up in replays again, for every recorded player.
+- Weather (rain, snow, lightning) is recorded and plays back live, and torch smoke and fire particles come from the replay terrain, which makes replays smaller.
+
+### For servers
+- **Player access** (`/directoraccess off|safe [distance]`): decide what ordinary players may do with VS Director. In safe mode the camera can't go into blocks or far from the player.
+- **Anti-peeking:** without the "see underground" permission, replays only show terrain the player could see, and the free camera can't enter solid ground. No more cave and base spotting through replays.
+- **Live spectate:** `.director spectate <player> [first|third]`, with `next`, `prev` and `inventory` (shows their hotbar and backpack read-only). Spectator game mode gets the camera tools on servers running VS Director.
+
+### Other
+- Smaller replay files: block entities and terrain are stored in shared pages. `.director replay upgrade` converts old replays in the background and keeps the originals.
+- Director settings and dialogs free the mouse and close with Esc.
+- OBS offscreen recording: game sounds outside their range are muted, and the game window no longer flickers while it records.
 
 ---
 
@@ -82,7 +129,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Features
 - Replay recording of you, other players, mobs, items, terrain, sounds and particles.
 - Free camera, camera paths with keyframes, follow cameras, timeline with markers and slow motion.
-- **140+ camera presets** (follow cams plus smart presets like auto director, kill cam, death replay, conversation, trailer) with a searchable preset browser (favourites, recent, most used).
+- **150+ camera presets** (follow cams plus 30+ smart presets like auto director, kill cam, death replay, conversation, trailer, tree felling, hunting, cave dive) with a searchable preset browser (favourites, recent, most used).
 - Video export through **OBS** (Ctrl+F9 or `.director obs start`) or FFmpeg MP4.
 - **Voice capture** in replays: Aegis Voice, RP Voice Chat, YHPVC (your voice and other players', placed on the speaker).
 - Fade grade, slow-motion time effect, "ends shot/element" keyframes.
@@ -93,7 +140,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Install
 - **Client:** drop the zip into your Mods folder. VSImGui is built in, so no separate download is needed.
 - **Server (optional):** install it on the server only if you want server-wide recording. Players without the mod can still join.
-- Built for Vintage Story **1.22.x** (tested on 1.22.7).
+- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6** build is available as a release candidate (1.5.7-rc.12) in the files list.
 - **Do not install together with the original VS Director.** If both are loaded, the fork disables itself. Both share the same VSDirector data folders, so switching keeps your replays and projects.
 
 ---
@@ -135,7 +182,9 @@ Replays automatically get markers for each player's **first copper, first tin, f
 - **Terrain missing when you watch far away?** Make sure Settings → Replay → "Show recorded terrain far from you" is on. Record with a bigger snapshot radius to see more land around the action.
 - **Watching a replay from another world or server:** it shows in the replay list with its world name. If blocks look wrong, run `.director dumpids` once in the world that recorded it.
 - **Missing mods warning:** replays remember which mods were loaded. If you watch a replay without those mods, the panel tells you which ones are missing. If a replay switched your singleplayer mod set, `.director restoremods` puts your own mods back.
-- **Smart presets** need something to find: "build timelapse" needs blocks to have changed, "mob chase" needs a chase, "discovery cuts" needs a first copper, tin or trader.
+- **Smart presets** need something to find: "build timelapse" needs blocks to have changed, "mob chase" needs a chase, "discovery cuts" needs a first copper, tin or trader, "hunting" needs a kill, "cave dive" needs a trip underground. They start from the playhead, so move it to just before the moment.
+- **Seeking slow?** Settings → Replay → "Jumping on the timeline" should be on **Fast**.
+- **Camera inside a cave wall?** Use a follow camera with **Trail camera** ticked, or the "Smart: cave dive" preset.
 - Server staff can check storage use with `/serverreplay status` and `/serverreplay list`.
 
 ---
