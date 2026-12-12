@@ -629,10 +629,14 @@ internal sealed partial class DirectorWorkspaceHud
                 (int)Math.Floor(from.Z + (to.Z - from.Z) * t), from.Dimension);
             Block block = blocks.GetBlock(position, BlockLayersAccess.Solid);
             counted++;
-            if (block.Id != 0 && block.CollisionBoxes is { Length: > 0 }) solid++;
+            // Leaves and trunks hide the subject even where they have no collision box.
+            if (block.Id != 0 && (block.CollisionBoxes is { Length: > 0 } || ViewBlockingMaterial(block))) solid++;
         }
         return counted == 0 ? 0d : solid / (double)counted;
     }
+
+    private static bool ViewBlockingMaterial(Block block)
+        => block.BlockMaterial is Vintagestory.API.Common.EnumBlockMaterial.Leaves or Vintagestory.API.Common.EnumBlockMaterial.Wood;
 
     // ----- Rigs shared by smart cuts ------------------------------------------------------
 

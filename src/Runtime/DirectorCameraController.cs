@@ -1620,7 +1620,8 @@ internal sealed class DirectorCameraController : IDisposable
         for (double s = Step; s <= length + 1e-6; s += Step)
         {
             double t = Math.Min(1d, s / length);
-            if (InsideSolid(target.X + dx * t, target.Y + dy * t, target.Z + dz * t))
+            double px = target.X + dx * t, py = target.Y + dy * t, pz = target.Z + dz * t;
+            if (InsideSolid(px, py, pz) || InsideFoliage(px, py, pz, target.Dimension))
             {
                 reached = Math.Max(0d, s - Step - Back);
                 break;
@@ -1629,6 +1630,14 @@ internal sealed class DirectorCameraController : IDisposable
         if (reached >= length - 1e-6) return pose;
         double k = reached / length;
         return pose with { X = target.X + dx * k, Y = target.Y + dy * k, Z = target.Z + dz * k };
+    }
+
+    /// <summary>Leaves or a trunk at this point (they block the view even without a collision box).</summary>
+    private bool InsideFoliage(double x, double y, double z, int dimension)
+    {
+        Block block = capi.World.BlockAccessor.GetBlock(
+            new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension), BlockLayersAccess.Solid);
+        return block.Id != 0 && block.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood;
     }
 
     /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>

@@ -249,7 +249,8 @@ internal sealed partial class DirectorWorkspaceHud
                     break;
                 }
             }
-            if (shot.Kind is not ShotKind.WorkInsert)
+            // Block's-eye inserts stay at the worked block, except among trees where trunks and leaves hide the player.
+            if (shot.Kind is not ShotKind.WorkInsert || id == "smart-tree-felling")
                 camera = ClearTripod(c, camera, new PresetPoint(m.X, m.Y + 1.5d, m.Z, dim));
         }
         DirectorReplayElementTrack track = PresetNewTrack(c, DirectorReplayElementTrackType.TrackEntity, id, shot.Kind.ToString());
@@ -459,7 +460,7 @@ internal sealed partial class DirectorWorkspaceHud
             shots.Add(new ActivityShot(to - 4d, to, ShotKind.AerialReveal, player));
         if (underground)
             GradePreset(c, true, new GradeStep(from - c.Start, Contrast: 0.2f, Vignette: 0.4f, Interpolation: IHold), new GradeStep(to - c.Start, Interpolation: IHold));
-        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 3.5d, rate: 4d, avoidTerrain: kind == "mining");
+        return BakeActivityShots(c, id, shots, "replay-preset-no-activity", realSeconds: 3.5d, rate: 4d, avoidTerrain: kind is "mining" or "tree");
     }
 
     private static void AddWorkShots(List<ActivityShot> shots, List<WorkEvent> session, DirectorReplayActorPathSource player,
