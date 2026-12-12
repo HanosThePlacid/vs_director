@@ -1834,7 +1834,11 @@ internal static class ReplayHeldLightCenterPatch
         {
             game.shUniforms.PointLightsCount = 0;
             int max = MaxField?.GetValue(__instance) is int value ? value : 0;
-            Entity[] lights = game.GetEntitiesAround(center, 120f, 120f, e => e.LightHsv is { Length: >= 3 } hsv && hsv[2] > 0);
+            static bool Lit(Entity e) => e.LightHsv is { Length: >= 3 } hsv && hsv[2] > 0;
+            Entity[] lights = game.GetEntitiesAround(center, 120f, 120f, Lit)
+                .Concat(DirectorReplayRuntime.Manager!.ReplayGhostEntities()
+                    .Where(e => e.State != EnumEntityState.Despawned && Lit(e) && e.Pos.SquareDistanceTo(center) <= 120d * 120d))
+                .Distinct().ToArray();
             if (lights.Length > max) lights = lights.OrderBy(e => e.Pos.SquareDistanceTo(center)).ToArray();
             foreach (Entity entity in lights) AddEntityLight.Invoke(__instance, new object[] { entity.LightHsv, entity.Pos });
             foreach (IPointLight light in DirectorOffscreenEngineBindings.GetPointLights(game)) AddBlockLight.Invoke(__instance, new object[] { light.Color, light.Pos });

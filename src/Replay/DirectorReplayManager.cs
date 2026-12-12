@@ -413,6 +413,14 @@ internal sealed partial class DirectorReplayManager : IDisposable
     /// Where held-item lights (lanterns, torches) are gathered from during playback: the
     /// director camera, not the live player body, which may be far from the replay.
     /// </summary>
+    /// <summary>Replay ghost entities: they are not in chunk entity lists, so vanilla range searches never find them.</summary>
+    internal IEnumerable<Entity> ReplayGhostEntities()
+    {
+        if (playback is null || capi.World is not ClientMain game) yield break;
+        foreach (long id in replayGhostIds)
+            if (game.LoadedEntities.TryGetValue(id, out Entity? entity)) yield return entity;
+    }
+
     internal bool TryGetReplayLightCenter(out Vec3d center)
     {
         center = null!;
