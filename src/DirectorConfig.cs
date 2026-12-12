@@ -321,6 +321,9 @@ public sealed class DirectorConfig
     /// <summary>Set once the old FOV-shift was folded into the FOV 40 values.</summary>
     public bool GunCameraFov40Migrated { get; set; } = true;
 
+    /// <summary>One-time switch of every existing config to the Fast seek mode (1.5.7).</summary>
+    public bool ReplaySeekFastMigrated { get; set; }
+
 
     public bool ReplayCaptureSounds { get; set; } = true;
 
@@ -468,6 +471,11 @@ public sealed class DirectorConfig
         GunCameraBlade90SidearmYaw = double.IsFinite(GunCameraBlade90SidearmYaw) ? Math.Clamp(GunCameraBlade90SidearmYaw, -90d, 90d) : 0d;
         GunCameraBlade115LongYaw = double.IsFinite(GunCameraBlade115LongYaw) ? Math.Clamp(GunCameraBlade115LongYaw, -90d, 90d) : 0d;
         GunCameraBlade115SidearmYaw = double.IsFinite(GunCameraBlade115SidearmYaw) ? Math.Clamp(GunCameraBlade115SidearmYaw, -90d, 90d) : 0d;
+        if (!ReplaySeekFastMigrated)
+        {
+            ReplaySeekMode = DirectorReplaySeekMode.Fast;
+            ReplaySeekFastMigrated = true;
+        }
         if (!GunCameraFov40Migrated)
         {
             // The unprefixed values were tuned at FOV 40 with a per-degree shift added on top; keep that look.
@@ -603,6 +611,7 @@ public sealed class DirectorConfig
         GunCamera115SidearmHeight = source.GunCamera115SidearmHeight;
         GunCamera115SidearmTopTilt = source.GunCamera115SidearmTopTilt;
         GunCameraFov40Migrated = source.GunCameraFov40Migrated;
+        ReplaySeekFastMigrated = source.ReplaySeekFastMigrated;
         GunCameraBlade40LongYaw = source.GunCameraBlade40LongYaw;
         GunCameraBlade40SidearmYaw = source.GunCameraBlade40SidearmYaw;
         GunCameraBlade90LongYaw = source.GunCameraBlade90LongYaw;
