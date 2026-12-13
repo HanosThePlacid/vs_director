@@ -861,8 +861,22 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return true;
     }
 
+    internal bool UsesGhostTerrainNow()
+        => (pendingPlaybackStart?.Document ?? playback?.Document) is { } document
+            && IsSingleplayerOtherWorld(document) && UsesGhostTerrain(document);
+
     internal bool TryGetChunkPreloadPlan(out Guid replayId, out DirectorReplayPreloadPlan plan)
     {
+        // Ghost-terrain replays (recorded in another world, watched in singleplayer)
+        // build their terrain client-side. Streaming the area from the local server
+        // only generates this world's land there, which then replaces ghost chunks
+        // in the server's own (far-first) order.
+        if (UsesGhostTerrainNow())
+        {
+            replayId = Guid.Empty;
+            plan = null!;
+            return false;
+        }
         if (pendingPlaybackStart is { } starting)
         {
             replayId = starting.Document.Id;

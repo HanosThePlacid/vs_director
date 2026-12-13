@@ -14778,7 +14778,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
             && remoteOffscreen is null;
         int? replayAnchorRadiusOverride = replayOwnsRemoteChunkWindow ? 0 : null;
         CameraPreset? cameraAnchor = controller?.IsActive == true ? controller.CurrentPose : null;
-        CameraPreset? replayAnchor = sceneReplay?.TryGetPlaybackAnchorPose(out CameraPreset replayPose) == true
+        // Ghost-terrain replays: do not ask the local server for that area either.
+        CameraPreset? replayAnchor = sceneReplay?.UsesGhostTerrainNow() != true
+            && sceneReplay?.TryGetPlaybackAnchorPose(out CameraPreset replayPose) == true
             ? replayPose
             : null;
         CameraPreset? liveOffscreenAnchor = liveOffscreenSession?.CurrentPose is
