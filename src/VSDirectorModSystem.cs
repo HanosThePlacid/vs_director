@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -13314,6 +13315,49 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return false;
     }
 
+    /// <summary>
+    /// ReplaySegmentMinutes: once the current replay is that long, save it and start the
+    /// next part straight after the save. Video takes are never split (their replay
+    /// belongs to the take).
+    /// </summary>
+    private void UpdateReplaySegments()
+    {
+        int minutes = config.ReplaySegmentMinutes;
+        if (minutes <= 0 || replay is not { IsRecording: true } manager || manager.HasPendingSave
+            || manager.IsRecordingPaused || activeTakeCapture is not null || recording?.IsActive == true
+            || pendingReplaySavePurpose != ReplaySavePurpose.None
+            || manager.RecordingElapsedSeconds < minutes * 60d)
+            return;
+
+        string worldId = capi?.World.SavegameIdentifier ?? string.Empty;
+        if (automaticReplayRecording)
+        {
+            capi?.Logger.Notification("VS Director: replay reached {0} min, saving and starting the next part.", minutes);
+            StopAutomaticReplay(() => TryStartAutomaticReplay(worldId), out _);
+            return;
+        }
+
+        string current = manager.ActiveReplayName ?? "Replay";
+        Match part = Regex.Match(current, @"^(.*) part (\d+)$");
+        string baseName = part.Success ? part.Groups[1].Value : current;
+        int next = part.Success ? int.Parse(part.Groups[2].Value, CultureInfo.InvariantCulture) + 1 : 2;
+        string nextName = $"{baseName} part {next}";
+        pendingReplaySavePurpose = ReplaySavePurpose.Manual;
+        pendingAutomaticReplayAction = () =>
+        {
+            if (IsShuttingDown || capi?.World.SavegameIdentifier != worldId) return;
+            TryStartReplayRecording(nextName, out _);
+        };
+        if (manager.RequestStopRecording(out string error))
+        {
+            capi?.Logger.Notification("VS Director: replay '{0}' reached {1} min, saving; next part '{2}'.", current, minutes, nextName);
+            return;
+        }
+        pendingReplaySavePurpose = ReplaySavePurpose.None;
+        pendingAutomaticReplayAction = null;
+        capi?.Logger.Warning("VS Director: could not split replay recording: {0}", error);
+    }
+
     private bool StopAutomaticReplay(Action? continuation, out string error)
     {
         error = string.Empty;
@@ -14703,6 +14747,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         microphoneRecorder?.Update();
         MonitorLiveOffscreenRecording();
         MonitorOffscreenCapture();
+        UpdateReplaySegments();
         UpdateVanillaActionLibrary();
         UpdateLiveActionWorkflow();
         DirectorReplayRuntime.Manager?.OnGameTick(deltaTime);

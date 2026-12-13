@@ -711,6 +711,7 @@
   "settings-game-device-required": "VS 导演模式：已启用游戏声音捕获，请填写 FFmpeg dshow 音频设备名。",
   "settings-mic-device-required": "VS 导演模式：已启用麦克风捕获，请填写 FFmpeg dshow 麦克风设备名。",
   "settings-auto-replay": "自动在后台录制回放",
+  "settings-replay-segment": "每 N 分钟分割回放录制（保存并开始新录制；0 = 关闭）",
   "settings-quick-mode": "默认启用快速模式",
   "settings-replay-compression": "回放压缩档",
   "replay-compression-fastest": "最快保存",

@@ -720,6 +720,7 @@
   "settings-game-device-required": "VS Director: game audio capture is enabled; enter an FFmpeg dshow audio device name.",
   "settings-mic-device-required": "VS Director: microphone capture is enabled; enter an FFmpeg dshow microphone device name.",
   "settings-auto-replay": "Record replay automatically in the background",
+  "settings-replay-segment": "Split replay recordings every N minutes (save and start a new one; 0 = off)",
   "settings-quick-mode": "Quick Mode by default",
   "settings-replay-compression": "Replay compression",
   "replay-compression-fastest": "Fastest",

@@ -125,6 +125,12 @@ public sealed class DirectorConfig
 
     public bool AutoRecordReplay { get; set; }
 
+    /// <summary>
+    /// Split long replay recordings: every this many minutes the replay is saved and a
+    /// new one starts right away (manual and automatic recordings). 0 = never split.
+    /// </summary>
+    public int ReplaySegmentMinutes { get; set; }
+
     public Data.DirectorReplayCompressionProfile ReplayCompression { get; set; }
         = Data.DirectorReplayCompressionProfile.Balanced;
 
@@ -413,6 +419,7 @@ public sealed class DirectorConfig
             : Data.DirectorReplayCompressionProfile.Balanced;
         ReplaySampleRate = Data.DirectorReplayMath.NormalizeSampleRate(ReplaySampleRate);
         ReplayMaxActors = Math.Clamp(ReplayMaxActors, 1, 2048);
+        ReplaySegmentMinutes = Math.Clamp(ReplaySegmentMinutes, 0, 1440);
         ReplaySnapshotRadiusChunks = Math.Clamp(ReplaySnapshotRadiusChunks, 0, 16);
         ReplayTerrainCapture = Enum.IsDefined(ReplayTerrainCapture)
             ? ReplayTerrainCapture
@@ -570,6 +577,7 @@ public sealed class DirectorConfig
         LockInputWhileRecording = source.LockInputWhileRecording;
         RecordReplayWithVideo = source.RecordReplayWithVideo;
         AutoRecordReplay = source.AutoRecordReplay;
+        ReplaySegmentMinutes = source.ReplaySegmentMinutes;
         ReplayCompression = source.ReplayCompression;
         ReplayQuickMode = source.ReplayQuickMode;
         ReplayUseDedicatedRenderer = source.ReplayUseDedicatedRenderer;

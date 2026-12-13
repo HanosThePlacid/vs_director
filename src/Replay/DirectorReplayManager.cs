@@ -346,6 +346,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public bool IsRecording => recording is not null;
 
+    /// <summary>Seconds recorded so far in the current replay (pauses excluded).</summary>
+    public double RecordingElapsedSeconds => recording is null ? 0d : recordingElapsedSeconds;
+
     public bool IsRecordingPaused => recording is not null && recordingPaused;
 
     internal bool TryGetVoiceCaptureRegion(
