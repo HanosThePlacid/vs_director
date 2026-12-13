@@ -176,7 +176,37 @@ internal sealed class DirectorReplayGhostTerrain
 
     private IEnumerable<(int X, int Y, int Z)> FirstPass()
     {
+        ResortFromFocus();
         while (nextPending < pending.Count) yield return pending[nextPending++];
+    }
+
+    private (int X, int Z)? sortedFocus;
+    private double nextResort;
+
+    /// <summary>
+    /// Order what is left of the first pass by distance to the camera / followed player
+    /// (top down per column). The constructor only knows the recording's center, which
+    /// on a long take can be far from where the camera starts.
+    /// </summary>
+    private void ResortFromFocus()
+    {
+        if (focus?.Invoke() is not { Count: > 0 } points) return;
+        (double px, double pz) = points[0];
+        if (!double.IsFinite(px) || !double.IsFinite(pz)) return;
+        int cx = (int)Math.Floor(px / GlobalConstants.ChunkSize), cz = (int)Math.Floor(pz / GlobalConstants.ChunkSize);
+        double now = Environment.TickCount64 / 1000d;
+        if (sortedFocus == (cx, cz) && now < nextResort) return;
+        sortedFocus = (cx, cz);
+        nextResort = now + 2;
+        int remaining = pending.Count - nextPending;
+        if (remaining <= 1) return;
+        pending.Sort(nextPending, remaining, Comparer<(int X, int Y, int Z)>.Create((a, b) =>
+        {
+            long da = (long)(a.X - cx) * (a.X - cx) + (long)(a.Z - cz) * (a.Z - cz);
+            long db = (long)(b.X - cx) * (b.X - cx) + (long)(b.Z - cz) * (b.Z - cz);
+            int c = da.CompareTo(db);
+            return c != 0 ? c : b.Y.CompareTo(a.Y);
+        }));
     }
 
     private IEnumerable<(int X, int Y, int Z)> Refill()
