@@ -18,6 +18,9 @@ internal sealed class DirectorAnchorClient : IDisposable
     private int lastDimension = int.MinValue;
     private string lastTargetPlayerUid = string.Empty;
     private long lastTargetEntityId;
+    private int lastOffscreenChunkX = int.MinValue;
+    private int lastOffscreenChunkZ = int.MinValue;
+    private int lastOffscreenDimension = int.MinValue;
     private int lastSecondaryChunkX = int.MinValue;
     private int lastSecondaryChunkZ = int.MinValue;
     private int lastSecondaryDimension = int.MinValue;
@@ -62,6 +65,9 @@ internal sealed class DirectorAnchorClient : IDisposable
         lastSecondaryChunkX = int.MinValue;
         lastSecondaryChunkZ = int.MinValue;
         lastSecondaryDimension = int.MinValue;
+        lastOffscreenChunkX = int.MinValue;
+        lastOffscreenChunkZ = int.MinValue;
+        lastOffscreenDimension = int.MinValue;
         lastRequestedRadius = int.MinValue;
         lastCompactWindow = false;
         lastSentMs = 0;
@@ -74,7 +80,8 @@ internal sealed class DirectorAnchorClient : IDisposable
         long? targetEntityId = null,
         CameraPreset? secondaryPose = null,
         int? radiusOverrideChunks = null,
-        bool compactWindow = false)
+        bool compactWindow = false,
+        CameraPreset? offscreenPose = null)
     {
         if (!channel.Connected || !active || pose is null)
         {
@@ -105,6 +112,9 @@ internal sealed class DirectorAnchorClient : IDisposable
         int secondaryChunkX = secondaryPose is null ? int.MinValue : FloorDiv(secondaryPose.X, ChunkSize);
         int secondaryChunkZ = secondaryPose is null ? int.MinValue : FloorDiv(secondaryPose.Z, ChunkSize);
         int secondaryDimension = secondaryPose?.Dimension ?? int.MinValue;
+        int offscreenChunkX = offscreenPose is null ? int.MinValue : FloorDiv(offscreenPose.X, ChunkSize);
+        int offscreenChunkZ = offscreenPose is null ? int.MinValue : FloorDiv(offscreenPose.Z, ChunkSize);
+        int offscreenDimension = offscreenPose?.Dimension ?? int.MinValue;
         int requestedRadius;
         if (radiusOverrideChunks is int overrideRadius)
         {
@@ -131,7 +141,10 @@ internal sealed class DirectorAnchorClient : IDisposable
             || secondaryChunkZ != lastSecondaryChunkZ
             || secondaryDimension != lastSecondaryDimension
             || requestedRadius != lastRequestedRadius
-            || compactWindow != lastCompactWindow;
+            || compactWindow != lastCompactWindow
+            || offscreenChunkX != lastOffscreenChunkX
+            || offscreenChunkZ != lastOffscreenChunkZ
+            || offscreenDimension != lastOffscreenDimension;
         if (!moved && now - lastSentMs < HeartbeatIntervalMs)
         {
             return;
@@ -149,7 +162,11 @@ internal sealed class DirectorAnchorClient : IDisposable
             SecondaryX = secondaryPose?.X ?? 0d,
             SecondaryZ = secondaryPose?.Z ?? 0d,
             SecondaryDimension = secondaryPose?.Dimension ?? 0,
-            CompactWindow = compactWindow
+            CompactWindow = compactWindow,
+            HasOffscreenAnchor = offscreenPose is not null,
+            OffscreenX = offscreenPose?.X ?? 0d,
+            OffscreenZ = offscreenPose?.Z ?? 0d,
+            OffscreenDimension = offscreenPose?.Dimension ?? 0
         });
         if (moved)
         {
@@ -172,6 +189,9 @@ internal sealed class DirectorAnchorClient : IDisposable
         lastSecondaryChunkX = secondaryChunkX;
         lastSecondaryChunkZ = secondaryChunkZ;
         lastSecondaryDimension = secondaryDimension;
+        lastOffscreenChunkX = offscreenChunkX;
+        lastOffscreenChunkZ = offscreenChunkZ;
+        lastOffscreenDimension = offscreenDimension;
         lastRequestedRadius = requestedRadius;
         lastCompactWindow = compactWindow;
         lastSentMs = now;

@@ -77,6 +77,13 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
     private volatile float playerY;
     private volatile float playerZ;
 
+    private int cameraOnlySoundCount;
+
+    /// <summary>Sounds the camera heard that were out of the local player's range
+    /// (only possible client-side for sounds the client already knew about, or
+    /// sounds a VS Director server forwarded to the offscreen anchor).</summary>
+    internal int CameraOnlySoundCount => Volatile.Read(ref cameraOnlySoundCount);
+
     internal bool IsRunning => thread is { IsAlive: true } && failure.Length == 0;
 
     internal string FailureMessage => failure;
@@ -206,6 +213,7 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
                 return;
             }
 
+            Interlocked.Increment(ref cameraOnlySoundCount);
             directSoundEvents.Enqueue(new DirectorLiveSoundEvent(
                 sample,
                 (float)x,

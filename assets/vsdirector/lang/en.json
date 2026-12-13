@@ -1584,6 +1584,7 @@
   "offscreen-bitrate": "Bitrate kbps",
   "offscreen-director-audio": "Capture independent director 3D audio",
   "settings-voice-offscreen": "Mix voice-mod audio",
+  "offscreen-audio-at-player": "Offscreen audio from player position (off = hear from the offscreen camera)",
   "offscreen-mute-other-audio": "Mute other OBS audio sources while recording",
   "offscreen-independent-player-renderer": "Use an independent player renderer for offscreen output",
   "offscreen-dynamic-lights": "Held lanterns and torches light the offscreen camera",

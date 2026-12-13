@@ -145,6 +145,21 @@ public sealed class DirectorAnchorRequest
     // continue to honor the target player's view distance.
     [ProtoMember(12)]
     public bool CompactWindow;
+
+    // Live offscreen (OBS) camera position, kept as its own anchor center so
+    // the server loads chunks and forwards sounds there even while the main
+    // director camera follows someone else. Older servers ignore these fields.
+    [ProtoMember(13)]
+    public bool HasOffscreenAnchor;
+
+    [ProtoMember(14)]
+    public double OffscreenX;
+
+    [ProtoMember(15)]
+    public double OffscreenZ;
+
+    [ProtoMember(16)]
+    public int OffscreenDimension;
 }
 
 [ProtoContract]

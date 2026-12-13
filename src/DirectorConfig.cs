@@ -86,6 +86,10 @@ public sealed class DirectorConfig
 
     public bool OffscreenCaptureVoiceModAudio { get; set; } = true;
 
+    // Off (default): the offscreen camera hears from its own position.
+    // On: it hears what the local player hears (player position and facing).
+    public bool OffscreenAudioAtPlayer { get; set; }
+
     public bool OffscreenMuteOtherObsAudio { get; set; } = true;
 
     /// <summary>Held lanterns, torches and other moving lights in the offscreen (OBS) camera; off = only block light.</summary>
@@ -548,6 +552,7 @@ public sealed class DirectorConfig
         OffscreenVideoBitrateKbps = source.OffscreenVideoBitrateKbps;
         OffscreenCaptureDirectorAudio = source.OffscreenCaptureDirectorAudio;
         OffscreenCaptureVoiceModAudio = source.OffscreenCaptureVoiceModAudio;
+        OffscreenAudioAtPlayer = source.OffscreenAudioAtPlayer;
         OffscreenMuteOtherObsAudio = source.OffscreenMuteOtherObsAudio;
         OffscreenDynamicLights = source.OffscreenDynamicLights;
         OffscreenUseIndependentPlayerRenderer = source.OffscreenUseIndependentPlayerRenderer;

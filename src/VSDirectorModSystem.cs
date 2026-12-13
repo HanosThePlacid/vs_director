@@ -5508,7 +5508,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 evaluator,
                 () => capi?.World?.Player?.Entity?.Pos?.XYZFloat,
                 config.OffscreenCaptureDirectorAudio,
-                config.OffscreenCaptureVoiceModAudio);
+                config.OffscreenCaptureVoiceModAudio,
+                config.OffscreenAudioAtPlayer ? LocalPlayerListenerPose : null);
             if (!session.Start(out string audioError))
             {
                 throw new InvalidOperationException(audioError);
@@ -14800,7 +14801,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 ?? (cameraAnchor is not null ? controller?.ActiveFollowTargetEntityId : null),
             cameraAnchor is not null ? replayAnchor : null,
             replayAnchorRadiusOverride,
-            replayOwnsRemoteChunkWindow);
+            replayOwnsRemoteChunkWindow,
+            // When another camera owns the primary anchor, keep the live
+            // offscreen camera loaded (and hearing forwarded sounds) too.
+            liveOffscreenAnchor is not null
+                && (remoteFollow is not null || remoteOffscreen is not null
+                    || cameraAnchor is not null || replayAnchor is not null)
+                ? liveOffscreenAnchor
+                : null);
         if (plan is not null)
             chunkPreloadClient?.Update(preloadId, plan);
         else
