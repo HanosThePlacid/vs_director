@@ -27,7 +27,21 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private bool backgroundCompared;
     private readonly Dictionary<ReplayChunkKey, BlockKey[]> recordedChangesByChunk;
 
-    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn>? columns) => observation = columns;
+    internal void SetObservationColumns(IReadOnlySet<DirectorReplayPreloadColumn>? columns)
+    {
+        if (ReferenceEquals(columns, observation)) return;
+        observation = columns;
+        if (columns is { Count: > 0 })
+        {
+            double x = 0, z = 0;
+            foreach (var c in columns) { x += c.X; z += c.Z; }
+            observationCenter = (x / columns.Count, z / columns.Count);
+        }
+    }
+
+    // Middle of the observed columns (camera / followed player); far chunks are
+    // restored nearest to it first.
+    private (double X, double Z)? observationCenter;
 
     /// <summary>Chunk height layers that count as near the camera (underground scope); null = all layers.</summary>
     private (int Min, int Max)? observationChunkY;
@@ -62,11 +76,19 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     {
         if (deferredBaseline.Count == 0 || phase != ApplyPhase.None || backgroundRefresh.HasValue) return;
         ReplayChunkKey? next = null;
+        double best = double.MaxValue;
         foreach (var c in deferredBaseline)
         {
             if (InObservation(c)) { next = c; break; }
             // Near only: far chunks wait until the camera comes close.
-            if (SeekMode != DirectorReplaySeekMode.NearOnly) next ??= c;
+            if (SeekMode == DirectorReplaySeekMode.NearOnly) continue;
+            // Nearest column to the camera first, then top down so surfaces show early
+            // (a HashSet walk used to restore far chunks before near ones).
+            double d = observationCenter is (double ox, double oz)
+                ? (c.X - ox) * (c.X - ox) + (c.Z - oz) * (c.Z - oz)
+                : 0;
+            d = d * 1024 - c.Y;
+            if (d < best) { best = d; next = c; }
         }
         if (next is not { } key || (HasPendingChunkRefresh && !InObservation(key))) return;
         deferredBaseline.Remove(key);
