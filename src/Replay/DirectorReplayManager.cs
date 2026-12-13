@@ -861,6 +861,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return true;
     }
 
+    /// <summary>Chunk column of the replay camera, else the followed/recorded player.</summary>
+    private (int X, int Z)? ReplayFocusChunk(DirectorReplayDocument document, double timeSeconds)
+    {
+        if (controller.IsActive && controller.CurrentPose is { } pose && double.IsFinite(pose.X) && double.IsFinite(pose.Z))
+            return ((int)Math.Floor(pose.X / GlobalConstants.ChunkSize), (int)Math.Floor(pose.Z / GlobalConstants.ChunkSize));
+        if (DirectorReplayAnchorSelector.TrySelect(document, timeSeconds, capi.World.Player?.PlayerUID ?? string.Empty,
+                out DirectorReplayAnchorPose anchor))
+            return ((int)Math.Floor(anchor.X / GlobalConstants.ChunkSize), (int)Math.Floor(anchor.Z / GlobalConstants.ChunkSize));
+        return null;
+    }
+
     internal bool UsesGhostTerrainNow()
         => (pendingPlaybackStart?.Document ?? playback?.Document) is { } document
             && IsSingleplayerOtherWorld(document) && UsesGhostTerrain(document);
@@ -2595,6 +2606,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 () => applyingReplayState);
             try
             {
+                worldPlayback.FocusChunk = ReplayFocusChunk(document, 0d);
                 if (PreloadsRemoteTerrain(document))
                     worldPlayback.SetObservationColumns(BuildPlaybackPreloadWindow(document, 0d, preloadPlan).ObservationColumnSet);
                     ApplyWorldScopeSettings(worldPlayback);
@@ -4756,7 +4768,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         var points = new List<(double X, double Z)>(2);
         if (controller.IsActive && controller.CurrentPose is { } pose) points.Add((pose.X, pose.Z));
-        if (playback is { } active && DirectorReplayAnchorSelector.TrySelect(active.Document, active.TimeSeconds,
+        // While the start is pending there is no playback yet: use the starting replay at 0 s.
+        DirectorReplayDocument? document = playback?.Document ?? pendingPlaybackStart?.Document;
+        double time = playback?.TimeSeconds ?? 0d;
+        if (document is not null && DirectorReplayAnchorSelector.TrySelect(document, time,
                 capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor))
             points.Add((anchor.X, anchor.Z));
         return points;
@@ -8240,6 +8255,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // an export renders or the game is paused.
         UpdateGhostTerrain();
         UpdateTerrainHider();
+        if (active.WorldPlayback is { } focused)
+            focused.FocusChunk = ReplayFocusChunk(active.Document, active.TimeSeconds);
         if (active.WorldPlayback is { } world && PreloadsRemoteTerrain(active.Document))
         {
             var plan = BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan);

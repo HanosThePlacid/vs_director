@@ -200,6 +200,42 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private double baselineTime;
     private ApplyPhase phase;
     private int baselineChunkIndex;
+    // Rebuild order: position i of the rebuild writes Chunks[baselinePermutation[i]].
+    // Nearest the camera / followed player first, top down, so terrain appears from
+    // the viewer outward instead of in the order the recording captured it.
+    private int[] baselinePermutation = Array.Empty<int>();
+
+    /// <summary>Chunk column the viewer is at (camera or followed player); set by the manager.</summary>
+    internal (int X, int Z)? FocusChunk { get; set; }
+
+    private void BuildBaselinePermutation()
+    {
+        var chunks = document.WorldSnapshot.Chunks;
+        var order = new int[chunks.Count];
+        for (int i = 0; i < order.Length; i++) order[i] = i;
+        (double fx, double fz) = FocusChunk is (int x, int z) ? (x, z)
+            : observationCenter is (double ox, double oz) ? (ox, oz)
+            : (document.WorldSnapshot.CenterChunkX, document.WorldSnapshot.CenterChunkZ);
+        var keys = new double[order.Length];
+        for (int i = 0; i < order.Length; i++)
+        {
+            var c = chunks[i];
+            double dx = c.ChunkX - fx, dz = c.ChunkZ - fz;
+            // Whole chunk-distance rings first; within a ring, higher chunks first.
+            keys[i] = Math.Floor(Math.Sqrt(dx * dx + dz * dz)) * 4096 - c.ChunkY;
+        }
+        Array.Sort(keys, order);
+        baselinePermutation = order;
+        baselineChunkOrder.Clear();
+        for (int i = 0; i < order.Length; i++)
+        {
+            var c = chunks[order[i]];
+            baselineChunkOrder[new ReplayChunkKey(c.ChunkX, c.ChunkY, c.ChunkZ, c.Dimension)] = i;
+        }
+    }
+
+    private DirectorReplayChunkSnapshot BaselineChunkAt(int position)
+        => document.WorldSnapshot.Chunks[position < baselinePermutation.Length ? baselinePermutation[position] : position];
     private int baselineBlockIndex;
     private int[]? baselineSolid;
     private int[]? baselineFluid;
@@ -629,6 +665,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         phase = ApplyPhase.Baseline;
         synchronizing = true;
         baselineChunkIndex = 0;
+        BuildBaselinePermutation();
         baselineBlockIndex = 0;
         ReleaseBaselineArrays();
         baselineChunkPrepared = false;
@@ -859,7 +896,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             && HasBaselineTime(stopwatch)
             && baselineChunkIndex < document.WorldSnapshot.Chunks.Count)
         {
-            DirectorReplayChunkSnapshot chunk = document.WorldSnapshot.Chunks[baselineChunkIndex];
+            DirectorReplayChunkSnapshot chunk = BaselineChunkAt(baselineChunkIndex);
             var chunkKey = new ReplayChunkKey(chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ, chunk.Dimension);
             // Before the first frame these columns still contain live terrain. Restore them
             // from the recorded baseline and position history as the camera approaches.
