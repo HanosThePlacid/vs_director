@@ -1708,6 +1708,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         DirectorReplayAmbientParticlePatch.TryPatch(harmony, api.Logger);
         ReplayChunkTessellationRevisionPatch.TryPatch(harmony, api.Logger);
         ReplayRemoteChunkPriorityPatch.TryPatch(harmony, api.Logger);
+        ReplayMeshUploadPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayBlockEntityStateCapturePatch.TryPatch(harmony, api.Logger);
         DirectorGreenScreenRenderPatch.TryPatch(harmony, api.Logger);
         DirectorReplayWorldRenderPatch.TryPatch(harmony, api.Logger);
