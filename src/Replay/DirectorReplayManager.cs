@@ -4734,6 +4734,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return columns.Count == 0 ? null : columns;
     }
 
+    /// <summary>Where replay terrain matters right now: the camera and the recorded player being followed.</summary>
+    private IReadOnlyList<(double X, double Z)> GhostFocusPoints()
+    {
+        var points = new List<(double X, double Z)>(2);
+        if (controller.IsActive && controller.CurrentPose is { } pose) points.Add((pose.X, pose.Z));
+        if (playback is { } active && DirectorReplayAnchorSelector.TrySelect(active.Document, active.TimeSeconds,
+                capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor))
+            points.Add((anchor.X, anchor.Z));
+        return points;
+    }
+
     private bool UsesGhostTerrain(DirectorReplayDocument document)
         => config.ReplayShowFarTerrain
             && document.WorldSnapshot.Chunks.Count > 0
@@ -4769,7 +4780,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (!ReferenceEquals(ghostTerrain?.Document, document))
         {
             StopGhostTerrain();
-            ghostTerrain = new DirectorReplayGhostTerrain(capi, game, document, ObserveServerRecordingChunkLoad);
+            ghostTerrain = new DirectorReplayGhostTerrain(capi, game, document, ObserveServerRecordingChunkLoad, GhostFocusPoints);
         }
 
         ghostTerrain.Update(Environment.TickCount64 / 1000d);
