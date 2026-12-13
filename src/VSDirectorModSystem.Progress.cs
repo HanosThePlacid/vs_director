@@ -35,6 +35,10 @@ public sealed partial class VSDirectorModSystem
                 (ReplayLoadingProgress * 100).ToString("0.0", CultureInfo.InvariantCulture));
         if (loadingPhase == "chunks" && replay?.StartupTerrainProgress is { } terrain)
             detail = Lang.Get("vsdirector:replay-preload-received", terrain.Ready, terrain.Total);
+        else if (loadingPhase == "chunks" && replay?.BufferingTerrainProgress is { } buffering)
+            detail = buffering.Total > 0
+                ? Lang.Get("vsdirector:replay-buffering-chunks", buffering.Ready, buffering.Total, buffering.GiveUpSeconds)
+                : Lang.Get("vsdirector:replay-buffering-column");
         return new(IsReplayLoading, false, ReplayLoadingProgress, loadingPhase,
             Lang.Get("vsdirector:replay-progress-loading"), detail, PlaybackLoadError);
     }

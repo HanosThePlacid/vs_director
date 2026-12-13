@@ -87,6 +87,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private const long PlaybackChunkWindowGiveUpMs = 15_000L;
     private readonly HashSet<(int Dimension, int X, int Z)> unreachableChunkWindows = new();
     private readonly Dictionary<(int Dimension, int X, int Z), long> chunkWindowWaitStartedMs = new();
+    // Mid-playback terrain wait, shown in the progress overlay so a long wait does not look frozen.
+    private (int Ready, int Total) bufferingChunkCounts;
+    private long playbackChunkBufferingStartedMs;
     private bool unreachableTerrainNoticeShown;
     // Add a small window when a detached camera moves beyond the planned route.
     private const int PlaybackPreloadWindowRadiusChunks = 1;
@@ -279,7 +282,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     internal bool CanPresentCameraPose(CameraPreset pose)
     {
-        if (playback is not { } active || CanPreloadRemoteTerrain?.Invoke() != true) return true;
+        if (playback is not { } active || !PreloadsRemoteTerrain(active.Document)) return true;
         var column = new DirectorReplayPreloadColumn((int)Math.Floor(pose.X / 32d), (int)Math.Floor(pose.Z / 32d), pose.Dimension);
         if (column.X < 0 || column.Z < 0 || column.X >= game.WorldMap.ChunkMapSizeX || column.Z >= game.WorldMap.ChunkMapSizeZ
             || active.Document.ExcludedPreloadColumns.Contains(column)) return true;
@@ -567,7 +570,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
             DirectorReplayWorldPlayback? world = playback?.WorldPlayback;
             if (playbackChunkBuffering)
             {
-                return 0.55d;
+                var (ready, total) = bufferingChunkCounts;
+                return 0.55d + (total > 0 ? Math.Clamp(ready / (double)total, 0d, 1d) * 0.45d : 0d);
             }
             return world?.IsSynchronizing == true
                 ? 0.55d + Math.Clamp(world.Progress, 0d, 1d) * 0.45d
@@ -2574,7 +2578,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 () => applyingReplayState);
             try
             {
-                if (CanPreloadRemoteTerrain?.Invoke() == true)
+                if (PreloadsRemoteTerrain(document))
                     worldPlayback.SetObservationColumns(BuildPlaybackPreloadWindow(document, 0d, preloadPlan).ObservationColumnSet);
                     ApplyWorldScopeSettings(worldPlayback);
                 worldPlayback.Start();
@@ -4732,9 +4736,26 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private bool UsesGhostTerrain(DirectorReplayDocument document)
         => config.ReplayShowFarTerrain
-            && !capi.IsSinglePlayer
-            && CanPreloadRemoteTerrain?.Invoke() != true
-            && document.WorldSnapshot.Chunks.Count > 0;
+            && document.WorldSnapshot.Chunks.Count > 0
+            && (IsSingleplayerOtherWorld(document)
+                || !capi.IsSinglePlayer && CanPreloadRemoteTerrain?.Invoke() != true);
+
+    /// <summary>
+    /// A replay recorded in another world, watched in singleplayer. Asking the local
+    /// server for that terrain makes it generate this world's land there (slow, and
+    /// not what was recorded), so the recorded terrain is built client-side instead.
+    /// </summary>
+    private bool IsSingleplayerOtherWorld(DirectorReplayDocument? document)
+        => capi.IsSinglePlayer
+            && document is not null
+            && document.WorldId.Length > 0
+            && !string.Equals(document.WorldId, capi.World.SavegameIdentifier, StringComparison.Ordinal);
+
+    /// <summary>Remote chunks come from the server for this replay (VS Director server, not a ghost-terrain replay).</summary>
+    private bool PreloadsRemoteTerrain(DirectorReplayDocument? document)
+        => CanPreloadRemoteTerrain?.Invoke() == true
+            && !(document is not null && config.ReplayShowFarTerrain && document.WorldSnapshot.Chunks.Count > 0
+                && IsSingleplayerOtherWorld(document));
 
     private void UpdateGhostTerrain()
     {
@@ -8191,7 +8212,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // an export renders or the game is paused.
         UpdateGhostTerrain();
         UpdateTerrainHider();
-        if (active.WorldPlayback is { } world && CanPreloadRemoteTerrain?.Invoke() == true)
+        if (active.WorldPlayback is { } world && PreloadsRemoteTerrain(active.Document))
         {
             var plan = BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan);
             world.SetObservationColumns(plan.ObservationColumnSet);
@@ -11829,7 +11850,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             if (!starting.ChunksReady)
             {
                 if (!UsesGhostTerrain(starting.Document)
-                    && ((CanPreloadRemoteTerrain?.Invoke() == true && !UpdatePreloadReadiness(starting))
+                    && ((PreloadsRemoteTerrain(starting.Document) && !UpdatePreloadReadiness(starting))
                     || !IsPlaybackObservationAreaReady(starting.Document, 0d)))
                 {
                     // Poses in a dimension the observer cannot load ask for chunks at
@@ -11969,6 +11990,14 @@ internal sealed partial class DirectorReplayManager : IDisposable
             || controller.CurrentPose is not { } cameraPose
             || IsPoseChunkWindowReady(cameraPose.X, cameraPose.Z, cameraPose.Dimension);
 
+    /// <summary>Mid-playback terrain wait: chunks around the camera, seconds waited, seconds until it plays on without them.</summary>
+    internal (int Ready, int Total, double WaitedSeconds, double GiveUpSeconds)? BufferingTerrainProgress
+        => playbackChunkBuffering
+            ? (bufferingChunkCounts.Ready, bufferingChunkCounts.Total,
+                Math.Max(0, Environment.TickCount64 - playbackChunkBufferingStartedMs) / 1000d,
+                PlaybackChunkWindowGiveUpMs / 1000d)
+            : null;
+
     internal (int Ready, int Total)? StartupTerrainProgress => pendingPlaybackStart is { ChunksReady: false } start
         ? (start.PreloadReadyColumns, start.StartupPlan.ObservationColumns.Count) : null;
 
@@ -12037,13 +12066,21 @@ internal sealed partial class DirectorReplayManager : IDisposable
             chunkWindowWaitStartedMs.Remove(window);
             return ready;
         }
+        bufferingChunkCounts = DirectorChunkWindow.Count(
+            centerChunkX,
+            centerChunkZ,
+            dimension,
+            PlaybackReadyRadiusChunks,
+            game.WorldMap.MapSizeY,
+            chunkSize,
+            (chunkX, chunkY, chunkZ) => game.WorldMap.GetChunk(chunkX, chunkY, chunkZ) is not null);
 
         // Terrain the take did not record and the server will not send (an arena
         // dimension the observer is not in, or land far outside view distance on a
         // server without VS Director) never arrives. Play on without it instead of
         // buffering forever.
         int liveDimension = capi.World.Player?.Entity?.Pos.Dimension ?? 0;
-        bool otherDimension = dimension != liveDimension && CanPreloadRemoteTerrain?.Invoke() != true;
+        bool otherDimension = dimension != liveDimension && !PreloadsRemoteTerrain(playback?.Document);
         long now = Environment.TickCount64;
         if (!chunkWindowWaitStartedMs.TryGetValue(window, out long started))
         {
@@ -12084,6 +12121,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
 
         playbackChunkBuffering = buffering;
+        bufferingChunkCounts = default;
+        playbackChunkBufferingStartedMs = buffering ? Environment.TickCount64 : 0;
         capi.Logger.Debug(
             "VS Director: replay remote chunk buffering {0} at {1:0.###}s.",
             buffering ? "started" : "finished",
