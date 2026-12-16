@@ -95,7 +95,9 @@ internal sealed partial class DirectorSettingsDialog
                 ImGui.PopID();
                 continue;
             }
+            // Gun camera offsets are tuned; their values stay in the config but are no longer listed.
             var fields = SettingsFields.Where(f => f.Page == target && ShowSetting(target, f.Property)
+                && SettingGroup(f.Property) != "guncamera"
                 && (categoryMatch || MatchesSearch(Lang.Get("vsdirector:" + f.Label)) || MatchesSearch(f.Property)
                     || MatchesSearch(Lang.Get("vsdirector:settings-section-" + SettingGroup(f.Property))))).ToArray();
             if (searching && fields.Length == 0) continue;
