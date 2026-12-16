@@ -355,11 +355,11 @@ internal sealed partial class DirectorWorkspaceHud
             InspectorSection(form, "range");
             DirectorConfig config = owner.Config;
             form.Slider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks,
-                1, DirectorConfig.ReplayRangeMaxBlocks, 1,
-                v => owner.SetReplayRange(blocksBelow: (int)Math.Round(v)));
+                DirectorConfig.ReplayRangeStepBlocks, DirectorConfig.ReplayRangeMaxBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                v => owner.SetReplayRange(blocksBelow: (int)Math.Round(v)), ImGuiLabel("replay-range-chunks-help"));
             form.Slider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks,
-                1, DirectorConfig.ReplayRangeMaxBlocks, 1,
-                v => owner.SetReplayRange(blocksAbove: (int)Math.Round(v)));
+                DirectorConfig.ReplayRangeStepBlocks, DirectorConfig.ReplayRangeMaxBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                v => owner.SetReplayRange(blocksAbove: (int)Math.Round(v)), ImGuiLabel("replay-range-chunks-help"));
             form.Slider(ImGuiLabel("replay-range-radius"), Math.Clamp(config.ReplaySnapshotRadiusChunks, 1, 16),
                 1, 16, 1,
                 v => owner.SetReplayRange(radiusChunks: (int)Math.Round(v)));

@@ -1303,8 +1303,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
     /// <summary>Replay range sliders: blocks below, blocks above, radius in chunks.</summary>
     internal void SetReplayRange(int? blocksBelow = null, int? blocksAbove = null, int? radiusChunks = null)
     {
-        if (blocksBelow is int below) config.ReplayRangeBelowBlocks = below;
-        if (blocksAbove is int above) config.ReplayRangeAboveBlocks = above;
+        if (blocksBelow is int below) config.ReplayRangeBelowBlocks = DirectorConfig.SnapReplayRange(below);
+        if (blocksAbove is int above) config.ReplayRangeAboveBlocks = DirectorConfig.SnapReplayRange(above);
         if (radiusChunks is int radius) config.ReplaySnapshotRadiusChunks = Math.Max(1, radius);
         config.Normalize();
         SaveConfig();

@@ -890,11 +890,20 @@ internal sealed class DirectorImGuiForm
     public void NumericText(string label, string value, Action<string> changed, float step = 1)
         => NumberStep(label, double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
             && double.IsFinite(number) ? number : 0, step, v => changed(DirectorNumberFormatting.Format(v)));
-    public void Slider(string label, double value, double min, double max, double step, Action<double> changed)
+    public void Slider(string label, double value, double min, double max, double step, Action<double> changed, string? help = null)
     {
         double number = value;
-        AddField(label, () => { if (DirectorImGuiNumeric.Double("##value", ref number, (float)step, min, max,
-            $"%.{Math.Clamp((int)Math.Round(Math.Max(0, -Math.Log10(Math.Max(step, 0.000001)))), 0, 6)}f")) changed(number); });
+        AddField(label, () =>
+        {
+            if (help is not null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
+            if (DirectorImGuiNumeric.Double("##value", ref number, (float)step, min, max,
+                $"%.{Math.Clamp((int)Math.Round(Math.Max(0, -Math.Log10(Math.Max(step, 0.000001)))), 0, 6)}f")) changed(number);
+            if (help is null) return;
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextDisabled("(?)");
+            if (ImGui.IsItemHovered()) DirectorImGuiTooltip.Show(help);
+        });
     }
     public void Color(string label, string value, Action<string> changed) => Text(label, value, changed);
     public void Time(string label, TimeSpan value, Action<TimeSpan> changed, bool includeSeconds = false) => Text(label, value.ToString(), text => { if (TimeSpan.TryParse(text, out var parsed)) changed(parsed); });

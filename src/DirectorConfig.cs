@@ -205,11 +205,19 @@ public sealed class DirectorConfig
     /// recording and when a replay is opened. Tall worlds such as 2048-block servers would
     /// otherwise store and load every chunk to the sky. Set from the replay panel sliders.
     /// </summary>
-    public int ReplayRangeBelowBlocks { get; set; } = 20;
+    public int ReplayRangeBelowBlocks { get; set; } = 32;
 
-    public int ReplayRangeAboveBlocks { get; set; } = 50;
+    public int ReplayRangeAboveBlocks { get; set; } = 64;
 
-    public const int ReplayRangeMaxBlocks = 500;
+    public const int ReplayRangeMaxBlocks = 512;
+
+    /// <summary>Terrain is kept and restored in whole chunks (32x32x32 boxes), so the range moves in steps of 32 blocks.</summary>
+    public const int ReplayRangeStepBlocks = 32;
+
+    /// <summary>Rounds a range up to whole chunks (32, 64, 96 ...).</summary>
+    public static int SnapReplayRange(int blocks)
+        => Math.Clamp((int)Math.Ceiling(Math.Max(1, blocks) / (double)ReplayRangeStepBlocks) * ReplayRangeStepBlocks,
+            ReplayRangeStepBlocks, ReplayRangeMaxBlocks);
     public string ReplayOutputDirectory { get; set; } = string.Empty;
 
     /// <summary>
@@ -436,15 +444,15 @@ public sealed class DirectorConfig
         ReplayTerrainCapture = Enum.IsDefined(ReplayTerrainCapture)
             ? ReplayTerrainCapture
             : DirectorReplayTerrainCapture.ViewDistance;
-        ReplayRangeBelowBlocks = Math.Clamp(ReplayRangeBelowBlocks, 1, ReplayRangeMaxBlocks);
-        ReplayRangeAboveBlocks = Math.Clamp(ReplayRangeAboveBlocks, 1, ReplayRangeMaxBlocks);
+        ReplayRangeBelowBlocks = SnapReplayRange(ReplayRangeBelowBlocks);
+        ReplayRangeAboveBlocks = SnapReplayRange(ReplayRangeAboveBlocks);
         ReplaySeekMode = Enum.IsDefined(ReplaySeekMode) ? ReplaySeekMode : DirectorReplaySeekMode.Fast;
         ReplaySeekNearRadiusChunks = Math.Clamp(ReplaySeekNearRadiusChunks, 1, 8);
         ReplayPlayerChunkRadius = Math.Clamp(ReplayPlayerChunkRadius, 0, 8);
         if (!ReplayRange5020Migrated)
         {
-            ReplayRangeAboveBlocks = 50;
-            ReplayRangeBelowBlocks = 20;
+            ReplayRangeAboveBlocks = 64;
+            ReplayRangeBelowBlocks = 32;
             ReplayRange5020Migrated = true;
         }
         ReplaySeekCaveRadiusChunks = Math.Clamp(ReplaySeekCaveRadiusChunks, 1, 4);

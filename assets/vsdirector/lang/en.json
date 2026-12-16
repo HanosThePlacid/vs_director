@@ -1195,6 +1195,7 @@
   "replay-pause-toggle": "Pause / Play",
   "replay-play": "Play replay",
   "replay-range-below": "Blocks below",
+  "replay-range-chunks-help": "Terrain is saved and restored in whole chunks: boxes of 32 x 32 x 32 blocks. So the range moves in steps of 32 (32, 64, 96 ...). 32 below = the chunk the player is in plus one chunk under it; 64 above = the player's chunk plus two chunks over it. Smaller ranges load faster.",
   "replay-range-above": "Blocks above",
   "replay-range-radius": "Radius",
   "replay-range-blocks": "{0} blocks",
