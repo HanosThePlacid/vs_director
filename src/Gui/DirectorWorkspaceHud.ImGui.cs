@@ -354,12 +354,12 @@ internal sealed partial class DirectorWorkspaceHud
             ImGuiReplayMods(form, info);
             InspectorSection(form, "range");
             DirectorConfig config = owner.Config;
-            form.Slider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks,
-                DirectorConfig.ReplayRangeStepBlocks, DirectorConfig.ReplayRangeMaxBlocks, DirectorConfig.ReplayRangeStepBlocks,
-                v => owner.SetReplayRange(blocksBelow: (int)Math.Round(v)), ImGuiLabel("replay-range-chunks-help"));
-            form.Slider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks,
-                DirectorConfig.ReplayRangeStepBlocks, DirectorConfig.ReplayRangeMaxBlocks, DirectorConfig.ReplayRangeStepBlocks,
-                v => owner.SetReplayRange(blocksAbove: (int)Math.Round(v)), ImGuiLabel("replay-range-chunks-help"));
+            int rangeSteps = DirectorConfig.ReplayRangeMaxBlocks / DirectorConfig.ReplayRangeStepBlocks;
+            string blocksFormat = ImGuiLabel("replay-range-blocks-value");
+            form.StepSlider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                rangeSteps, blocksFormat, v => owner.SetReplayRange(blocksBelow: v), ImGuiLabel("replay-range-chunks-help"));
+            form.StepSlider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                rangeSteps, blocksFormat, v => owner.SetReplayRange(blocksAbove: v), ImGuiLabel("replay-range-chunks-help"));
             form.Slider(ImGuiLabel("replay-range-radius"), Math.Clamp(config.ReplaySnapshotRadiusChunks, 1, 16),
                 1, 16, 1,
                 v => owner.SetReplayRange(radiusChunks: (int)Math.Round(v)));

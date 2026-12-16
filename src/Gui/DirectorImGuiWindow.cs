@@ -905,6 +905,23 @@ internal sealed class DirectorImGuiForm
             if (ImGui.IsItemHovered()) DirectorImGuiTooltip.Show(help);
         });
     }
+    /// <summary>Drag slider over whole steps (e.g. chunks of 32 blocks); shows the value in units, with an optional (?) tooltip.</summary>
+    public void StepSlider(string label, int value, int step, int maxSteps, string unitFormat, Action<int> changed, string? help = null)
+    {
+        int steps = Math.Clamp((int)Math.Round(value / (double)step), 1, maxSteps);
+        AddField(label, () =>
+        {
+            if (help is not null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
+            else ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderInt("##steps", ref steps, 1, maxSteps, string.Format(unitFormat, steps * step), ImGuiSliderFlags.AlwaysClamp))
+                changed(steps * step);
+            if (help is null) return;
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextDisabled("(?)");
+            if (ImGui.IsItemHovered()) DirectorImGuiTooltip.Show(help);
+        });
+    }
     public void Color(string label, string value, Action<string> changed) => Text(label, value, changed);
     public void Time(string label, TimeSpan value, Action<TimeSpan> changed, bool includeSeconds = false) => Text(label, value.ToString(), text => { if (TimeSpan.TryParse(text, out var parsed)) changed(parsed); });
     public void Check(string label, bool value, Action<bool> changed, bool enabled = true)
