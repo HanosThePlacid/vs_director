@@ -872,16 +872,39 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return true;
     }
 
-    /// <summary>Chunk column of the replay camera, else the followed/recorded player.</summary>
-    private (int X, int Z)? ReplayFocusChunk(DirectorReplayDocument document, double timeSeconds)
+    /// <summary>Seconds ahead used to find where the recording player is heading.</summary>
+    private const double TerrainLookAheadSeconds = 5d;
+
+    /// <summary>
+    /// Terrain load focus: the recording player's chunk column, and the column they will be
+    /// in a few seconds later (direction of travel). Terrain loads ring by ring from the
+    /// player outward, with the way ahead counted as nearer. Falls back to the camera when
+    /// the replay has no player position.
+    /// </summary>
+    internal DirectorReplayTerrainFocus? ReplayTerrainFocus(DirectorReplayDocument document, double timeSeconds)
     {
+        string uid = capi.World.Player?.PlayerUID ?? string.Empty;
+        double now = Math.Clamp(timeSeconds, 0d, document.DurationSeconds);
+        if (DirectorReplayAnchorSelector.TrySelect(document, now, uid, out DirectorReplayAnchorPose anchor) && anchor.Y > 0d)
+        {
+            double ahead = Math.Min(document.DurationSeconds, now + TerrainLookAheadSeconds);
+            DirectorReplayAnchorPose next = anchor;
+            if (ahead > now && DirectorReplayAnchorSelector.TrySelect(document, ahead, uid, out DirectorReplayAnchorPose future)
+                && future.Dimension == anchor.Dimension)
+                next = future;
+            return new DirectorReplayTerrainFocus(anchor.X / GlobalConstants.ChunkSize, anchor.Z / GlobalConstants.ChunkSize,
+                next.X / GlobalConstants.ChunkSize, next.Z / GlobalConstants.ChunkSize);
+        }
         if (controller.IsActive && controller.CurrentPose is { } pose && double.IsFinite(pose.X) && double.IsFinite(pose.Z))
-            return ((int)Math.Floor(pose.X / GlobalConstants.ChunkSize), (int)Math.Floor(pose.Z / GlobalConstants.ChunkSize));
-        if (DirectorReplayAnchorSelector.TrySelect(document, timeSeconds, capi.World.Player?.PlayerUID ?? string.Empty,
-                out DirectorReplayAnchorPose anchor))
-            return ((int)Math.Floor(anchor.X / GlobalConstants.ChunkSize), (int)Math.Floor(anchor.Z / GlobalConstants.ChunkSize));
+        {
+            double x = pose.X / GlobalConstants.ChunkSize, z = pose.Z / GlobalConstants.ChunkSize;
+            return new DirectorReplayTerrainFocus(x, z, x, z);
+        }
         return null;
     }
+
+    /// <summary>Current terrain focus of the running replay (read by the mesh upload hook every frame).</summary>
+    internal DirectorReplayTerrainFocus? CurrentTerrainFocus { get; private set; }
 
     internal bool UsesGhostTerrainNow()
         => (pendingPlaybackStart?.Document ?? playback?.Document) is { } document
@@ -2623,7 +2646,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 () => applyingReplayState);
             try
             {
-                worldPlayback.FocusChunk = ReplayFocusChunk(document, 0d);
+                worldPlayback.Focus = CurrentTerrainFocus = ReplayTerrainFocus(document, 0d);
                 if (PreloadsRemoteTerrain(document))
                     worldPlayback.SetObservationColumns(BuildPlaybackPreloadWindow(document, 0d, preloadPlan).ObservationColumnSet);
                     ApplyWorldScopeSettings(worldPlayback);
@@ -4780,17 +4803,22 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return columns.Count == 0 ? null : columns;
     }
 
-    /// <summary>Where replay terrain matters right now: the camera and the recorded player being followed.</summary>
+    /// <summary>
+    /// Where replay terrain matters right now, in block coordinates: [0] the recording
+    /// player, [1] where they are heading, then the camera.
+    /// </summary>
     private IReadOnlyList<(double X, double Z)> GhostFocusPoints()
     {
-        var points = new List<(double X, double Z)>(2);
-        if (controller.IsActive && controller.CurrentPose is { } pose) points.Add((pose.X, pose.Z));
+        var points = new List<(double X, double Z)>(3);
         // While the start is pending there is no playback yet: use the starting replay at 0 s.
         DirectorReplayDocument? document = playback?.Document ?? pendingPlaybackStart?.Document;
         double time = playback?.TimeSeconds ?? 0d;
-        if (document is not null && DirectorReplayAnchorSelector.TrySelect(document, time,
-                capi.World.Player?.PlayerUID ?? string.Empty, out DirectorReplayAnchorPose anchor))
-            points.Add((anchor.X, anchor.Z));
+        if (document is not null && ReplayTerrainFocus(document, time) is { } focus)
+        {
+            points.Add((focus.X * GlobalConstants.ChunkSize, focus.Z * GlobalConstants.ChunkSize));
+            points.Add((focus.AheadX * GlobalConstants.ChunkSize, focus.AheadZ * GlobalConstants.ChunkSize));
+        }
+        if (controller.IsActive && controller.CurrentPose is { } pose) points.Add((pose.X, pose.Z));
         return points;
     }
 
@@ -8272,8 +8300,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // an export renders or the game is paused.
         UpdateGhostTerrain();
         UpdateTerrainHider();
+        CurrentTerrainFocus = ReplayTerrainFocus(active.Document, active.TimeSeconds);
         if (active.WorldPlayback is { } focused)
-            focused.FocusChunk = ReplayFocusChunk(active.Document, active.TimeSeconds);
+            focused.Focus = CurrentTerrainFocus;
         if (active.WorldPlayback is { } world && PreloadsRemoteTerrain(active.Document))
         {
             var plan = BuildPlaybackPreloadWindow(active.Document, active.TimeSeconds, active.PreloadPlan);

@@ -1,6 +1,7 @@
 using System.Reflection;
 using HarmonyLib;
 using Vintagestory.API.Common;
+using VSDirector.Data;
 using VSDirector.Runtime;
 
 namespace VSDirector.Replay;
@@ -34,13 +35,11 @@ internal static class ReplayMeshUploadPriorityPatch
 
     private static bool Prefix(ref int ___priority, int ___positionX, int ___positionYAndDimension, int ___positionZ)
     {
-        if (DirectorReplayRuntime.Manager is not { IsWorldPlaybackActive: true }
-            || DirectorCameraRuntime.Controller is not { IsActive: true, CurrentPose: { } pose })
+        if (DirectorReplayRuntime.Manager is not { IsWorldPlaybackActive: true, CurrentTerrainFocus: { } focus })
             return true;
-        // Chunk center, horizontal distance; higher chunks slightly first (surface).
-        double dx = ___positionX + 16 - pose.X, dz = ___positionZ + 16 - pose.Z;
-        double distance = Math.Sqrt(dx * dx + dz * dz);
-        ___priority = (int)Math.Min(int.MaxValue / 2, distance * 100) - (___positionYAndDimension % 32768) / 32;
+        // Ring by ring from the recording player (way ahead counts nearer); higher chunks slightly first (surface).
+        double rings = Math.Floor(focus.RingDistance((___positionX + 16) / 32d, (___positionZ + 16) / 32d));
+        ___priority = (int)Math.Min(int.MaxValue / 2, rings * 3200) - (___positionYAndDimension % 32768) / 32;
         return false;
     }
 }

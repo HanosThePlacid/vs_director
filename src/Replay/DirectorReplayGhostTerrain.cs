@@ -192,7 +192,9 @@ internal sealed class DirectorReplayGhostTerrain
     {
         if (focus?.Invoke() is not { Count: > 0 } points) return;
         (double px, double pz) = points[0];
+        (double ax, double az) = points.Count > 1 ? points[1] : points[0];
         if (!double.IsFinite(px) || !double.IsFinite(pz)) return;
+        if (!double.IsFinite(ax) || !double.IsFinite(az)) (ax, az) = (px, pz);
         int cx = (int)Math.Floor(px / GlobalConstants.ChunkSize), cz = (int)Math.Floor(pz / GlobalConstants.ChunkSize);
         double now = Environment.TickCount64 / 1000d;
         if (sortedFocus == (cx, cz) && now < nextResort) return;
@@ -200,11 +202,12 @@ internal sealed class DirectorReplayGhostTerrain
         nextResort = now + 2;
         int remaining = pending.Count - nextPending;
         if (remaining <= 1) return;
+        var ring = new DirectorReplayTerrainFocus(px / GlobalConstants.ChunkSize, pz / GlobalConstants.ChunkSize,
+            ax / GlobalConstants.ChunkSize, az / GlobalConstants.ChunkSize);
         pending.Sort(nextPending, remaining, Comparer<(int X, int Y, int Z)>.Create((a, b) =>
         {
-            long da = (long)(a.X - cx) * (a.X - cx) + (long)(a.Z - cz) * (a.Z - cz);
-            long db = (long)(b.X - cx) * (b.X - cx) + (long)(b.Z - cz) * (b.Z - cz);
-            int c = da.CompareTo(db);
+            // Ring by ring from the recording player (way ahead counts nearer), top down within a ring.
+            int c = Math.Floor(ring.RingDistance(a.X + 0.5d, a.Z + 0.5d)).CompareTo(Math.Floor(ring.RingDistance(b.X + 0.5d, b.Z + 0.5d)));
             return c != 0 ? c : b.Y.CompareTo(a.Y);
         }));
     }

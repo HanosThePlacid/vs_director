@@ -205,24 +205,25 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     // the viewer outward instead of in the order the recording captured it.
     private int[] baselinePermutation = Array.Empty<int>();
 
-    /// <summary>Chunk column the viewer is at (camera or followed player); set by the manager.</summary>
-    internal (int X, int Z)? FocusChunk { get; set; }
+    /// <summary>Recording player and where they are heading, in chunks; set by the manager.</summary>
+    internal DirectorReplayTerrainFocus? Focus { get; set; }
 
     private void BuildBaselinePermutation()
     {
         var chunks = document.WorldSnapshot.Chunks;
         var order = new int[chunks.Count];
         for (int i = 0; i < order.Length; i++) order[i] = i;
-        (double fx, double fz) = FocusChunk is (int x, int z) ? (x, z)
-            : observationCenter is (double ox, double oz) ? (ox, oz)
-            : (document.WorldSnapshot.CenterChunkX, document.WorldSnapshot.CenterChunkZ);
+        DirectorReplayTerrainFocus focus = Focus
+            ?? (observationCenter is (double ox, double oz) ? new DirectorReplayTerrainFocus(ox, oz, ox, oz)
+            : new DirectorReplayTerrainFocus(document.WorldSnapshot.CenterChunkX, document.WorldSnapshot.CenterChunkZ,
+                document.WorldSnapshot.CenterChunkX, document.WorldSnapshot.CenterChunkZ));
         var keys = new double[order.Length];
         for (int i = 0; i < order.Length; i++)
         {
             var c = chunks[i];
-            double dx = c.ChunkX - fx, dz = c.ChunkZ - fz;
-            // Whole chunk-distance rings first; within a ring, higher chunks first.
-            keys[i] = Math.Floor(Math.Sqrt(dx * dx + dz * dz)) * 4096 - c.ChunkY;
+            // Whole chunk-distance rings from the player first (the way ahead counts as nearer);
+            // within a ring, higher chunks first so the surface shows early.
+            keys[i] = Math.Floor(focus.RingDistance(c.ChunkX + 0.5d, c.ChunkZ + 0.5d)) * 4096 - c.ChunkY;
         }
         Array.Sort(keys, order);
         baselinePermutation = order;
