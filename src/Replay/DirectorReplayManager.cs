@@ -224,6 +224,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private DirectorReplayPreloadPlan? lastRoute, lastStreamingPlan;
     private List<DirectorReplayPreloadColumn>? lastObservationCenters;
     private int lastObservationRadius = -1;
+    private List<DirectorReplayPreloadColumn> lastPlayerCenters = new();
+    private int lastPlayerRadius = -1;
 
     // Dynamic world scope: underground the rebuilt area shrinks to a few chunks and the
     // camera's own height layers. Switches only after the state held for a second.
@@ -1015,10 +1017,30 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
         }
 
+        // Every recorded player keeps a fixed radius of chunks around them, whatever the near radius is.
+        int playerRadius = config.ReplayPlayerChunkRadius;
+        List<DirectorReplayPreloadColumn> playerCenters = new();
+        if (playerRadius > 0)
+        {
+            double at = Math.Clamp(timeSeconds, 0d, document.DurationSeconds);
+            foreach (DirectorReplayActorTrack actor in document.Actors)
+            {
+                if (actor is null || string.IsNullOrWhiteSpace(actor.PlayerUid) || actor.Samples is not { Count: > 0 }
+                    || !DirectorReplayMath.IsActorVisible(actor, at)
+                    || !DirectorReplayMath.TrySample(actor, at, out DirectorReplayActorSample sample)
+                    || !double.IsFinite(sample.X) || !double.IsFinite(sample.Z) || sample.Dimension < 0) continue;
+                var column = new DirectorReplayPreloadColumn((int)Math.Floor(sample.X / 32d), (int)Math.Floor(sample.Z / 32d), sample.Dimension);
+                if (!playerCenters.Contains(column)) playerCenters.Add(column);
+            }
+        }
+
         int radius = UpdateWorldScope(document, timeSeconds);
         if (ReferenceEquals(lastRoute, fallbackPlan) && lastObservationCenters!.SequenceEqual(centers)
-            && radius == lastObservationRadius)
+            && radius == lastObservationRadius && lastPlayerCenters.SequenceEqual(playerCenters)
+            && playerRadius == lastPlayerRadius)
             return lastStreamingPlan!;
+        lastPlayerCenters = playerCenters;
+        lastPlayerRadius = playerRadius;
         lastObservationRadius = radius;
         List<DirectorReplayPreloadColumn> window = new();
         HashSet<DirectorReplayPreloadColumn> unique = new();
@@ -1043,6 +1065,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
                         window.Add(column);
                     }
                 }
+            }
+        }
+        int playerRadiusSquared = playerRadius * playerRadius;
+        foreach (DirectorReplayPreloadColumn center in playerCenters)
+        {
+            for (int offsetX = -playerRadius; offsetX <= playerRadius; offsetX++)
+            for (int offsetZ = -playerRadius; offsetZ <= playerRadius; offsetZ++)
+            {
+                if (offsetX * offsetX + offsetZ * offsetZ > playerRadiusSquared) continue;
+                DirectorReplayPreloadColumn column = new(center.X + offsetX, center.Z + offsetZ, center.Dimension);
+                if (unique.Add(column)) window.Add(column);
             }
         }
 

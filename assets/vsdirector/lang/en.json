@@ -753,6 +753,7 @@
   "settings-hide-unrecorded": "Hide terrain the replay did not record",
   "replay-hide-unrecorded": "Hide unrecorded terrain",
   "settings-start-camera-at-player": "Start replays at the recording player (with no timeline camera, the free camera starts behind the recorded player instead of where you stand)",
+  "settings-player-chunk-radius": "Chunks around every player (radius, always restored around each recorded player, on top of the near radius; 0 = off)",
   "settings-fold-dimensions": "Show other dimensions here (PvP arenas and other dimensions the replay visited appear in the dimension you are in)",
   "replay-folded-dimensions": "VS Director: this replay also visited dimension {0}; its terrain and players are shown here.",
   "settings-show-far-terrain": "Show recorded terrain far from you (servers without VS Director; client-only, nothing sent to the server)",
