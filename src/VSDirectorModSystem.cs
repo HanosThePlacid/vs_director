@@ -190,6 +190,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private Guid? actionWorkflowReplayRecordingId;
     private Guid? actionWorkflowVideoRecordingId;
     private DirectorReplayCameraState replayCameraState = DirectorReplayCameraState.Inactive;
+    // Set when a replay starts; the first replay frame with no timeline camera moves the free camera to the recording player.
+    private bool replayStartCameraPending;
     private DirectorReplayCameraAuthority replayViewportCameraAuthority =
         DirectorReplayCameraAuthority.Timeline;
     private string replayAttachedActorKey = string.Empty;
@@ -965,6 +967,45 @@ public sealed partial class VSDirectorModSystem : ModSystem
         message = Lang.Get("vsdirector:replay-move-to-player-done",
             source.DisplayName.Length > 0 ? source.DisplayName : source.ActorKey);
         Show(message);
+        return true;
+    }
+
+    /// <summary>
+    /// Replay start with no timeline camera: the view would stay where the viewer stands,
+    /// often thousands of blocks from the recording. Start the free camera behind and
+    /// above the recording player instead, looking at them.
+    /// </summary>
+    private bool TryPlaceReplayStartCamera(double replayTime)
+    {
+        if (controller is null || replay is null || !HasPermission(DirectorPermission.FreeCamera)
+            || !replay.TryGetReplayAnchor(replayTime, out DirectorReplayAnchorPose anchor)
+            || anchor.Y <= 0d // recording-center fallback has no height: leave the camera alone
+            || !controller.TryStartFreeCamera(out _)
+            || !controller.TryCaptureCurrentView("Replay start camera", out CameraPreset pose))
+        {
+            return false;
+        }
+
+        const double headHeight = 1.6d;
+        double headY = anchor.Y + headHeight;
+        pose.X = anchor.X;
+        pose.Y = headY + 1.5d;
+        pose.Z = anchor.Z + 4d;
+        pose.Dimension = anchor.Dimension;
+        double dy = headY - pose.Y;
+        pose.Yaw = 0f; // facing -Z, toward the player
+        pose.Pitch = (float)(Math.Atan2(dy, 4d) * 180d / Math.PI);
+        pose.Roll = 0f;
+        pose.Name = "Replay start camera";
+        pose.Id = Guid.Empty;
+        if (!controller.TrySetReplayPose(pose, out _))
+        {
+            return false;
+        }
+
+        replayViewportCameraAuthority = DirectorReplayCameraAuthority.ManualFree;
+        replayCameraState = DirectorReplayCameraState.Free;
+        anchorClient?.Update(controller.CurrentPose, active: true);
         return true;
     }
 
@@ -11049,6 +11090,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         StopReplayActorPathFollow(deactivate: true);
         replayCameraState = DirectorReplayCameraState.Inactive;
         replayViewportCameraAuthority = DirectorReplayCameraAuthority.Timeline;
+        replayStartCameraPending = true;
 
         int missingActors = 0;
         string error = "replay-unavailable";
@@ -15259,6 +15301,18 @@ public sealed partial class VSDirectorModSystem : ModSystem
             && HasPermission(DirectorPermission.FreeCamera) && controller.TryStartFreeCamera(out _))
         {
             replayCameraState = DirectorReplayCameraState.Free;
+        }
+        else if (replayStartCameraPending && !editingFree && appliedCameraTypes.Count == 0
+            && replayCameraState.Mode == DirectorReplayCameraMode.None
+            && config.ReplayStartCameraAtPlayer)
+        {
+            // Keep trying until the replay is really playing and the player has a position.
+            if (TryPlaceReplayStartCamera(replayTime)) replayStartCameraPending = false;
+        }
+        else if (replayStartCameraPending && (editingFree || appliedCameraTypes.Count > 0
+            || replayCameraState.Mode != DirectorReplayCameraMode.None || !config.ReplayStartCameraAtPlayer))
+        {
+            replayStartCameraPending = false; // the timeline or the user already chose a camera
         }
         if (editingFree)
         {

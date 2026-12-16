@@ -280,6 +280,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
     }
     private DirectorReplayPreloadColumn? pendingCameraColumn;
 
+    /// <summary>Position of the recording player (or the recording center) at a replay time.</summary>
+    internal bool TryGetReplayAnchor(double timeSeconds, out DirectorReplayAnchorPose pose)
+    {
+        pose = default;
+        return playback is { } active && DirectorReplayAnchorSelector.TrySelect(
+            active.Document,
+            Math.Clamp(timeSeconds, 0d, active.Document.DurationSeconds),
+            capi.World.Player?.PlayerUID ?? string.Empty,
+            out pose);
+    }
+
     internal bool CanPresentCameraPose(CameraPreset pose)
     {
         if (playback is not { } active || !PreloadsRemoteTerrain(active.Document)) return true;
@@ -927,8 +938,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
     private DirectorReplayPreloadPlan BuildPlaybackPreloadWindow(
         DirectorReplayDocument document,
         double timeSeconds,
-        DirectorReplayPreloadPlan fallbackPlan)
+        DirectorReplayPreloadPlan fallbackPlan,
+        bool startup = false)
     {
+        // At startup the camera is wherever the viewer stands, often far from the
+        // recording. When it is going to be moved to the recording player, its
+        // columns would only make the start wait for terrain nobody looks at.
+        bool skipCamera = startup && config.ReplayStartCameraAtPlayer;
         List<DirectorReplayPreloadColumn> centers = new();
         void AddCenter(double x, double z, int dimension)
         {
@@ -947,8 +963,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
         }
 
-        if (pendingCameraColumn is { } destination) centers.Add(destination);
-        if (controller.IsActive && controller.CurrentPose is { } cameraPose)
+        if (!skipCamera && pendingCameraColumn is { } destination) centers.Add(destination);
+        if (!skipCamera && controller.IsActive && controller.CurrentPose is { } cameraPose)
         {
             AddCenter(cameraPose.X, cameraPose.Z, cameraPose.Dimension);
         }
@@ -1173,7 +1189,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
             pendingPlaybackStart.StartupPlan = BuildPlaybackPreloadWindow(
                 pendingPlaybackStart.Document,
                 timeSeconds: 0d,
-                plan);
+                plan,
+                startup: true);
             pendingPlaybackStart.ChunksReady = false;
             pendingPlaybackStart.PreloadReadyColumns = 0;
             pendingPlaybackStart.LastPreloadCheckMs = 0;
@@ -11799,7 +11816,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 preferLiveActors: !config.ReplayUseDedicatedRenderer
                     && document.Actors.Count > IndependentActorLimitForDenseReplay)
             {
-                StartupPlan = BuildPlaybackPreloadWindow(document, 0d, preloadPlan)
+                StartupPlan = BuildPlaybackPreloadWindow(document, 0d, preloadPlan, startup: true)
             };
             pendingPlaybackStart = starting;
         }
