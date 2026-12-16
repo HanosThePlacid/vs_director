@@ -278,6 +278,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         // Exports never show half-restored far terrain: they always rebuild everything.
         world.SeekMode = IsExporting ? DirectorReplaySeekMode.Full : config.ReplaySeekMode;
+        world.SkipBuriedBoxes = !IsExporting && config.ReplaySurfaceChunksOnly;
         world.SetObservationChunkY(IsExporting ? null : scopeChunkY);
     }
     private DirectorReplayPreloadColumn? pendingCameraColumn;

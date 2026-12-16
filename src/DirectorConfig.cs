@@ -185,6 +185,9 @@ public sealed class DirectorConfig
     /// <summary>Chunks (radius) always kept restored around every recorded player, on top of the near radius.</summary>
     public int ReplayPlayerChunkRadius { get; set; } = 4;
 
+    /// <summary>Restore only chunks with air open to the sky (surface, open caves) or recorded changes; buried rock waits until the camera goes underground.</summary>
+    public bool ReplaySurfaceChunksOnly { get; set; } = true;
+
     /// <summary>One-time switch of existing configs to the 50 above / 20 below replay range (1.5.8).</summary>
     public bool ReplayRange5020Migrated { get; set; }
 
@@ -611,6 +614,7 @@ public sealed class DirectorConfig
         ReplaySeekMode = source.ReplaySeekMode;
         ReplaySeekNearRadiusChunks = source.ReplaySeekNearRadiusChunks;
         ReplayPlayerChunkRadius = source.ReplayPlayerChunkRadius;
+        ReplaySurfaceChunksOnly = source.ReplaySurfaceChunksOnly;
         ReplayRange5020Migrated = source.ReplayRange5020Migrated;
         ReplaySeekCaveRadiusChunks = source.ReplaySeekCaveRadiusChunks;
         ReplaySeekDynamicScope = source.ReplaySeekDynamicScope;

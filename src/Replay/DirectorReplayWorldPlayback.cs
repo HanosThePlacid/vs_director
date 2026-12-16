@@ -45,7 +45,32 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
     /// <summary>Chunk height layers that count as near the camera (underground scope); null = all layers.</summary>
     private (int Min, int Max)? observationChunkY;
-    internal void SetObservationChunkY((int Min, int Max)? range) => observationChunkY = range;
+    internal void SetObservationChunkY((int Min, int Max)? range)
+    {
+        observationChunkY = range;
+        // Underground: buried boxes the camera is now near are restored after all.
+        if (range is null || skippedBuried.Count == 0) return;
+        foreach (var key in skippedBuried.Where(InObservation).ToList())
+        {
+            skippedBuried.Remove(key);
+            deferredBaseline.Add(key);
+        }
+    }
+
+    // Boxes with air open to the sky (computed once in the background). Until it is ready
+    // nothing counts as buried, so restores behave as before.
+    private volatile HashSet<(int X, int Y, int Z, int Dimension)>? skyOpenBoxes;
+    private readonly CancellationTokenSource skyOpenCancel = new();
+    // Buried boxes not restored: only rebuilt when the camera goes underground near them.
+    private readonly HashSet<ReplayChunkKey> skippedBuried = new();
+
+    /// <summary>Restore only boxes open to the sky (plus any with recorded changes); buried rock waits for an underground camera.</summary>
+    internal bool SkipBuriedBoxes { get; set; } = true;
+
+    private bool IsBuried(ReplayChunkKey key)
+        => SkipBuriedBoxes && observationChunkY is null && skyOpenBoxes is { } open
+            && !open.Contains((key.X, key.Y, key.Z, key.Dimension))
+            && !recordedChangesByChunk.ContainsKey(key) && !entitiesByChunk.ContainsKey(key);
 
     /// <summary>How jumps on the timeline are caught up (set from the config by the manager).</summary>
     internal DirectorReplaySeekMode SeekMode { get; set; } = DirectorReplaySeekMode.Fast;
@@ -371,6 +396,20 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         if (!document.HasHistoricalBaselines) RepairLegacyPlacements();
         recordedChangesByChunk = blockEventsByPosition.Keys.Where(k => k.Dimension == document.WorldSnapshot.Dimension)
             .GroupBy(k => new ReplayChunkKey(k.X >> 5, k.Y >> 5, k.Z >> 5, k.Dimension)).ToDictionary(g => g.Key, g => g.ToArray());
+        var skyChunks = document.WorldSnapshot.Chunks.ToArray();
+        var skyCancel = skyOpenCancel.Token;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var open = DirectorReplaySkyOpenBoxes.Compute(skyChunks, skyCancel);
+                skyOpenBoxes = open;
+                capi.Logger.Debug("VS Director: sky-open boxes {0} of {1} recorded chunks ({2} ms).", open.Count, skyChunks.Length, watch.ElapsedMilliseconds);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception) { capi.Logger.Warning("VS Director: sky-open box scan failed: {0}", exception.Message); }
+        }, skyCancel);
     }
 
     private void RepairLegacyPlacements()
@@ -658,6 +697,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         incrementalActive = false;
         holdNearChunks = true;
         deferredBaseline.Clear();
+        skippedBuried.Clear();
         firstBaseline = false;
         backgroundRefresh = null;
         historyRefreshQueue.Clear(); historyRefreshSet.Clear(); historyRefreshChunk = null; historySolid = historyFluid = null;
@@ -903,6 +943,14 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             // from the recorded baseline and position history as the camera approaches.
             // Every rebuild (not only the first) restores far chunks in the background
             // after playback resumes, unless the user asked for full rebuilds.
+            if (!baselineChunkPrepared && IsBuried(chunkKey)
+                && (chunk.CapturedAtSeconds == 0 || (document.HasHistoricalBaselines && chunk.CapturedAtSeconds <= baselineTime)))
+            {
+                skippedBuried.Add(chunkKey);
+                baselineProcessedBlocks += ChunkBlockCount;
+                CompleteBaselineChunk();
+                continue;
+            }
             if ((firstBaseline || SeekMode != DirectorReplaySeekMode.Full) && observation is not null && !InObservation(chunkKey)
                 && !baselineChunkPrepared
                 && (chunk.CapturedAtSeconds == 0 || (document.HasHistoricalBaselines && chunk.CapturedAtSeconds <= baselineTime)))
@@ -2367,6 +2415,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
     public void Dispose()
     {
+        skyOpenCancel.Cancel();
         indexedSeek?.Dispose(); indexedSeek = null; nextIndexedChange = null;
         ResetHistoricalChunk();
         historicalChunks = [];
