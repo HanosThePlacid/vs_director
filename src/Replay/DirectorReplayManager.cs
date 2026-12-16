@@ -6551,8 +6551,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
             .Where(IsRecordingCaptureEntityEligible)
             .OrderByDescending(entity => actionWorkflowRecordingGhosts.ContainsKey(entity))
             .ThenByDescending(entity => entity is EntityPlayer)
-            .ThenByDescending(IsReusableTransientCaptureEntity)
-            .ThenByDescending(entity => entity.IsCreature)
+            // Vehicles, boats, carts and other non-creature entities (e.g. Ricochet trucks
+            // and tanks) before creatures; dropped items and falling blocks last. They used
+            // to rank above everything else and pushed vehicles past the actor limit.
+            .ThenBy(entity => IsReusableTransientCaptureEntity(entity) ? 2 : entity.IsCreature ? 1 : 0)
+            .ThenBy(CaptureDistanceSquared)
             .ThenBy(entity => entity.EntityId)
             .ToArray();
         return applyCapacity ? ApplyCaptureCapacity(loaded) : loaded;
@@ -6620,6 +6623,15 @@ internal sealed partial class DirectorReplayManager : IDisposable
             return false;
         }
         return actionWorkflowRecordingGhosts.ContainsKey(entity) || IsCaptureEntityEligible(entity);
+    }
+
+    /// <summary>Squared distance to the recording player, so the nearest entities win when the actor limit is hit.</summary>
+    private double CaptureDistanceSquared(Entity entity)
+    {
+        EntityPos? self = capi.World.Player?.Entity?.Pos;
+        if (self is null || entity.Pos is null || entity.Pos.Dimension != self.Dimension) return double.MaxValue;
+        double dx = entity.Pos.X - self.X, dy = entity.Pos.Y - self.Y, dz = entity.Pos.Z - self.Z;
+        return dx * dx + dy * dy + dz * dz;
     }
 
     private static bool IsReusableTransientCaptureEntity(Entity entity)
