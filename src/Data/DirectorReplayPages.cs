@@ -404,7 +404,7 @@ public sealed class DirectorReplayPages
         {
             SchemaVersion = document.SchemaVersion, Id = document.Id, Name = document.Name, WorldId = document.WorldId,
             World = document.World, Ids = document.Ids,
-            RecordedGameVersion = document.RecordedGameVersion,
+            RecordedGameVersion = document.RecordedGameVersion, RecorderPlayerUid = document.RecorderPlayerUid,
             // Pages written here use the current sample codec, whatever the source file had.
             NativePayloadVersion = primary ? DirectorReplayDocument.CurrentNativePayloadVersion : document.NativePayloadVersion,
             CreatedUtc = document.CreatedUtc, SampleRate = document.SampleRate, DurationSeconds = document.DurationSeconds,

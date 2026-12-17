@@ -8,7 +8,7 @@ public static class DirectorReplayCaptureArea
 
     public static IReadOnlyList<(int X, int Y, int Z)> MissingChunks(DirectorReplayWorldSnapshot snapshot,
         IEnumerable<(double X, double Y, double Z, int Dimension)> centers, int radius,
-        int blocksBelow = 0, int blocksAbove = 0)
+        int blocksBelow = -1, int blocksAbove = -1)
     {
         radius = Math.Clamp(radius, 0, MaxRadiusChunks);
         var known = snapshot.Chunks.Where(c => c.Dimension == snapshot.Dimension)

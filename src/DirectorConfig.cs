@@ -86,6 +86,10 @@ public sealed class DirectorConfig
 
     public bool OffscreenCaptureVoiceModAudio { get; set; } = true;
 
+    // Off (default): the offscreen camera hears from its own position.
+    // On: it hears what the local player hears (player position and facing).
+    public bool OffscreenAudioAtPlayer { get; set; }
+
     public bool OffscreenMuteOtherObsAudio { get; set; } = true;
 
     /// <summary>Held lanterns, torches and other moving lights in the offscreen (OBS) camera; off = only block light.</summary>
@@ -121,6 +125,12 @@ public sealed class DirectorConfig
 
     public bool AutoRecordReplay { get; set; }
 
+    /// <summary>
+    /// Split long replay recordings: every this many minutes the replay is saved and a
+    /// new one starts right away (manual and automatic recordings). 0 = never split.
+    /// </summary>
+    public int ReplaySegmentMinutes { get; set; }
+
     public Data.DirectorReplayCompressionProfile ReplayCompression { get; set; }
         = Data.DirectorReplayCompressionProfile.Balanced;
 
@@ -130,7 +140,7 @@ public sealed class DirectorConfig
 
     public double ReplaySampleRate { get; set; } = 30d;
 
-    public int ReplayMaxActors { get; set; } = 256;
+    public int ReplayMaxActors { get; set; } = 512;
 
     public bool ReplayIncludeNonCreatures { get; set; } = true;
 
@@ -160,11 +170,44 @@ public sealed class DirectorConfig
     /// </summary>
     public bool ReplayShowFarTerrain { get; set; } = true;
 
+    /// <summary>Show terrain and actors recorded in other dimensions (PvP arenas, minidimensions) in the dimension you are in.</summary>
+    public bool ReplayFoldDimensions { get; set; } = true;
+
+    /// <summary>When a replay starts with no timeline camera, put the free camera behind the recording player instead of where you stand.</summary>
+    public bool ReplayStartCameraAtPlayer { get; set; } = true;
+
     /// <summary>How the replay world catches up after a jump on the timeline.</summary>
     public DirectorReplaySeekMode ReplaySeekMode { get; set; } = DirectorReplaySeekMode.Fast;
 
     /// <summary>Chunks around the camera and recorded player rebuilt before playback resumes (surface).</summary>
     public int ReplaySeekNearRadiusChunks { get; set; } = 2;
+
+    /// <summary>Playback only: seeks skip full world rebuilds and restore far chunks in the background. Exports always rebuild fully.</summary>
+    public bool ReplayFastSeek { get; set; } = true;
+
+    /// <summary>Playback only: restore farmland blocks without their moisture/nutrient data. Exports restore it.</summary>
+    public bool ReplaySkipFarmlandData { get; set; } = true;
+
+    /// <summary>Test: restore and show only surface boxes, nothing else (no caves, no exceptions). Playback only.</summary>
+    public bool ReplayStrictSurfaceOnly { get; set; } = true;
+
+    /// <summary>Mod version that last switched strict surface on (it is switched on once per new version).</summary>
+    public string ReplayStrictSurfaceForcedVersion { get; set; } = string.Empty;
+
+    /// <summary>Show replay load numbers (chunks, entities, block changes) in the top right of the replay view.</summary>
+    public bool ReplayDebugOverlay { get; set; }
+
+    /// <summary>Chunks (radius) always kept restored around every recorded player, on top of the near radius.</summary>
+    public int ReplayPlayerChunkRadius { get; set; } = 4;
+
+    /// <summary>Restore only chunks with air open to the sky (surface, open caves) or recorded changes; buried rock waits until the camera goes underground.</summary>
+    public bool ReplaySurfaceChunksOnly { get; set; } = true;
+
+    /// <summary>One-time switch of existing configs to the 50 above / 20 below replay range (1.5.8).</summary>
+    public bool ReplayRange5020Migrated { get; set; }
+
+    /// <summary>One-time raise of existing configs from 256 to 512 recorded actors (1.5.8-pre.46).</summary>
+    public bool ReplayMaxActors512Migrated { get; set; }
 
     /// <summary>Underground the area shrinks to this many chunks around the camera, and to its own height layers.</summary>
     public int ReplaySeekCaveRadiusChunks { get; set; } = 1;
@@ -180,11 +223,19 @@ public sealed class DirectorConfig
     /// recording and when a replay is opened. Tall worlds such as 2048-block servers would
     /// otherwise store and load every chunk to the sky. Set from the replay panel sliders.
     /// </summary>
-    public int ReplayRangeBelowBlocks { get; set; } = 100;
+    public int ReplayRangeBelowBlocks { get; set; } = 32;
 
-    public int ReplayRangeAboveBlocks { get; set; } = 100;
+    public int ReplayRangeAboveBlocks { get; set; } = 64;
 
-    public const int ReplayRangeMaxBlocks = 500;
+    public const int ReplayRangeMaxBlocks = 512;
+
+    /// <summary>Terrain is kept and restored in whole chunks (32x32x32 boxes), so the range moves in steps of 32 blocks.</summary>
+    public const int ReplayRangeStepBlocks = 32;
+
+    /// <summary>Rounds a range up to whole chunks (0, 32, 64 ...). 0 = only the player's own chunk on that side.</summary>
+    public static int SnapReplayRange(int blocks)
+        => Math.Clamp((int)Math.Ceiling(Math.Max(0, blocks) / (double)ReplayRangeStepBlocks) * ReplayRangeStepBlocks,
+            0, ReplayRangeMaxBlocks);
     public string ReplayOutputDirectory { get; set; } = string.Empty;
 
     /// <summary>
@@ -406,14 +457,27 @@ public sealed class DirectorConfig
             : Data.DirectorReplayCompressionProfile.Balanced;
         ReplaySampleRate = Data.DirectorReplayMath.NormalizeSampleRate(ReplaySampleRate);
         ReplayMaxActors = Math.Clamp(ReplayMaxActors, 1, 2048);
+        ReplaySegmentMinutes = Math.Clamp(ReplaySegmentMinutes, 0, 1440);
         ReplaySnapshotRadiusChunks = Math.Clamp(ReplaySnapshotRadiusChunks, 0, 16);
         ReplayTerrainCapture = Enum.IsDefined(ReplayTerrainCapture)
             ? ReplayTerrainCapture
             : DirectorReplayTerrainCapture.ViewDistance;
-        ReplayRangeBelowBlocks = Math.Clamp(ReplayRangeBelowBlocks, 1, ReplayRangeMaxBlocks);
-        ReplayRangeAboveBlocks = Math.Clamp(ReplayRangeAboveBlocks, 1, ReplayRangeMaxBlocks);
+        ReplayRangeBelowBlocks = SnapReplayRange(ReplayRangeBelowBlocks);
+        ReplayRangeAboveBlocks = SnapReplayRange(ReplayRangeAboveBlocks);
         ReplaySeekMode = Enum.IsDefined(ReplaySeekMode) ? ReplaySeekMode : DirectorReplaySeekMode.Fast;
-        ReplaySeekNearRadiusChunks = Math.Clamp(ReplaySeekNearRadiusChunks, 1, 8);
+        ReplaySeekNearRadiusChunks = Math.Clamp(ReplaySeekNearRadiusChunks, 1, 32);
+        ReplayPlayerChunkRadius = Math.Clamp(ReplayPlayerChunkRadius, 0, 8);
+        if (!ReplayRange5020Migrated)
+        {
+            ReplayRangeAboveBlocks = 64;
+            ReplayRangeBelowBlocks = 32;
+            ReplayRange5020Migrated = true;
+        }
+        if (!ReplayMaxActors512Migrated)
+        {
+            if (ReplayMaxActors < 512) ReplayMaxActors = 512;
+            ReplayMaxActors512Migrated = true;
+        }
         ReplaySeekCaveRadiusChunks = Math.Clamp(ReplaySeekCaveRadiusChunks, 1, 4);
         ReplayOutputDirectory = ReplayOutputDirectory?.Trim().Trim('"') ?? string.Empty;
         ReplayVoiceCaptureRadiusChunks = Math.Clamp(ReplayVoiceCaptureRadiusChunks, 0, 16);
@@ -545,6 +609,7 @@ public sealed class DirectorConfig
         OffscreenVideoBitrateKbps = source.OffscreenVideoBitrateKbps;
         OffscreenCaptureDirectorAudio = source.OffscreenCaptureDirectorAudio;
         OffscreenCaptureVoiceModAudio = source.OffscreenCaptureVoiceModAudio;
+        OffscreenAudioAtPlayer = source.OffscreenAudioAtPlayer;
         OffscreenMuteOtherObsAudio = source.OffscreenMuteOtherObsAudio;
         OffscreenDynamicLights = source.OffscreenDynamicLights;
         OffscreenUseIndependentPlayerRenderer = source.OffscreenUseIndependentPlayerRenderer;
@@ -562,6 +627,7 @@ public sealed class DirectorConfig
         LockInputWhileRecording = source.LockInputWhileRecording;
         RecordReplayWithVideo = source.RecordReplayWithVideo;
         AutoRecordReplay = source.AutoRecordReplay;
+        ReplaySegmentMinutes = source.ReplaySegmentMinutes;
         ReplayCompression = source.ReplayCompression;
         ReplayQuickMode = source.ReplayQuickMode;
         ReplayUseDedicatedRenderer = source.ReplayUseDedicatedRenderer;
@@ -574,8 +640,19 @@ public sealed class DirectorConfig
         ReplayTerrainCapture = source.ReplayTerrainCapture;
         ReplayHideUnrecordedTerrain = source.ReplayHideUnrecordedTerrain;
         ReplayShowFarTerrain = source.ReplayShowFarTerrain;
+        ReplayFoldDimensions = source.ReplayFoldDimensions;
+        ReplayStartCameraAtPlayer = source.ReplayStartCameraAtPlayer;
         ReplaySeekMode = source.ReplaySeekMode;
         ReplaySeekNearRadiusChunks = source.ReplaySeekNearRadiusChunks;
+        ReplayFastSeek = source.ReplayFastSeek;
+        ReplaySkipFarmlandData = source.ReplaySkipFarmlandData;
+        ReplayStrictSurfaceOnly = source.ReplayStrictSurfaceOnly;
+        ReplayStrictSurfaceForcedVersion = source.ReplayStrictSurfaceForcedVersion;
+        ReplayDebugOverlay = source.ReplayDebugOverlay;
+        ReplayPlayerChunkRadius = source.ReplayPlayerChunkRadius;
+        ReplaySurfaceChunksOnly = source.ReplaySurfaceChunksOnly;
+        ReplayRange5020Migrated = source.ReplayRange5020Migrated;
+        ReplayMaxActors512Migrated = source.ReplayMaxActors512Migrated;
         ReplaySeekCaveRadiusChunks = source.ReplaySeekCaveRadiusChunks;
         ReplaySeekDynamicScope = source.ReplaySeekDynamicScope;
         ReplayRangeBelowBlocks = source.ReplayRangeBelowBlocks;

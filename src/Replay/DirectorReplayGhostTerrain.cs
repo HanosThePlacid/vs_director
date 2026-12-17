@@ -47,6 +47,12 @@ internal sealed class DirectorReplayGhostTerrain
     private readonly List<(int X, int Y, int Z)> pending;
     private readonly Dictionary<long, (ClientChunk Chunk, int X, int Z)> ghosts = new();
     private readonly HashSet<long> createdMapChunks = new();
+    // Recorded chunk Ys per column, for refilling around the camera after the first pass.
+    private readonly Dictionary<(int X, int Z), List<int>> columnYs = new();
+    private readonly Func<IReadOnlyList<(double X, double Z)>>? focus;
+    private const int RefillRadiusChunks = 10;
+    private const double RefillIntervalSeconds = .5;
+    private int refilled;
     private int nextPending;
     private double nextUpdate;
     private bool failed;
@@ -55,8 +61,10 @@ internal sealed class DirectorReplayGhostTerrain
         ICoreClientAPI capi,
         ClientMain game,
         DirectorReplayDocument document,
-        Action<int, int, int> chunkArrived)
+        Action<int, int, int> chunkArrived,
+        Func<IReadOnlyList<(double X, double Z)>>? focus = null)
     {
+        this.focus = focus;
         this.capi = capi;
         this.game = game;
         this.chunkArrived = chunkArrived;
@@ -72,7 +80,11 @@ internal sealed class DirectorReplayGhostTerrain
             if (chunk is null || chunk.Dimension != liveDimension) continue;
             int internalY = chunk.ChunkY + chunk.Dimension * GlobalConstants.DimensionSizeInChunks;
             if (seen.Add((chunk.ChunkX, internalY, chunk.ChunkZ)))
+            {
                 pending.Add((chunk.ChunkX, internalY, chunk.ChunkZ));
+                if (!columnYs.TryGetValue((chunk.ChunkX, chunk.ChunkZ), out var ys)) columnYs[(chunk.ChunkX, chunk.ChunkZ)] = ys = new();
+                ys.Add(internalY);
+            }
         }
 
         // Nearest the recording center first, top down so surfaces show early.
@@ -100,8 +112,13 @@ internal sealed class DirectorReplayGhostTerrain
 
     public void Update(double nowSeconds)
     {
-        if (failed || nextPending >= pending.Count || nowSeconds < nextUpdate) return;
-        nextUpdate = nowSeconds + UpdateIntervalSeconds;
+        if (failed || nowSeconds < nextUpdate) return;
+        bool firstPass = nextPending < pending.Count;
+        // After the first pass, keep refilling recorded chunks near the camera and the
+        // recorded players: in singleplayer the local server loads and unloads its own
+        // chunks while the replay plays, which would otherwise leave holes for good.
+        if (!firstPass && focus is null) return;
+        nextUpdate = nowSeconds + (firstPass ? UpdateIntervalSeconds : RefillIntervalSeconds);
 
         ClientWorldMap map = game.WorldMap;
         if (ChunksField?.GetValue(map) is not Dictionary<long, ClientChunk> chunks
@@ -118,9 +135,10 @@ internal sealed class DirectorReplayGhostTerrain
         int created = 0;
         try
         {
-            while (created < MaxCreatesPerUpdate && nextPending < pending.Count)
+            IEnumerable<(int X, int Y, int Z)> work = firstPass ? FirstPass() : Refill();
+            foreach ((int x, int y, int z) in work)
             {
-                (int x, int y, int z) = pending[nextPending++];
+                if (created >= MaxCreatesPerUpdate) break;
                 if (!map.IsValidChunkPos(x, y, z)) continue;
                 long index = map.ChunkIndex3D(x, y, z);
                 bool present;
@@ -131,11 +149,15 @@ internal sealed class DirectorReplayGhostTerrain
                 chunk.Lighting.FloodWithSunlight(sun);
                 chunk.Empty = false;
                 chunk.LightPositions = new HashSet<int>();
+                // Ghost chunks never get the server's mod data: vanilla GetModdata (block
+                // reinforcement in the block info HUD) dereferences it and crashed the game.
+                chunk.ModData ??= new Dictionary<string, byte[]>();
                 MapChunkField.SetValue(chunk, MapChunkFor(map, x, z));
                 LoadedFromServerField.SetValue(chunk, true);
                 using (DirectorGameLock.Enter(gate)) chunks[index] = chunk;
                 ghosts[index] = (chunk, x, z);
                 created++;
+                if (!firstPass) refilled++;
 
                 map.MarkChunkDirty(x, y, z, false, false, null, false);
                 map.SetChunksAroundDirty(x, y, z);
@@ -147,13 +169,74 @@ internal sealed class DirectorReplayGhostTerrain
             Fail(exception.Message);
         }
 
-        if (nextPending >= pending.Count && ghosts.Count > 0)
+        if (firstPass && nextPending >= pending.Count && ghosts.Count > 0)
         {
             capi.Logger.Notification(
                 "VS Director: created {0} client-only replay chunks for terrain the server did not send.",
                 ghosts.Count);
         }
     }
+
+    private IEnumerable<(int X, int Y, int Z)> FirstPass()
+    {
+        ResortFromFocus();
+        while (nextPending < pending.Count) yield return pending[nextPending++];
+    }
+
+    private (int X, int Z)? sortedFocus;
+    private double nextResort;
+
+    /// <summary>
+    /// Order what is left of the first pass by distance to the camera / followed player
+    /// (top down per column). The constructor only knows the recording's center, which
+    /// on a long take can be far from where the camera starts.
+    /// </summary>
+    private void ResortFromFocus()
+    {
+        if (focus?.Invoke() is not { Count: > 0 } points) return;
+        (double px, double pz) = points[0];
+        (double ax, double az) = points.Count > 1 ? points[1] : points[0];
+        if (!double.IsFinite(px) || !double.IsFinite(pz)) return;
+        if (!double.IsFinite(ax) || !double.IsFinite(az)) (ax, az) = (px, pz);
+        int cx = (int)Math.Floor(px / GlobalConstants.ChunkSize), cz = (int)Math.Floor(pz / GlobalConstants.ChunkSize);
+        double now = Environment.TickCount64 / 1000d;
+        if (sortedFocus == (cx, cz) && now < nextResort) return;
+        sortedFocus = (cx, cz);
+        nextResort = now + 2;
+        int remaining = pending.Count - nextPending;
+        if (remaining <= 1) return;
+        var ring = new DirectorReplayTerrainFocus(px / GlobalConstants.ChunkSize, pz / GlobalConstants.ChunkSize,
+            ax / GlobalConstants.ChunkSize, az / GlobalConstants.ChunkSize);
+        pending.Sort(nextPending, remaining, Comparer<(int X, int Y, int Z)>.Create((a, b) =>
+        {
+            // Ring by ring from the recording player (way ahead counts nearer), top down within a ring.
+            int c = Math.Floor(ring.RingDistance(a.X + 0.5d, a.Z + 0.5d)).CompareTo(Math.Floor(ring.RingDistance(b.X + 0.5d, b.Z + 0.5d)));
+            return c != 0 ? c : b.Y.CompareTo(a.Y);
+        }));
+    }
+
+    private IEnumerable<(int X, int Y, int Z)> Refill()
+    {
+        IReadOnlyList<(double X, double Z)> points = focus?.Invoke() ?? Array.Empty<(double, double)>();
+        var visited = new HashSet<(int, int)>();
+        foreach ((double px, double pz) in points)
+        {
+            if (!double.IsFinite(px) || !double.IsFinite(pz)) continue;
+            int cx = (int)Math.Floor(px / GlobalConstants.ChunkSize), cz = (int)Math.Floor(pz / GlobalConstants.ChunkSize);
+            // Rings outward, so the nearest holes fill first.
+            for (int ring = 0; ring <= RefillRadiusChunks; ring++)
+            for (int dx = -ring; dx <= ring; dx++)
+            for (int dz = -ring; dz <= ring; dz++)
+            {
+                if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != ring || !visited.Add((cx + dx, cz + dz))) continue;
+                if (!columnYs.TryGetValue((cx + dx, cz + dz), out var ys)) continue;
+                for (int i = ys.Count - 1; i >= 0; i--) yield return (cx + dx, ys[i], cz + dz);
+            }
+        }
+    }
+
+    /// <summary>Chunks created after the first pass, where the client had dropped the slot.</summary>
+    public int RefilledCount => refilled;
 
     /// <summary>Unloads every ghost chunk that is still in place.</summary>
     public void Remove()

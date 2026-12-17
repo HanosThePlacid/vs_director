@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -189,6 +190,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
     private Guid? actionWorkflowReplayRecordingId;
     private Guid? actionWorkflowVideoRecordingId;
     private DirectorReplayCameraState replayCameraState = DirectorReplayCameraState.Inactive;
+    // Set when a replay starts; the first replay frame with no timeline camera moves the free camera to the recording player.
+    private bool replayStartCameraPending;
     private DirectorReplayCameraAuthority replayViewportCameraAuthority =
         DirectorReplayCameraAuthority.Timeline;
     private string replayAttachedActorKey = string.Empty;
@@ -967,6 +970,45 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return true;
     }
 
+    /// <summary>
+    /// Replay start with no timeline camera: the view would stay where the viewer stands,
+    /// often thousands of blocks from the recording. Start the free camera behind and
+    /// above the recording player instead, looking at them.
+    /// </summary>
+    private bool TryPlaceReplayStartCamera(double replayTime)
+    {
+        if (controller is null || replay is null || !HasPermission(DirectorPermission.FreeCamera)
+            || !replay.TryGetReplayAnchor(replayTime, out DirectorReplayAnchorPose anchor)
+            || anchor.Y <= 0d // recording-center fallback has no height: leave the camera alone
+            || !controller.TryStartFreeCamera(out _)
+            || !controller.TryCaptureCurrentView("Replay start camera", out CameraPreset pose))
+        {
+            return false;
+        }
+
+        const double headHeight = 1.6d;
+        double headY = anchor.Y + headHeight;
+        pose.X = anchor.X;
+        pose.Y = headY + 1.5d;
+        pose.Z = anchor.Z + 4d;
+        pose.Dimension = anchor.Dimension;
+        double dy = headY - pose.Y;
+        pose.Yaw = 0f; // facing -Z, toward the player
+        pose.Pitch = (float)(Math.Atan2(dy, 4d) * 180d / Math.PI);
+        pose.Roll = 0f;
+        pose.Name = "Replay start camera";
+        pose.Id = Guid.Empty;
+        if (!controller.TrySetReplayPose(pose, out _))
+        {
+            return false;
+        }
+
+        replayViewportCameraAuthority = DirectorReplayCameraAuthority.ManualFree;
+        replayCameraState = DirectorReplayCameraState.Free;
+        anchorClient?.Update(controller.CurrentPose, active: true);
+        return true;
+    }
+
     internal bool TryLookAtReplayEntity(Entity target, out string message)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -1252,6 +1294,21 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
     internal DirectorConfig Config => config;
 
+    internal void SetReplayStrictSurface(bool strict)
+    {
+        config.ReplayStrictSurfaceOnly = strict;
+        SaveConfig();
+    }
+
+    internal void SetReplayDebugOverlay(bool show)
+    {
+        config.ReplayDebugOverlay = show;
+        SaveConfig();
+    }
+
+    internal bool ReplayDebugOverlayWanted => config.ReplayDebugOverlay && replay?.IsPlaying == true && !IsReplayExporting;
+    internal List<string> ReplayDebugOverlayLines() => replay?.DebugOverlayLines() ?? new();
+
     internal void SetHideUnrecordedTerrain(bool hide)
     {
         config.ReplayHideUnrecordedTerrain = hide;
@@ -1261,8 +1318,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
     /// <summary>Replay range sliders: blocks below, blocks above, radius in chunks.</summary>
     internal void SetReplayRange(int? blocksBelow = null, int? blocksAbove = null, int? radiusChunks = null)
     {
-        if (blocksBelow is int below) config.ReplayRangeBelowBlocks = below;
-        if (blocksAbove is int above) config.ReplayRangeAboveBlocks = above;
+        if (blocksBelow is int below) config.ReplayRangeBelowBlocks = DirectorConfig.SnapReplayRange(below);
+        if (blocksAbove is int above) config.ReplayRangeAboveBlocks = DirectorConfig.SnapReplayRange(above);
         if (radiusChunks is int radius) config.ReplaySnapshotRadiusChunks = Math.Max(1, radius);
         config.Normalize();
         SaveConfig();
@@ -1689,6 +1746,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         modelOutlineRenderer = new DirectorModelOutlineRenderer(api, config, HasPermission);
         replayCompositionOverlay = new DirectorReplayCompositionOverlay(api);
         replayProgressOverlay = new DirectorReplayProgressOverlay(api, this);
+        replayDebugOverlay = new DirectorReplayDebugOverlay(api, this);
         replayScreenEffects = new VSDirector.Gui.DirectorReplayScreenEffectsRenderer(api);
 
         harmony = new Harmony(HarmonyId);
@@ -1707,6 +1765,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
         DirectorReplayAmbientParticlePatch.TryPatch(harmony, api.Logger);
         ReplayChunkTessellationRevisionPatch.TryPatch(harmony, api.Logger);
         ReplayRemoteChunkPriorityPatch.TryPatch(harmony, api.Logger);
+        ReplayMeshUploadPriorityPatch.TryPatch(harmony, api.Logger);
+        ReplayStrictSurfaceTessellationPatch.TryPatch(harmony, api.Logger);
+        ReplayPauseFreezePatch.TryPatch(harmony, api.Logger);
         ReplayBlockEntityStateCapturePatch.TryPatch(harmony, api.Logger);
         DirectorGreenScreenRenderPatch.TryPatch(harmony, api.Logger);
         DirectorReplayWorldRenderPatch.TryPatch(harmony, api.Logger);
@@ -1760,6 +1821,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (capi is not null) VSDirector.HeadTracking.VsdofModSystem.Dispose();
         replayProgressOverlay?.Dispose();
         replayProgressOverlay = null;
+        replayDebugOverlay?.Dispose();
+        replayDebugOverlay = null;
         DirectorImGuiRuntime.Dispose();
         if (capi != null)
         {
@@ -5508,7 +5571,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 evaluator,
                 () => capi?.World?.Player?.Entity?.Pos?.XYZFloat,
                 config.OffscreenCaptureDirectorAudio,
-                config.OffscreenCaptureVoiceModAudio);
+                config.OffscreenCaptureVoiceModAudio,
+                config.OffscreenAudioAtPlayer ? LocalPlayerListenerPose : null);
             if (!session.Start(out string audioError))
             {
                 throw new InvalidOperationException(audioError);
@@ -8139,6 +8203,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             };
             error = string.Empty;
             capi.Logger.Notification("VS Director: offscreen multi-view renderer initialized.");
+            VSDirector.Recording.DirectorOpenAlLoopbackMixer.Trace = line => capi.Logger.Notification(line);
             return true;
         }
         catch (Exception exception)
@@ -11046,6 +11111,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         StopReplayActorPathFollow(deactivate: true);
         replayCameraState = DirectorReplayCameraState.Inactive;
         replayViewportCameraAuthority = DirectorReplayCameraAuthority.Timeline;
+        replayStartCameraPending = true;
 
         int missingActors = 0;
         string error = "replay-unavailable";
@@ -13313,6 +13379,49 @@ public sealed partial class VSDirectorModSystem : ModSystem
         return false;
     }
 
+    /// <summary>
+    /// ReplaySegmentMinutes: once the current replay is that long, save it and start the
+    /// next part straight after the save. Video takes are never split (their replay
+    /// belongs to the take).
+    /// </summary>
+    private void UpdateReplaySegments()
+    {
+        int minutes = config.ReplaySegmentMinutes;
+        if (minutes <= 0 || replay is not { IsRecording: true } manager || manager.HasPendingSave
+            || manager.IsRecordingPaused || activeTakeCapture is not null || recording?.IsActive == true
+            || pendingReplaySavePurpose != ReplaySavePurpose.None
+            || manager.RecordingElapsedSeconds < minutes * 60d)
+            return;
+
+        string worldId = capi?.World.SavegameIdentifier ?? string.Empty;
+        if (automaticReplayRecording)
+        {
+            capi?.Logger.Notification("VS Director: replay reached {0} min, saving and starting the next part.", minutes);
+            StopAutomaticReplay(() => TryStartAutomaticReplay(worldId), out _);
+            return;
+        }
+
+        string current = manager.ActiveReplayName ?? "Replay";
+        Match part = Regex.Match(current, @"^(.*) part (\d+)$");
+        string baseName = part.Success ? part.Groups[1].Value : current;
+        int next = part.Success ? int.Parse(part.Groups[2].Value, CultureInfo.InvariantCulture) + 1 : 2;
+        string nextName = $"{baseName} part {next}";
+        pendingReplaySavePurpose = ReplaySavePurpose.Manual;
+        pendingAutomaticReplayAction = () =>
+        {
+            if (IsShuttingDown || capi?.World.SavegameIdentifier != worldId) return;
+            TryStartReplayRecording(nextName, out _);
+        };
+        if (manager.RequestStopRecording(out string error))
+        {
+            capi?.Logger.Notification("VS Director: replay '{0}' reached {1} min, saving; next part '{2}'.", current, minutes, nextName);
+            return;
+        }
+        pendingReplaySavePurpose = ReplaySavePurpose.None;
+        pendingAutomaticReplayAction = null;
+        capi?.Logger.Warning("VS Director: could not split replay recording: {0}", error);
+    }
+
     private bool StopAutomaticReplay(Action? continuation, out string error)
     {
         error = string.Empty;
@@ -14702,6 +14811,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         microphoneRecorder?.Update();
         MonitorLiveOffscreenRecording();
         MonitorOffscreenCapture();
+        UpdateReplaySegments();
         UpdateVanillaActionLibrary();
         UpdateLiveActionWorkflow();
         DirectorReplayRuntime.Manager?.OnGameTick(deltaTime);
@@ -14731,7 +14841,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
             && remoteOffscreen is null;
         int? replayAnchorRadiusOverride = replayOwnsRemoteChunkWindow ? 0 : null;
         CameraPreset? cameraAnchor = controller?.IsActive == true ? controller.CurrentPose : null;
-        CameraPreset? replayAnchor = sceneReplay?.TryGetPlaybackAnchorPose(out CameraPreset replayPose) == true
+        // Ghost-terrain replays: do not ask the local server for that area either.
+        CameraPreset? replayAnchor = sceneReplay?.UsesGhostTerrainNow() != true
+            && sceneReplay?.TryGetPlaybackAnchorPose(out CameraPreset replayPose) == true
             ? replayPose
             : null;
         CameraPreset? liveOffscreenAnchor = liveOffscreenSession?.CurrentPose is
@@ -14800,7 +14912,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 ?? (cameraAnchor is not null ? controller?.ActiveFollowTargetEntityId : null),
             cameraAnchor is not null ? replayAnchor : null,
             replayAnchorRadiusOverride,
-            replayOwnsRemoteChunkWindow);
+            replayOwnsRemoteChunkWindow,
+            // When another camera owns the primary anchor, keep the live
+            // offscreen camera loaded (and hearing forwarded sounds) too.
+            liveOffscreenAnchor is not null
+                && (remoteFollow is not null || remoteOffscreen is not null
+                    || cameraAnchor is not null || replayAnchor is not null)
+                ? liveOffscreenAnchor
+                : null);
         if (plan is not null)
             chunkPreloadClient?.Update(preloadId, plan);
         else
@@ -14903,6 +15022,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         RestoreWorkspaceAfterReplayExport();
         UpdateReplayViewportTimeline();
         replayProgressOverlay?.Update();
+        replayDebugOverlay?.Update();
     }
 
     private void UpdateReplayViewportTimeline()
@@ -15203,6 +15323,18 @@ public sealed partial class VSDirectorModSystem : ModSystem
             && HasPermission(DirectorPermission.FreeCamera) && controller.TryStartFreeCamera(out _))
         {
             replayCameraState = DirectorReplayCameraState.Free;
+        }
+        else if (replayStartCameraPending && !editingFree && appliedCameraTypes.Count == 0
+            && replayCameraState.Mode == DirectorReplayCameraMode.None
+            && config.ReplayStartCameraAtPlayer)
+        {
+            // Keep trying until the replay is really playing and the player has a position.
+            if (TryPlaceReplayStartCamera(replayTime)) replayStartCameraPending = false;
+        }
+        else if (replayStartCameraPending && (editingFree || appliedCameraTypes.Count > 0
+            || replayCameraState.Mode != DirectorReplayCameraMode.None || !config.ReplayStartCameraAtPlayer))
+        {
+            replayStartCameraPending = false; // the timeline or the user already chose a camera
         }
         if (editingFree)
         {
@@ -16047,6 +16179,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
         {
             loaded = api.LoadModConfig<DirectorConfig>(ConfigFileName) ?? new DirectorConfig();
             loaded.Normalize();
+            // User request (2026-12-16): strict surface on with every new version until they say otherwise.
+            string version = Mod.Info.Version;
+            if (loaded.ReplayStrictSurfaceForcedVersion != version)
+            {
+                loaded.ReplayStrictSurfaceOnly = true;
+                loaded.ReplayStrictSurfaceForcedVersion = version;
+            }
         }
         catch (Exception ex)
         {

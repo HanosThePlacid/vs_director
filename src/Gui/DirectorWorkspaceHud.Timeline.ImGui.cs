@@ -201,6 +201,8 @@ internal sealed partial class DirectorWorkspaceHud
                 "video", ToggleReplayShotCamera, playing, owner.IsReplayTimelineCameraActive ? "active" : "");
             Button("replayMoveToPlayer", 7, "replay-move-to-player", "focus-2", OpenReplayPlayerPicker, playing);
             Button("replayTimelineFit", 8, "replay-timeline-fit", "arrows-maximize", FitReplayTimeline, true);
+            Button("replayCollapseVoices", 9, collapseReplayVoices ? "replay-voices-expand" : "replay-voices-collapse", "users",
+                () => { collapseReplayVoices = !collapseReplayVoices; return true; }, true, collapseReplayVoices ? "active" : "");
         }
         else
         {
@@ -352,12 +354,13 @@ internal sealed partial class DirectorWorkspaceHud
             return;
         }
         replayTimelineAutoFitReplayId = replayId;
-        if (durationTicks * ReplayTimelinePixelsPerTick > contentWidth)
-        {
-            replayTimelineFitPixelsPerTick = contentWidth / Math.Max(1, durationTicks);
-            replayTimelineScrollTicks = 0d;
-        }
+        // Always fit a newly opened replay: the zoom of a long replay left a short one a few
+        // pixels wide, with element keys stacked and impossible to drag.
+        replayTimelineFitPixelsPerTick = contentWidth / Math.Max(1, durationTicks);
+        replayTimelineScrollTicks = 0d;
     }
+
+    private bool collapseReplayVoices;
 
     private void BuildImGuiReplayTimeline(double width, double height, double label)
     {
@@ -365,6 +368,14 @@ internal sealed partial class DirectorWorkspaceHud
         replayTimelineHits.Clear();
         var timeline = CurrentReplayViewportTimeline();
         var tracks = timeline.VisibleTracks(expandedReplayPresetGroups).ToList();
+        // Optional: every player's voice row folded into one row (waveforms overlaid).
+        var voiceTracks = tracks.Where(t => t.TrackType == DirectorReplayElementTrackType.VoiceAudio).ToList();
+        Guid voiceSummaryId = Guid.Empty;
+        if (collapseReplayVoices && voiceTracks.Count > 1)
+        {
+            voiceSummaryId = voiceTracks[0].Id;
+            tracks = tracks.Where(t => t.TrackType != DirectorReplayElementTrackType.VoiceAudio || t.Id == voiceSummaryId).ToList();
+        }
         int duration = ReplayTimelineDurationTicks();
         AutoFitOpenedReplay(width - label, duration);
         double pixels = ReplayTimelinePixelsPerTick;
@@ -381,8 +392,11 @@ internal sealed partial class DirectorWorkspaceHud
         var rows = new DirectorTimelineRows(tracks.Select(t => TrackHeight(t.Id)));
         int visible = rows.Count;
         replayTimelineFirstVisibleTrack = Math.Clamp(replayTimelineFirstVisibleTrack, 0, rows.MaxFirst(height - ReplayTimelineHeaderHeight));
-        RequestWaveforms(timeline, tracks.Skip(replayTimelineFirstVisibleTrack)
-                .TakeWhile(t => rows.Top(tracks.IndexOf(t)) - rows.Top(replayTimelineFirstVisibleTrack) < height - ReplayTimelineHeaderHeight),
+        var waveformTracks = tracks.Skip(replayTimelineFirstVisibleTrack)
+            .TakeWhile(t => rows.Top(tracks.IndexOf(t)) - rows.Top(replayTimelineFirstVisibleTrack) < height - ReplayTimelineHeaderHeight).ToList();
+        if (voiceSummaryId != Guid.Empty && waveformTracks.Any(t => t.Id == voiceSummaryId))
+            waveformTracks.AddRange(voiceTracks.Where(t => t.Id != voiceSummaryId));
+        RequestWaveforms(timeline, waveformTracks,
             replayTimelineScrollTicks / ReplayTimelineTicksPerSecond,
             (replayTimelineScrollTicks + (width - label) / pixels) / ReplayTimelineTicksPerSecond, width - label);
         imGuiTimeline!.PushClip(0, ReplayTimelineHeaderHeight, width, Math.Max(0, height + TimelineFooterHeight - ReplayTimelineHeaderHeight));
@@ -396,11 +410,17 @@ internal sealed partial class DirectorWorkspaceHud
             var track = tracks[index]; string id = track.Id.ToString("N");
             bool headGroup = track.TrackType == DirectorReplayElementTrackType.PresetGroup
                 && timeline.Tracks.Any(t => t.ParentGroupId == track.Id && t.TrackType == DirectorReplayElementTrackType.HeadMotion);
-            string trackName = track.Name.Length > 0 ? track.Name : ReplayTimelineElementTrackName(
+            bool voiceSummary = track.Id == voiceSummaryId;
+            string trackName = voiceSummary ? Lang.Get("vsdirector:replay-voices-collapsed", voiceTracks.Count)
+                : track.Name.Length > 0 ? track.Name : ReplayTimelineElementTrackName(
                 headGroup ? ReplayTimelineElementKind.HeadMotion : ReplayTimelineElementKindFor(track.TrackType));
             ImGuiTimelineRow(id, index, y, width, label, rowHeight, (track.ParentGroupId == Guid.Empty ? "" : "    ") + trackName,
                 TimelineTrackIcon(track.TrackType.ToString()), IsReplayTimelineElementTrackSelected(track), timeline.IsTrackEnabled(track),
-                () => OpenReplayTrackEditor(track.Id), () => ToggleReplayElementTrack(track.Id), () => AddReplayKeyframeForTrack(track.Id),
+                () => OpenReplayTrackEditor(track.Id),
+                voiceSummary
+                    ? () => { bool on = timeline.IsTrackEnabled(track); foreach (var v in voiceTracks) if (timeline.IsTrackEnabled(v) == on) ToggleReplayElementTrack(v.Id); return true; }
+                    : () => ToggleReplayElementTrack(track.Id),
+                () => AddReplayKeyframeForTrack(track.Id),
                 track.TrackType == DirectorReplayElementTrackType.PresetGroup ? expandedReplayPresetGroups.Contains(track.Id) : null);
             if (track.TrackType == DirectorReplayElementTrackType.PresetGroup)
             {
@@ -429,7 +449,12 @@ internal sealed partial class DirectorWorkspaceHud
                 }
                 continue;
             }
-            if (track.TrackType == DirectorReplayElementTrackType.VoiceAudio)
+            if (voiceSummary)
+            {
+                // Trimming needs a single speaker: expand the rows to trim.
+                foreach (var voice in voiceTracks) DrawVoiceWaveform(timeline, voice, y, rowHeight, label, width);
+            }
+            else if (track.TrackType == DirectorReplayElementTrackType.VoiceAudio)
             {
                 DrawVoiceWaveform(timeline, track, y, rowHeight, label, width);
                 DrawVoiceAudioTrimHandles(timeline, track, y, rowHeight, label, width, pixels);

@@ -354,17 +354,21 @@ internal sealed partial class DirectorWorkspaceHud
             ImGuiReplayMods(form, info);
             InspectorSection(form, "range");
             DirectorConfig config = owner.Config;
-            form.Slider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks,
-                1, DirectorConfig.ReplayRangeMaxBlocks, 1,
-                v => owner.SetReplayRange(blocksBelow: (int)Math.Round(v)));
-            form.Slider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks,
-                1, DirectorConfig.ReplayRangeMaxBlocks, 1,
-                v => owner.SetReplayRange(blocksAbove: (int)Math.Round(v)));
+            int rangeSteps = DirectorConfig.ReplayRangeMaxBlocks / DirectorConfig.ReplayRangeStepBlocks;
+            string blocksFormat = ImGuiLabel("replay-range-blocks-value");
+            form.StepSlider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                rangeSteps, blocksFormat, v => owner.SetReplayRange(blocksBelow: v), ImGuiLabel("replay-range-chunks-help"), minSteps: 0);
+            form.StepSlider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks, DirectorConfig.ReplayRangeStepBlocks,
+                rangeSteps, blocksFormat, v => owner.SetReplayRange(blocksAbove: v), ImGuiLabel("replay-range-chunks-help"), minSteps: 0);
             form.Slider(ImGuiLabel("replay-range-radius"), Math.Clamp(config.ReplaySnapshotRadiusChunks, 1, 16),
                 1, 16, 1,
                 v => owner.SetReplayRange(radiusChunks: (int)Math.Round(v)));
             form.Check(ImGuiLabel("replay-hide-unrecorded"), config.ReplayHideUnrecordedTerrain,
                 v => owner.SetHideUnrecordedTerrain(v));
+            form.Check(ImGuiLabel("replay-strict-surface"), config.ReplayStrictSurfaceOnly,
+                v => owner.SetReplayStrictSurface(v));
+            form.Check(ImGuiLabel("replay-debug-overlay"), config.ReplayDebugOverlay,
+                v => owner.SetReplayDebugOverlay(v));
             return;
         }
         form.EndSection();

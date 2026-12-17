@@ -351,6 +351,7 @@ internal sealed partial class DirectorReplayManager
         int recordedDimension = RecordedDimension(document);
         if (recordedDimension != 0)
         {
+            DropOverlappingDimensionChunks(document);
             DirectorReplayDimensionNormalizer.Apply(document, 0);
             flattened = true;
             capi.Logger.Notification(
@@ -397,6 +398,66 @@ internal sealed partial class DirectorReplayManager
             MoveToRecordingSpot(flattenedAnchor);
         }
         return flattened;
+    }
+
+    /// <summary>
+    /// A replay from this world that visited another dimension (a PvP arena, a
+    /// minidimension) can only be seen while you stand in that dimension: the game
+    /// draws terrain and entities of your own dimension only, and a server cannot
+    /// stream another one to you. Fold every recorded dimension into the one you are
+    /// in. Positions are dimension-local, so nothing moves. Where two dimensions
+    /// recorded the same chunk, the one the players spent more time in wins.
+    /// </summary>
+    /// <returns>The dimension everything now lives in, or null when nothing had to change.</returns>
+    private int? FoldOtherDimensions(DirectorReplayDocument document)
+    {
+        int viewer = capi.World.Player?.Entity?.Pos.Dimension ?? 0;
+        var time = new Dictionary<int, int>();
+        foreach (DirectorReplayActorTrack actor in document.Actors ?? new())
+        {
+            if (actor?.Samples is not { Count: > 0 } samples) continue;
+            int step = Math.Max(1, samples.Count / 256);
+            for (int i = 0; i < samples.Count; i += step)
+                if (samples[i] is { } s) time[s.Dimension] = time.GetValueOrDefault(s.Dimension) + step;
+        }
+        DirectorReplayWorldSnapshot snapshot = document.WorldSnapshot;
+        var chunkDimensions = snapshot.Chunks.Where(c => c is not null).Select(c => c.Dimension).ToHashSet();
+        var others = time.Keys.Concat(chunkDimensions).Where(d => d != viewer).Distinct().OrderBy(d => d).ToList();
+        if (others.Count == 0) return null;
+
+        int removed = DropOverlappingDimensionChunks(document);
+        DirectorReplayDimensionNormalizer.Apply(document, viewer);
+        capi.Logger.Notification(
+            "VS Director: replay '{0}' visited dimension(s) {1}; showing them in dimension {2} ({3} overlapping chunks dropped).",
+            document.Name, string.Join(", ", others), viewer, removed);
+        capi.ShowChatMessage(Lang.Get("vsdirector:replay-folded-dimensions", string.Join(", ", others)));
+        return viewer;
+    }
+
+    /// <summary>Same chunk recorded in two dimensions: keep the copy of the dimension the actors spent more time in.</summary>
+    private static int DropOverlappingDimensionChunks(DirectorReplayDocument document)
+    {
+        var time = new Dictionary<int, int>();
+        foreach (DirectorReplayActorTrack actor in document.Actors ?? new())
+        {
+            if (actor?.Samples is not { Count: > 0 } samples) continue;
+            int step = Math.Max(1, samples.Count / 256);
+            for (int i = 0; i < samples.Count; i += step)
+                if (samples[i] is { } s) time[s.Dimension] = time.GetValueOrDefault(s.Dimension) + step;
+        }
+        DirectorReplayWorldSnapshot snapshot = document.WorldSnapshot;
+        int removed = 0;
+        foreach (var group in snapshot.Chunks.Where(c => c is not null)
+                     .GroupBy(c => (c.ChunkX, c.ChunkY, c.ChunkZ)).Where(g => g.Select(c => c.Dimension).Distinct().Count() > 1).ToList())
+        {
+            int keep = group.Select(c => c.Dimension).Distinct().OrderByDescending(d => time.GetValueOrDefault(d)).First();
+            foreach (DirectorReplayChunkSnapshot chunk in group.Where(c => c.Dimension != keep).ToList())
+            {
+                snapshot.Chunks.Remove(chunk);
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /// <summary>

@@ -47,7 +47,9 @@ internal sealed class DirectorAnchorServer : IDisposable
         channel = sapi.Network.GetChannel(DirectorNetwork.ChannelName)
             .SetMessageHandler<DirectorAnchorRequest>(OnAnchorRequest)
             .SetMessageHandler<DirectorChunkPreloadRequest>(OnPreloadRequest)
-            .SetMessageHandler<DirectorBlockSoundEvent>(OnBlockSound);
+            .SetMessageHandler<DirectorBlockSoundEvent>(OnBlockSound)
+            .SetMessageHandler<DirectorStrictSurfaceRequest>(OnStrictSurface);
+        StrictSurfaceServerFilter.TryPatch(sapi.Logger);
         sapi.Event.PlayerDisconnect += OnPlayerDisconnect;
         tickListenerId = sapi.Event.RegisterGameTickListener(OnServerTick, 50);
     }
@@ -185,6 +187,24 @@ internal sealed class DirectorAnchorServer : IDisposable
             return;
         }
 
+        // Extra center for the live offscreen camera; only in the anchor's
+        // dimension (sound columns are per dimension).
+        int? offscreenChunkX = null;
+        int? offscreenChunkZ = null;
+        if (request.HasOffscreenAnchor
+            && request.OffscreenDimension == anchorDimension
+            && double.IsFinite(request.OffscreenX)
+            && double.IsFinite(request.OffscreenZ))
+        {
+            int ox = (int)Math.Floor(request.OffscreenX / chunkSize);
+            int oz = (int)Math.Floor(request.OffscreenZ / chunkSize);
+            if (IsValidChunkColumn(ox, oz))
+            {
+                offscreenChunkX = ox;
+                offscreenChunkZ = oz;
+            }
+        }
+
         int radius = request.CompactWindow
             ? ResolveCompactAnchorRadius(request.RadiusChunks, maxRadius)
             : ResolveAnchorRadius(
@@ -200,7 +220,9 @@ internal sealed class DirectorAnchorServer : IDisposable
             hasTargetAnchor ? targetChunkZ : null,
             anchorDimension,
             radius,
-            now);
+            now,
+            offscreenChunkX,
+            offscreenChunkZ);
         if (anchors.TryGetValue(player.PlayerUID, out AnchorState? existing)
             && existing.HasSameArea(state))
         {
@@ -869,8 +891,16 @@ internal sealed class DirectorAnchorServer : IDisposable
         }, player);
     }
 
+    // Only ever reduces what this player is sent, so no permission is needed.
+    private void OnStrictSurface(IServerPlayer player, DirectorStrictSurfaceRequest request)
+    {
+        if (sapi.World is ServerMain server && server.Clients.TryGetValue(player.ClientId, out var client))
+            StrictSurfaceServerFilter.Set(server, client, request);
+    }
+
     private void OnPlayerDisconnect(IServerPlayer player)
     {
+        StrictSurfaceServerFilter.Remove(player.ClientId);
         RemoveAnchor(player.PlayerUID);
         RemovePreload(player.PlayerUID);
         blockSoundRates.Remove(player.PlayerUID);
@@ -1060,8 +1090,12 @@ internal sealed class DirectorAnchorServer : IDisposable
             int? targetChunkZ,
             int dimension,
             int radius,
-            long now)
+            long now,
+            int? offscreenChunkX = null,
+            int? offscreenChunkZ = null)
         {
+            OffscreenChunkX = offscreenChunkX;
+            OffscreenChunkZ = offscreenChunkZ;
             CameraChunkX = cameraChunkX;
             CameraChunkZ = cameraChunkZ;
             TargetChunkX = targetChunkX;
@@ -1091,8 +1125,19 @@ internal sealed class DirectorAnchorServer : IDisposable
                 {
                     yield return (targetX, targetZ);
                 }
+                if (OffscreenChunkX is int offX
+                    && OffscreenChunkZ is int offZ
+                    && (offX != CameraChunkX || offZ != CameraChunkZ)
+                    && (offX != TargetChunkX || offZ != TargetChunkZ))
+                {
+                    yield return (offX, offZ);
+                }
             }
         }
+
+        public int? OffscreenChunkX { get; }
+
+        public int? OffscreenChunkZ { get; }
 
         public int Dimension { get; }
 
@@ -1127,6 +1172,8 @@ internal sealed class DirectorAnchorServer : IDisposable
                 && CameraChunkZ == other.CameraChunkZ
                 && TargetChunkX == other.TargetChunkX
                 && TargetChunkZ == other.TargetChunkZ
+                && OffscreenChunkX == other.OffscreenChunkX
+                && OffscreenChunkZ == other.OffscreenChunkZ
                 && Dimension == other.Dimension
                 && Radius == other.Radius;
     }

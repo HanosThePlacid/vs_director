@@ -45,6 +45,8 @@ internal sealed class DirectorLiveOffscreenSession : IDisposable
 
     internal string OutputCodec => fileSink?.SelectedCodec ?? string.Empty;
 
+    internal int CameraOnlySoundCount => audio?.CameraOnlySoundCount ?? 0;
+
     internal DirectorOpenAlDiagnostics AudioDiagnostics => audio?.Diagnostics ?? default;
 
     internal DirectorOffscreenCameraPose? CurrentPose
@@ -67,7 +69,8 @@ internal sealed class DirectorLiveOffscreenSession : IDisposable
         Func<double, DirectorOffscreenCameraPose?> poseEvaluator,
         Func<Vec3f?> playerPositionEvaluator,
         bool captureDirectorAudio,
-        bool captureVoiceAudio)
+        bool captureVoiceAudio,
+        Func<DirectorOffscreenCameraPose?>? listenerPoseOverride = null)
     {
         this.renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         viewId = Guid.NewGuid();
@@ -87,7 +90,10 @@ internal sealed class DirectorLiveOffscreenSession : IDisposable
             transport);
         sink = obsSink;
         audio = captureDirectorAudio || captureVoiceAudio
-            ? new DirectorOpenAlLoopbackMixer(transport, () => CurrentPose, captureDirectorAudio)
+            ? new DirectorOpenAlLoopbackMixer(
+                transport,
+                listenerPoseOverride is null ? () => CurrentPose : () => listenerPoseOverride() ?? CurrentPose,
+                captureDirectorAudio)
             : null;
     }
 
