@@ -177,7 +177,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Install
 - **Client:** drop the zip into your Mods folder. VSImGui is built in, so no separate download is needed.
 - **Server (optional):** install it on the server only if you want server-wide recording. Players without the mod can still join.
-- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6** build of 1.5.8 is in the files list.
+- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6 / 1.21.7** build of 1.5.8 is in the files list as **1.5.8-rc.1**.
 - **Do not install together with the original VS Director.** If both are loaded, the fork disables itself. Both share the same VSDirector data folders, so switching keeps your replays and projects.
 
 ---
