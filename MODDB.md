@@ -8,6 +8,11 @@
 
 ## What's new in 1.5.8
 
+### Heads up: "Surface only" is now on by default
+When you watch a replay, only the **ground surface** is loaded now: for every 32x32 area, the chunk holding the surface plus the chunk above it (so trees are not cut off). Everything deeper, like caves, mines and rock under the ground, is **not loaded and not shown**. If your replay happens underground, or you want to fly the camera through caves, turn it off: replay panel > Replay range > **Surface only (strict test)**, or Settings > Replay.
+
+**Why:** a 45 minute replay of a big base can hold 7000+ chunks, and most of them are rock nobody ever sees. Skipping them means the game no longer receives, unpacks and builds meshes for all that rock (the server skips sending them too when it runs the mod). Together with the changes below, jumping back and forth in a long replay went from about half a minute to a few seconds.
+
 ### Replays load much faster
 - Terrain loads ring by ring outward from the recording player, with the direction they are heading first. No more far chunks before the ones you are looking at.
 - Only the ground surface is rebuilt by default; buried rock is skipped until the camera goes underground. **Surface only** mode also keeps one chunk above the surface so tree tops are not cut off.
