@@ -24,6 +24,9 @@ public sealed class DirectorReplayDocument
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public string RecordedGameVersion { get; set; } = string.Empty;
+
+    /// <summary>UID of the player who made this client recording; terrain loads around them. Empty for server or old replays.</summary>
+    public string RecorderPlayerUid { get; set; } = string.Empty;
     // Zero identifies a recording made before the native payload layout was tagged.
     public int NativePayloadVersion { get; set; }
     // 2: actor sample pages in the binary delta codec (DirectorReplaySampleCodec.WriteBinary).
@@ -108,6 +111,7 @@ public sealed class DirectorReplayDocument
         {
             SchemaVersion = SchemaVersion,
             RecordedGameVersion = RecordedGameVersion,
+            RecorderPlayerUid = RecorderPlayerUid,
             NativePayloadVersion = NativePayloadVersion,
             Id = Id,
             Name = Name,

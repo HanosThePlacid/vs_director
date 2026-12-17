@@ -23,7 +23,8 @@ public static class DirectorNetwork
             .RegisterMessageType<DirectorPerformanceStatus>()
             .RegisterMessageType<DirectorSpectateInventoryRequest>()
             .RegisterMessageType<DirectorSpectateInventorySlot>()
-            .RegisterMessageType<DirectorSpectateInventorySnapshot>();
+            .RegisterMessageType<DirectorSpectateInventorySnapshot>()
+            .RegisterMessageType<DirectorStrictSurfaceRequest>();
     }
 
     /// <summary>
@@ -426,4 +427,24 @@ public sealed class DirectorRecordingSessionStatus
 
     [ProtoMember(7)]
     public int WorkerCount;
+}
+
+/// <summary>
+/// Strict surface replay test: the server sends this player only these chunks (internal
+/// chunk coordinates, Y includes the dimension offset) while active.
+/// </summary>
+[ProtoContract]
+public sealed class DirectorStrictSurfaceRequest
+{
+    [ProtoMember(1)]
+    public bool Active;
+
+    [ProtoMember(2)]
+    public int[] Xs = [];
+
+    [ProtoMember(3)]
+    public int[] Ys = [];
+
+    [ProtoMember(4)]
+    public int[] Zs = [];
 }

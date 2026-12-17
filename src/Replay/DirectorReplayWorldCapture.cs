@@ -19,8 +19,8 @@ internal static class DirectorReplayWorldCapture
         ClientMain game,
         int requestedRadiusChunks,
         CameraPreset? cameraCenter = null,
-        int blocksBelow = 0,
-        int blocksAbove = 0)
+        int blocksBelow = -1,
+        int blocksAbove = -1)
     {
         if (capi.World.Player?.Entity is not { } player)
         {

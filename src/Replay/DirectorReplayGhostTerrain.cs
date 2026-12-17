@@ -149,6 +149,9 @@ internal sealed class DirectorReplayGhostTerrain
                 chunk.Lighting.FillWithSunlight(sun);
                 chunk.Empty = false;
                 chunk.LightPositions = new HashSet<int>();
+                // Ghost chunks never get the server's mod data: vanilla GetModdata (block
+                // reinforcement in the block info HUD) dereferences it and crashed the game.
+                chunk.ModData ??= new Dictionary<string, byte[]>();
                 MapChunkField.SetValue(chunk, MapChunkFor(map, x, z));
                 LoadedFromServerField.SetValue(chunk, true);
                 using (DirectorGameLock.Enter(gate)) chunks[index] = chunk;

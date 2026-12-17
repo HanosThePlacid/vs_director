@@ -236,7 +236,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
     /// <summary>Radius (chunks) of the area rebuilt first after a jump, and the height layers when underground.</summary>
     private int UpdateWorldScope(DirectorReplayDocument document, double timeSeconds)
     {
-        if (!config.ReplaySeekDynamicScope || !controller.IsActive || controller.CurrentPose is not { } pose)
+        // Near only limits terrain horizontally (X/Z) only: every height layer in the radius is restored.
+        if (!config.ReplaySeekDynamicScope || config.ReplaySeekMode == DirectorReplaySeekMode.NearOnly
+            || !controller.IsActive || controller.CurrentPose is not { } pose)
         {
             scopeUnderground = false; scopePendingSince = -1; scopeChunkY = null;
             return Math.Max(PlaybackPreloadWindowRadiusChunks, config.ReplaySeekNearRadiusChunks);
@@ -279,6 +281,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // Exports never show half-restored far terrain: they always rebuild everything.
         world.SeekMode = IsExporting ? DirectorReplaySeekMode.Full : config.ReplaySeekMode;
         world.SkipBuriedBoxes = !IsExporting && config.ReplaySurfaceChunksOnly;
+        world.FastSeek = !IsExporting && config.ReplayFastSeek;
+        world.SkipFarmlandData = !IsExporting && config.ReplaySkipFarmlandData;
+        world.StrictSurfaceOnly = !IsExporting && config.ReplayStrictSurfaceOnly;
         world.SetObservationChunkY(IsExporting ? null : scopeChunkY);
     }
     private DirectorReplayPreloadColumn? pendingCameraColumn;
@@ -608,6 +613,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 : "ready";
 
     public string PlaybackLoadError => playbackLoadError;
+
+    /// <summary>Seek catch-up counts for the loading text, or null when not seeking.</summary>
+    internal (int ChunksDone, int ChunksTotal, int BlocksDone, int BlocksTotal)? SeekWork
+        => pendingLoad is null && pendingPlaybackStart is null && !playbackChunkBuffering
+            && playback?.WorldPlayback is { IsSynchronizing: true } world ? world.SyncWork() : null;
 
     public bool IsIndexing => store?.IsIndexing == true;
 
@@ -961,6 +971,71 @@ internal sealed partial class DirectorReplayManager : IDisposable
             truncated: false) { ObservationColumns = observation };
     }
 
+    /// <summary>Lines for the replay debug overlay; empty when no replay is playing.</summary>
+    internal List<string> DebugOverlayLines()
+    {
+        var lines = new List<string>();
+        if (playback is not { } active) return lines;
+        var doc = active.Document;
+        double t = active.TimeSeconds;
+        static string Clock(double s) => $"{(int)(s / 60)}:{s % 60:00.0}";
+        lines.Add($"Time {Clock(t)} / {Clock(doc.DurationSeconds)}");
+        if (active.WorldPlayback is { } world)
+        {
+            var s = world.DebugStats();
+            int restorable = s.Recorded - s.Buried;
+            lines.Add($"World applied {Clock(s.Applied)}  phase {s.Phase}");
+            if (s.SyncReason.Length > 0 && world.IsSynchronizing) lines.Add($"Catching up: {s.SyncReason}");
+            lines.Add($"Chunks done {restorable - s.Pending}/{restorable}  (queued {s.Pending}, near camera {s.PendingNear})");
+            lines.Add($"Map squares 32x32 (top-down) done {s.ColumnsDone}/{s.ColumnsTotal}");
+            lines.Add(s.Surface < 0 ? "Surface chunks: computing..."
+                : $"Surface chunks done {s.Surface - s.SurfacePending}/{s.Surface}");
+            lines.Add($"Buried chunks skipped {s.Buried}  recorded total {s.Recorded}");
+            lines.Add($"Recorded chunks loaded on client {s.LoadedOnClient}/{s.Recorded}");
+            lines.Add($"Observation columns {s.ObservationColumns}  server request columns {lastStreamingPlan?.ExpandedColumns.Count ?? 0}");
+            if (s.UndergroundY is { } y) lines.Add($"Underground scope chunk Y {y.Min}..{y.Max}");
+            lines.Add($"Chunk redraws queued {s.Redraws}");
+            if (ReplayStrictSurfaceTessellationPatch.Active)
+                lines.Add($"Strict surface: meshes skipped {ReplayStrictSurfaceTessellationPatch.SkippedCount}, chunks hidden {HiddenUnrecordedChunks}");
+            lines.Add($"Block changes last 1 min {s.Changes1Min}  5 min {s.Changes5Min}  10 min {s.Changes10Min}  (total {s.ChangesTotal})");
+        }
+        else lines.Add("World snapshot not applied");
+        int visible = 0, players = 0, playersVisible = 0, ghosts = 0;
+        foreach (var binding in active.Bindings)
+        {
+            bool shown = DirectorReplayMath.IsActorVisible(binding.Track, t);
+            if (shown) visible++;
+            if (binding.IsGhost) ghosts++;
+            if (!string.IsNullOrWhiteSpace(binding.Track.PlayerUid)) { players++; if (shown) playersVisible++; }
+        }
+        lines.Add($"Entities loaded {active.Bindings.Count} (visible now {visible}, ghosts {ghosts})  recorded tracks {doc.Actors.Count}");
+        lines.Add($"Players loaded {players} (visible now {playersVisible})");
+        lines.Add($"Client world entities {capi.World.LoadedEntities.Count}");
+        if (active.ProfileFrames > 0)
+            lines.Add($"Replay update avg {active.ProfileTotalMs / active.ProfileFrames:0.00} ms  peak {active.ProfilePeakMs:0.00} ms");
+        lines.Add($"Seek mode {config.ReplaySeekMode}  fast seek {(config.ReplayFastSeek ? "on" : "off")}  surface only {(config.ReplaySurfaceChunksOnly ? "on" : "off")}  skip farmland data {(config.ReplaySkipFarmlandData ? "on" : "off")}");
+        if (CurrentTerrainFocus is { } f)
+            lines.Add($"Focus chunk {Math.Floor(f.X)},{Math.Floor(f.Z)}  ahead {Math.Floor(f.AheadX)},{Math.Floor(f.AheadZ)}");
+        return lines;
+    }
+
+    private DirectorReplayDocument? recordedColumnsDocument;
+    private DirectorReplayPreloadColumn[] recordedColumns = [];
+
+    /// <summary>Every column the replay holds terrain for (computed once per replay).</summary>
+    private DirectorReplayPreloadColumn[] RecordedColumns(DirectorReplayDocument document)
+    {
+        if (!ReferenceEquals(recordedColumnsDocument, document))
+        {
+            recordedColumnsDocument = document;
+            recordedColumns = document.WorldSnapshot.Chunks
+                .Where(c => c is not null)
+                .Select(c => new DirectorReplayPreloadColumn(c.ChunkX, c.ChunkZ, c.Dimension))
+                .Distinct().ToArray();
+        }
+        return recordedColumns;
+    }
+
     private DirectorReplayPreloadPlan BuildPlaybackPreloadWindow(
         DirectorReplayDocument document,
         double timeSeconds,
@@ -1018,19 +1093,20 @@ internal sealed partial class DirectorReplayManager : IDisposable
             }
         }
 
-        // Every recorded player keeps a fixed radius of chunks around them, whatever the near radius is.
+        // The recording player keeps a fixed radius of chunks around them and along where they
+        // go next (one point per second up to TerrainLookAheadSeconds). Other players get none:
+        // a circle around each one restored far islands before the ground next to the player.
         int playerRadius = config.ReplayPlayerChunkRadius;
         List<DirectorReplayPreloadColumn> playerCenters = new();
         if (playerRadius > 0)
         {
-            double at = Math.Clamp(timeSeconds, 0d, document.DurationSeconds);
-            foreach (DirectorReplayActorTrack actor in document.Actors)
+            double now = Math.Clamp(timeSeconds, 0d, document.DurationSeconds);
+            for (int step = 0; step <= (int)TerrainLookAheadSeconds; step++)
             {
-                if (actor is null || string.IsNullOrWhiteSpace(actor.PlayerUid) || actor.Samples is not { Count: > 0 }
-                    || !DirectorReplayMath.IsActorVisible(actor, at)
-                    || !DirectorReplayMath.TrySample(actor, at, out DirectorReplayActorSample sample)
-                    || !double.IsFinite(sample.X) || !double.IsFinite(sample.Z) || sample.Dimension < 0) continue;
-                var column = new DirectorReplayPreloadColumn((int)Math.Floor(sample.X / 32d), (int)Math.Floor(sample.Z / 32d), sample.Dimension);
+                double at = Math.Min(document.DurationSeconds, now + step);
+                if (!DirectorReplayAnchorSelector.TrySelect(document, at, preferredPlayerUid, out DirectorReplayAnchorPose pathPose)
+                    || !double.IsFinite(pathPose.X) || !double.IsFinite(pathPose.Z) || pathPose.Dimension < 0) continue;
+                var column = new DirectorReplayPreloadColumn((int)Math.Floor(pathPose.X / 32d), (int)Math.Floor(pathPose.Z / 32d), pathPose.Dimension);
                 if (!playerCenters.Contains(column)) playerCenters.Add(column);
             }
         }
@@ -1084,8 +1160,18 @@ internal sealed partial class DirectorReplayManager : IDisposable
         bool InPlan(DirectorReplayPreloadColumn column) => !excluded.Contains(column) && column.X >= 0 && column.Z >= 0
             && column.X < game.WorldMap.ChunkMapSizeX && column.Z < game.WorldMap.ChunkMapSizeZ;
         var observation = centers.Concat(window).Distinct().Where(InPlan).ToArray();
-        var columns = observation.Concat(DirectorReplayPreloadPlanner.NormalizeOverrideColumns(document.IncludedPreloadColumns))
-            .Concat(fallbackPlan.ExpandedColumns).Where(InPlan)
+        // The server sends columns in list order. After the observation window, every recorded
+        // column follows ring by ring out from the recording player (the way ahead counts as
+        // nearer), then the rest of the route. The route used to come straight after the
+        // window, so far spots along the player's later path loaded as islands before the
+        // ground next to the player.
+        DirectorReplayTerrainFocus? focus = ReplayTerrainFocus(document, timeSeconds);
+        var rest = DirectorReplayPreloadPlanner.NormalizeOverrideColumns(document.IncludedPreloadColumns)
+            .Concat(RecordedColumns(document))
+            .Concat(fallbackPlan.ExpandedColumns).Where(InPlan).Distinct();
+        if (focus is { } ringFocus)
+            rest = rest.OrderBy(c => Math.Floor(ringFocus.RingDistance(c.X + 0.5d, c.Z + 0.5d)));
+        var columns = observation.Concat(rest)
             .Distinct().Take(DirectorReplayPreloadPlanner.MaxExpandedColumns).ToArray();
         lastRoute = fallbackPlan;
         lastObservationCenters = centers;
@@ -2068,6 +2154,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             Name = name,
             WorldId = capi.World.SavegameIdentifier ?? string.Empty,
             RecordedGameVersion = Vintagestory.API.Config.GameVersion.LongGameVersion,
+            RecorderPlayerUid = capi.World.Player?.PlayerUID ?? string.Empty,
             NativePayloadVersion = DirectorReplayDocument.CurrentNativePayloadVersion,
             CreatedUtc = DateTimeOffset.UtcNow,
             SampleRate = DirectorReplayMath.NormalizeSampleRate(config.ReplaySampleRate),
@@ -4784,13 +4871,28 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private DirectorReplayTerrainHider? terrainHider;
 
+    private void SendStrictSurface(HashSet<(int X, int Y, int Z)>? boxes)
+    {
+        if (capi.Network.GetChannel(VSDirector.Networking.DirectorNetwork.ChannelName) is not IClientNetworkChannel channel) return;
+        var request = new VSDirector.Networking.DirectorStrictSurfaceRequest { Active = boxes is not null };
+        if (boxes is not null)
+        {
+            request.Xs = boxes.Select(b => b.X).ToArray();
+            request.Ys = boxes.Select(b => b.Y).ToArray();
+            request.Zs = boxes.Select(b => b.Z).ToArray();
+        }
+        try { VSDirector.Networking.DirectorNetwork.TrySendPacket(channel, request); }
+        catch (Exception exception) { capi.Logger.Warning("VS Director: strict surface request failed: {0}", exception.Message); }
+    }
+
     /// <summary>Loaded chunks hidden because the playing replay did not record them.</summary>
     public int HiddenUnrecordedChunks => terrainHider?.HiddenCount ?? 0;
 
     private void UpdateTerrainHider()
     {
         DirectorReplayDocument? document = playback?.Document;
-        if (document is null || !config.ReplayHideUnrecordedTerrain || document.WorldSnapshot.Chunks.Count == 0)
+        bool strict = config.ReplayStrictSurfaceOnly && !IsExporting;
+        if (document is null || !(config.ReplayHideUnrecordedTerrain || strict) || document.WorldSnapshot.Chunks.Count == 0)
         {
             StopTerrainHider();
             return;
@@ -4800,6 +4902,23 @@ internal sealed partial class DirectorReplayManager : IDisposable
         {
             StopTerrainHider();
             terrainHider = new DirectorReplayTerrainHider(game, document);
+        }
+        // Strict surface test: hide every box that is not surface, live or recorded.
+        if (strict && !terrainHider.HasAllowList && playback?.WorldPlayback?.SurfaceBoxes is { } surface)
+        {
+            terrainHider.SetAllowed(surface);
+            // Never build meshes for anything else either.
+            var internalBoxes = surface
+                .Select(b => (b.X, b.Y + b.Dimension * GlobalConstants.DimensionSizeInChunks, b.Z)).ToHashSet();
+            ReplayStrictSurfaceTessellationPatch.SetAllowed(internalBoxes, game);
+            // And ask the server (when it runs VS Director) not to send anything else.
+            SendStrictSurface(internalBoxes);
+        }
+        else if (!strict && terrainHider.HasAllowList)
+        {
+            terrainHider.SetAllowed(null);
+            ReplayStrictSurfaceTessellationPatch.SetAllowed(null, game);
+            SendStrictSurface(null);
         }
 
         // Real time, not game time: exports and the singleplayer pause menu
@@ -4915,6 +5034,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
     {
         DirectorReplayTerrainHider? hider = terrainHider;
         terrainHider = null;
+        // Replay closed or hiding off: build the meshes the strict surface test skipped.
+        if (ReplayStrictSurfaceTessellationPatch.Active)
+        {
+            ReplayStrictSurfaceTessellationPatch.SetAllowed(null, game);
+            SendStrictSurface(null);
+        }
         try
         {
             hider?.Restore();

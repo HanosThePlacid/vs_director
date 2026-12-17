@@ -1294,6 +1294,21 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
     internal DirectorConfig Config => config;
 
+    internal void SetReplayStrictSurface(bool strict)
+    {
+        config.ReplayStrictSurfaceOnly = strict;
+        SaveConfig();
+    }
+
+    internal void SetReplayDebugOverlay(bool show)
+    {
+        config.ReplayDebugOverlay = show;
+        SaveConfig();
+    }
+
+    internal bool ReplayDebugOverlayWanted => config.ReplayDebugOverlay && replay?.IsPlaying == true && !IsReplayExporting;
+    internal List<string> ReplayDebugOverlayLines() => replay?.DebugOverlayLines() ?? new();
+
     internal void SetHideUnrecordedTerrain(bool hide)
     {
         config.ReplayHideUnrecordedTerrain = hide;
@@ -1731,6 +1746,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         modelOutlineRenderer = new DirectorModelOutlineRenderer(api, config, HasPermission);
         replayCompositionOverlay = new DirectorReplayCompositionOverlay(api);
         replayProgressOverlay = new DirectorReplayProgressOverlay(api, this);
+        replayDebugOverlay = new DirectorReplayDebugOverlay(api, this);
         replayScreenEffects = new VSDirector.Gui.DirectorReplayScreenEffectsRenderer(api);
 
         harmony = new Harmony(HarmonyId);
@@ -1750,6 +1766,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         ReplayChunkTessellationRevisionPatch.TryPatch(harmony, api.Logger);
         ReplayRemoteChunkPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayMeshUploadPriorityPatch.TryPatch(harmony, api.Logger);
+        ReplayStrictSurfaceTessellationPatch.TryPatch(harmony, api.Logger);
+        ReplayPauseFreezePatch.TryPatch(harmony, api.Logger);
         ReplayBlockEntityStateCapturePatch.TryPatch(harmony, api.Logger);
         DirectorGreenScreenRenderPatch.TryPatch(harmony, api.Logger);
         DirectorReplayWorldRenderPatch.TryPatch(harmony, api.Logger);
@@ -1803,6 +1821,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (capi is not null) VSDirector.HeadTracking.VsdofModSystem.Dispose();
         replayProgressOverlay?.Dispose();
         replayProgressOverlay = null;
+        replayDebugOverlay?.Dispose();
+        replayDebugOverlay = null;
         DirectorImGuiRuntime.Dispose();
         if (capi != null)
         {
@@ -8183,6 +8203,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             };
             error = string.Empty;
             capi.Logger.Notification("VS Director: offscreen multi-view renderer initialized.");
+            VSDirector.Recording.DirectorOpenAlLoopbackMixer.Trace = line => capi.Logger.Notification(line);
             return true;
         }
         catch (Exception exception)
@@ -15001,6 +15022,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         RestoreWorkspaceAfterReplayExport();
         UpdateReplayViewportTimeline();
         replayProgressOverlay?.Update();
+        replayDebugOverlay?.Update();
     }
 
     private void UpdateReplayViewportTimeline()
@@ -16157,6 +16179,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
         {
             loaded = api.LoadModConfig<DirectorConfig>(ConfigFileName) ?? new DirectorConfig();
             loaded.Normalize();
+            // User request (2026-12-16): strict surface on with every new version until they say otherwise.
+            string version = Mod.Info.Version;
+            if (loaded.ReplayStrictSurfaceForcedVersion != version)
+            {
+                loaded.ReplayStrictSurfaceOnly = true;
+                loaded.ReplayStrictSurfaceForcedVersion = version;
+            }
         }
         catch (Exception ex)
         {

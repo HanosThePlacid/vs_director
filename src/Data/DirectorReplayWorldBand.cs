@@ -5,8 +5,8 @@ public static class DirectorReplayWorldBand
 {
     /// <summary>
     /// Chunk rows (inclusive) covering <paramref name="centerY"/> - <paramref name="blocksBelow"/>
-    /// to <paramref name="centerY"/> + <paramref name="blocksAbove"/>. Non-positive limits, or a
-    /// non-finite center, keep the whole column.
+    /// to <paramref name="centerY"/> + <paramref name="blocksAbove"/>. 0 = only the center's own chunk
+    /// on that side. Negative limits, or a non-finite center, keep the whole column.
     /// </summary>
     public static (int First, int Last) ChunkRange(
         double centerY,
@@ -16,7 +16,7 @@ public static class DirectorReplayWorldBand
         int chunkSize)
     {
         int last = Math.Max(0, columnChunks - 1);
-        if (blocksBelow <= 0 || blocksAbove <= 0 || !double.IsFinite(centerY) || chunkSize <= 0)
+        if (blocksBelow < 0 || blocksAbove < 0 || !double.IsFinite(centerY) || chunkSize <= 0)
         {
             return (0, last);
         }

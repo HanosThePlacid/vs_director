@@ -906,14 +906,14 @@ internal sealed class DirectorImGuiForm
         });
     }
     /// <summary>Drag slider over whole steps (e.g. chunks of 32 blocks); shows the value in units, with an optional (?) tooltip.</summary>
-    public void StepSlider(string label, int value, int step, int maxSteps, string unitFormat, Action<int> changed, string? help = null)
+    public void StepSlider(string label, int value, int step, int maxSteps, string unitFormat, Action<int> changed, string? help = null, int minSteps = 1)
     {
-        int steps = Math.Clamp((int)Math.Round(value / (double)step), 1, maxSteps);
+        int steps = Math.Clamp((int)Math.Round(value / (double)step), minSteps, maxSteps);
         AddField(label, () =>
         {
             if (help is not null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
             else ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderInt("##steps", ref steps, 1, maxSteps, string.Format(unitFormat, steps * step), ImGuiSliderFlags.AlwaysClamp))
+            if (ImGui.SliderInt("##steps", ref steps, minSteps, maxSteps, string.Format(unitFormat, steps * step), ImGuiSliderFlags.AlwaysClamp))
                 changed(steps * step);
             if (help is null) return;
             ImGui.SameLine();

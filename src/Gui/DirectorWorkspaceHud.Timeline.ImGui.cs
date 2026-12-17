@@ -354,11 +354,10 @@ internal sealed partial class DirectorWorkspaceHud
             return;
         }
         replayTimelineAutoFitReplayId = replayId;
-        if (durationTicks * ReplayTimelinePixelsPerTick > contentWidth)
-        {
-            replayTimelineFitPixelsPerTick = contentWidth / Math.Max(1, durationTicks);
-            replayTimelineScrollTicks = 0d;
-        }
+        // Always fit a newly opened replay: the zoom of a long replay left a short one a few
+        // pixels wide, with element keys stacked and impossible to drag.
+        replayTimelineFitPixelsPerTick = contentWidth / Math.Max(1, durationTicks);
+        replayTimelineScrollTicks = 0d;
     }
 
     private bool collapseReplayVoices;

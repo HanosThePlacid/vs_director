@@ -68,6 +68,18 @@ internal sealed class DirectorReplayTerrainHider
 
     public int HiddenCount => hidden.Count;
 
+    // Strict surface test: when set, only these chunks stay visible (recorded or not).
+    private HashSet<long>? allowed;
+
+    /// <summary>Show only these recorded boxes (chunk coordinates); null shows every recorded chunk again.</summary>
+    public void SetAllowed(IEnumerable<(int X, int Y, int Z, int Dimension)>? boxes)
+    {
+        allowed = boxes is null ? null : boxes.Select(b => Index(b.X, b.Y, b.Z, b.Dimension)).ToHashSet();
+        nextScan = 0;
+    }
+
+    public bool HasAllowList => allowed is not null;
+
     public void Update(double nowSeconds)
     {
         if (failed || !HasRecordedTerrain || nowSeconds < nextScan)
@@ -83,7 +95,7 @@ internal sealed class DirectorReplayTerrainHider
 
         foreach ((long index, ClientChunk chunk) in scratch)
         {
-            if (recorded.Contains(index))
+            if (allowed?.Contains(index) ?? recorded.Contains(index))
             {
                 if (hidden.Remove(index))
                 {

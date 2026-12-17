@@ -322,6 +322,32 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
         }
     }
 
+    /// <summary>Set by the mod system: one log line per sound location and outcome (diagnostics).</summary>
+    internal static Action<string>? Trace;
+    private readonly HashSet<string> traced = new();
+
+    private void Note(SoundParams parameters, string outcome)
+    {
+        if (Trace is null) return;
+        string key = (parameters.Location?.ToString() ?? "?") + "|" + outcome;
+        if (traced.Count > 2000 || !traced.Add(key)) return;
+        Trace("VS Director offscreen audio: " + parameters.Location + " (" + parameters.SoundType
+            + ", relative " + parameters.RelativePosition + ", range " + parameters.Range + ") -> " + outcome);
+    }
+
+    /// <summary>
+    /// Where a game sound is in the world. Player-attached sounds (RelativePosition, e.g. the
+    /// local player's own Ricochet gunshots and reloads) sit at the player plus their offset;
+    /// they used to be dropped, so the offscreen camera never heard the player's own shots.
+    /// </summary>
+    private static Vec3f WorldPosition(SoundParams parameters, float playerX, float playerY, float playerZ)
+    {
+        Vec3f offset = parameters.Position ?? new Vec3f();
+        return parameters.RelativePosition
+            ? new Vec3f(playerX + offset.X, playerY + offset.Y, playerZ + offset.Z)
+            : parameters.Position ?? new Vec3f(playerX, playerY, playerZ);
+    }
+
     private void SyncSounds(DirectorOpenAlNative openAl)
     {
         LoadedSoundNative[] active = SnapshotLoadedSounds();
@@ -343,6 +369,7 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
             int state = SourceState(sound);
             if (state is not (PlayingState or PausedState))
             {
+                if (!mirrors.ContainsKey(sound)) Note(parameters, "not playing (state " + state + ")");
                 initialPlaybackPositions.Remove(sound);
                 if (mirrors.Remove(sound, out MirrorSound? stopped))
                 {
@@ -351,21 +378,11 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
                 continue;
             }
 
-            if (DirectorSoundSpatialPolicy.AnchorRelativeSoundToWorld(
-                    parameters.RelativePosition,
-                    parameters.SoundType))
-            {
-                initialPlaybackPositions.Remove(sound);
-                if (mirrors.Remove(sound, out MirrorSound? excluded))
-                {
-                    excluded.Dispose(openAl);
-                }
-                continue;
-            }
 
             if (SampleField?.GetValue(sound) is not AudioMetaData sample
                 || sample.Pcm is not { Length: > 0 })
             {
+                Note(parameters, "skipped: no PCM sample");
                 continue;
             }
 
@@ -373,16 +390,19 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
             if (!mirrors.TryGetValue(sound, out MirrorSound? mirror))
             {
                 // Sounds the camera cannot hear never take one of the limited sources.
-                if (outOfRange) continue;
+                if (outOfRange) { Note(parameters, "skipped: out of camera range"); continue; }
                 if (mirrors.Count + directSounds.Count >= MaximumGameAudioSources)
                 {
+                    Note(parameters, "skipped: source limit " + MaximumGameAudioSources);
                     continue;
                 }
                 mirror = MirrorSound.TryCreate(openAl, sound, parameters, sample);
                 if (mirror is null)
                 {
+                    Note(parameters, "skipped: mirror create failed (" + sample.Channels + " ch, " + sample.BitsPerSample + " bit, " + sample.Rate + " Hz)");
                     continue;
                 }
+                Note(parameters, "mirrored");
                 if (initialPlaybackPositions.Remove(sound, out float initialPlayback)
                     && initialPlayback > 0f)
                 {
@@ -412,8 +432,9 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
     /// </summary>
     private bool OutOfCameraRange(SoundParams parameters)
     {
-        if (parameters.RelativePosition || parameters.Position is not { } position) return false;
+        if (DirectorSoundSpatialPolicy.PlaysAtListener(parameters.RelativePosition, parameters.Position, parameters.SoundType)) return false;
         if (!float.IsFinite(listenerX) || !float.IsFinite(listenerY) || !float.IsFinite(listenerZ)) return false;
+        Vec3f position = WorldPosition(parameters, playerX, playerY, playerZ);
         float dx = position.X - listenerX, dy = position.Y - listenerY, dz = position.Z - listenerZ;
         float range = Math.Max(1f, parameters.Range);
         return dx * dx + dy * dy + dz * dz > range * range;
@@ -710,8 +731,8 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
                 sample.Pcm,
                 sample.Channels,
                 sample.BitsPerSample,
-                !parameters.RelativePosition
-                    || !DirectorSoundSpatialPolicy.KeepListenerRelative(parameters.SoundType));
+                !DirectorSoundSpatialPolicy.PlaysAtListener(
+                    parameters.RelativePosition, parameters.Position, parameters.SoundType));
 
         internal void Synchronize(
             DirectorOpenAlNative openAl,
@@ -722,11 +743,12 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
         {
             float nextPitch = Math.Clamp(parameters.Pitch + PitchOffset(original), 0.1f, 3f);
             float nextVolume = muted ? 0f : Math.Clamp(parameters.Volume * GlobalVolume(parameters.SoundType), 0f, 1f);
-            bool nextRelative = parameters.RelativePosition
-                && DirectorSoundSpatialPolicy.KeepListenerRelative(parameters.SoundType);
-            float nextX = parameters.Position?.X ?? (nextRelative ? 0f : playerPosition.X);
-            float nextY = parameters.Position?.Y ?? (nextRelative ? 0f : playerPosition.Y);
-            float nextZ = parameters.Position?.Z ?? (nextRelative ? 0f : playerPosition.Z);
+            bool nextRelative = DirectorSoundSpatialPolicy.PlaysAtListener(
+                parameters.RelativePosition, parameters.Position, parameters.SoundType);
+            Vec3f world = nextRelative
+                ? parameters.Position ?? new Vec3f()
+                : WorldPosition(parameters, playerPosition.X, playerPosition.Y, playerPosition.Z);
+            float nextX = world.X, nextY = world.Y, nextZ = world.Z;
             if (nextPitch != pitch)
             {
                 openAl.SetSourcePitch(Source, nextPitch);
@@ -949,8 +971,10 @@ internal sealed class DirectorOpenAlLoopbackMixer : IDisposable
 
             float yaw = listener.Yaw * GameMath.DEG2RAD;
             Vec3f forward = EntityPos.GetViewVector(0f, yaw);
-            float rightX = forward.Z;
-            float rightZ = -forward.X;
+            // Right = forward x up (VS: X east, Y up, Z south). Was the left vector: voices
+            // came out of the wrong ear.
+            float rightX = -forward.Z;
+            float rightZ = forward.X;
             float pan = Math.Clamp((dx * rightX + dz * rightZ) / horizontalLength, -1f, 1f);
             leftGain = gain * MathF.Sqrt(0.5f * (1f - pan));
             rightGain = gain * MathF.Sqrt(0.5f * (1f + pan));

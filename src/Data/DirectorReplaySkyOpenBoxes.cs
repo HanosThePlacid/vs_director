@@ -3,78 +3,77 @@ using System.Collections;
 namespace VSDirector.Data;
 
 /// <summary>
-/// Finds the recorded chunks (32x32x32 boxes) that hold air connected to the sky: the
-/// surface, and caves or ravines open to it. Air is flooded from the top face of the
-/// highest recorded box in each column, across box borders. Boxes the flood never
-/// reaches are buried rock (or closed caves) that a camera above ground cannot see.
+/// Finds the recorded chunks (32x32x32 boxes) that hold the ground surface: exactly one box per
+/// 32x32 map square, the one holding the most topmost solid blocks of its block columns,
+/// plus the box directly above it (tree tops).
+/// Everything else (cliff sides, caves, rock under the surface, slopes crossing into the next
+/// box) counts as buried and is skipped while the camera stays above ground.
 /// </summary>
 public static class DirectorReplaySkyOpenBoxes
 {
     private const int Size = 32;
     private const int Volume = Size * Size * Size;
 
+    /// <summary>Blocks below the topmost solid block still counted as surface (ground under trees).</summary>
+    public const int GroundDepth = 12;
+
     public static HashSet<(int X, int Y, int Z, int Dimension)> Compute(
         IReadOnlyList<DirectorReplayChunkSnapshot> chunks, CancellationToken cancel = default)
     {
         var open = new HashSet<(int, int, int, int)>();
-        var boxes = new Dictionary<(int X, int Y, int Z, int D), BitArray>();
-        var top = new Dictionary<(int X, int Z, int D), int>();
-        int[] ids = new int[Volume];
+        var columns = new Dictionary<(int X, int Z, int D), List<DirectorReplayChunkSnapshot>>();
         foreach (DirectorReplayChunkSnapshot chunk in chunks)
         {
-            cancel.ThrowIfCancellationRequested();
             if (chunk is null) continue;
-            var key = (chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ, chunk.Dimension);
             if (chunk.SolidRuns is null || chunk.SolidRuns.Count == 0)
             {
-                open.Add(key); // nothing to judge: keep it
+                open.Add((chunk.ChunkX, chunk.ChunkY, chunk.ChunkZ, chunk.Dimension)); // nothing to judge: keep it
                 continue;
             }
-            DirectorReplayChunkCodec.DecodeInto(chunk.SolidRuns, ids);
-            var passable = new BitArray(Volume);
-            for (int i = 0; i < Volume; i++) passable[i] = ids[i] == 0;
-            boxes[key] = passable;
             var column = (chunk.ChunkX, chunk.ChunkZ, chunk.Dimension);
-            if (!top.TryGetValue(column, out int y) || chunk.ChunkY > y) top[column] = chunk.ChunkY;
+            if (!columns.TryGetValue(column, out var list)) columns[column] = list = new();
+            list.Add(chunk);
         }
 
-        var reached = new Dictionary<(int, int, int, int), BitArray>();
-        var queue = new Queue<((int X, int Y, int Z, int D) Box, int Index)>();
-        void Visit((int X, int Y, int Z, int D) box, int index)
+        int[] ids = new int[Volume];
+        var topY = new int[Size * Size];
+        foreach (((int cx, int cz, int d), List<DirectorReplayChunkSnapshot> boxes) in columns)
         {
-            if (!boxes.TryGetValue(box, out BitArray? passable) || !passable[index]) return;
-            if (!reached.TryGetValue(box, out BitArray? seen)) reached[box] = seen = new BitArray(Volume);
-            if (seen[index]) return;
-            seen[index] = true;
-            open.Add(box);
-            queue.Enqueue((box, index));
-        }
-
-        // Sky: the top face of the highest recorded box in every column.
-        foreach (((int x, int z, int d), int y) in top)
-            for (int lz = 0; lz < Size; lz++)
-                for (int lx = 0; lx < Size; lx++)
-                    Visit((x, y, z, d), (31 * Size + lz) * Size + lx);
-
-        int steps = 0;
-        while (queue.Count > 0)
-        {
-            if ((++steps & 0xFFFF) == 0) cancel.ThrowIfCancellationRequested();
-            ((int X, int Y, int Z, int D) box, int index) = queue.Dequeue();
-            int lx = index % Size, lz = index / Size % Size, ly = index / (Size * Size);
-            Step(box, lx - 1, ly, lz); Step(box, lx + 1, ly, lz);
-            Step(box, lx, ly - 1, lz); Step(box, lx, ly + 1, lz);
-            Step(box, lx, ly, lz - 1); Step(box, lx, ly, lz + 1);
+            cancel.ThrowIfCancellationRequested();
+            boxes.Sort((a, b) => b.ChunkY.CompareTo(a.ChunkY));
+            Array.Fill(topY, int.MinValue);
+            int found = 0;
+            // Top down: the first solid block of each (x, z) is its surface.
+            foreach (DirectorReplayChunkSnapshot box in boxes)
+            {
+                if (found == Size * Size) break;
+                DirectorReplayChunkCodec.DecodeInto(box.SolidRuns, ids);
+                for (int lz = 0; lz < Size; lz++)
+                    for (int lx = 0; lx < Size; lx++)
+                    {
+                        int column = lz * Size + lx;
+                        if (topY[column] != int.MinValue) continue;
+                        for (int ly = Size - 1; ly >= 0; ly--)
+                            if (ids[(ly * Size + lz) * Size + lx] != 0)
+                            {
+                                topY[column] = box.ChunkY * Size + ly;
+                                found++;
+                                break;
+                            }
+                    }
+            }
+            // One box per 32x32 map square: the one holding the most top-surface blocks.
+            var votes = new Dictionary<int, int>();
+            foreach (int y in topY)
+                if (y != int.MinValue) votes[y >> 5] = votes.GetValueOrDefault(y >> 5) + 1;
+            if (votes.Count > 0)
+            {
+                int surfaceY = votes.MaxBy(v => v.Value).Key;
+                open.Add((cx, surfaceY, cz, d));
+                // Plus the box above, so tree tops reaching past the surface box are not cut off.
+                open.Add((cx, surfaceY + 1, cz, d));
+            }
         }
         return open;
-
-        void Step((int X, int Y, int Z, int D) box, int lx, int ly, int lz)
-        {
-            int bx = box.X, by = box.Y, bz = box.Z;
-            if (lx < 0) { lx += Size; bx--; } else if (lx >= Size) { lx -= Size; bx++; }
-            if (ly < 0) { ly += Size; by--; } else if (ly >= Size) { ly -= Size; by++; }
-            if (lz < 0) { lz += Size; bz--; } else if (lz >= Size) { lz -= Size; bz++; }
-            Visit((bx, by, bz, box.D), (ly * Size + lz) * Size + lx);
-        }
     }
 }

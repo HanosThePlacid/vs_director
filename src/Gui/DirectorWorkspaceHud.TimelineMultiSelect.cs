@@ -92,6 +92,8 @@ internal sealed partial class DirectorWorkspaceHud
             return false;
         }
 
+        // A key near the cursor (wider grab zone than the hit box) is a drag, not a box select.
+        if (!shift && FindReplayElementKeyframeAt(mouseX, mouseY) is not null) return false;
         if (!shift) replayMultiSelection.Clear();
         replayMarqueeBaseSelection.Clear();
         replayMarqueeBaseSelection.UnionWith(replayMultiSelection);

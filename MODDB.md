@@ -1,10 +1,42 @@
-# VS Director Fork 1.5.7
+# VS Director Fork 1.5.8
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
 > Alpha: expect bugs. Please report fork bugs on this page's issue tracker, not to the original author.
 
 ---
+
+## What's new in 1.5.8
+
+### Replays load much faster
+- Terrain loads ring by ring outward from the recording player, with the direction they are heading first. No more far chunks before the ones you are looking at.
+- Only the ground surface is rebuilt by default; buried rock is skipped until the camera goes underground. **Surface only** mode also keeps one chunk above the surface so tree tops are not cut off.
+- Seeking restores chunks in parallel. A 37 minute jump takes about 13 seconds.
+- Farmland data is skipped (it was most of a big base's block data). Blocks are still restored.
+- Honest loading bar: shows chunks near the camera and changed blocks left.
+- Replays start with the camera behind the recording player.
+- 4 chunks around every recorded player are always loaded.
+
+### Recording
+- Up to 512 creatures, players and vehicles recorded at once (was 256). Vehicles (e.g. Ricochet trucks and tanks) are kept before creatures.
+- Long sessions can be split every N minutes.
+- Replays that visited another dimension (PvP arena, minidimension) show their terrain and actors again.
+
+### Offscreen camera (OBS)
+- The offscreen camera hears from its own position, or from the player's (new **Audio at player** setting). With the mod on the server, sounds near the camera are sent to you even when you are far away.
+- Fixed: music faded out when you walked away from the camera.
+- Fixed: voices came out of the wrong ear.
+- Fixed: your own sounds attached to the player (e.g. Ricochet gunshots and reloads) were missing.
+
+### Timeline
+- Option to fold all players' voice rows into one.
+- Follow element start and end keys can be dragged apart when they overlap; clicks hit the right track with voices folded.
+- Pausing a replay freezes foliage, water, fog and particles.
+- Ghost player nametags.
+
+### Fixes
+- Crash when hovering crops on replay terrain built on your client (watching another server's replay).
+- Fixed timeline sliders and keyframe dragging.
 
 ## What's new in 1.5.7
 
@@ -140,7 +172,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Install
 - **Client:** drop the zip into your Mods folder. VSImGui is built in, so no separate download is needed.
 - **Server (optional):** install it on the server only if you want server-wide recording. Players without the mod can still join.
-- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6** build is available as a release candidate (1.5.7-rc.12) in the files list.
+- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6** build of 1.5.8 is in the files list.
 - **Do not install together with the original VS Director.** If both are loaded, the fork disables itself. Both share the same VSDirector data folders, so switching keeps your replays and projects.
 
 ---

@@ -1406,6 +1406,32 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
                 ? CurrentReplayViewportTimeline().ElementKeyframes.FirstOrDefault(keyframe =>
                     keyframe.Id == replayAuxiliaryKeyframeDragId)
                 : null;
+            if (draggedElement is not null && !replayAuxiliaryKeyframeDragMoved
+                && draggedElement.TrackType == DirectorReplayElementTrackType.FollowEntity
+                && Math.Abs(args.X - replayAuxiliaryDragMouseX) >= GuiElement.scaled(3))
+            {
+                // Start and end keys drawn on top of each other: the drag direction picks
+                // which one moves (left = start, right = end), so each can be dragged alone.
+                var wantRole = args.X < replayAuxiliaryDragMouseX
+                    ? DirectorReplayFollowEntityKeyframeRole.Start
+                    : DirectorReplayFollowEntityKeyframeRole.End;
+                double pixelsPerSecond = GuiElement.scaled(ReplayTimelinePixelsPerTick) * ReplayTimelineTicksPerSecond;
+                var partner = CurrentReplayViewportTimeline().ElementKeyframes
+                    .Where(k => k.TrackId == draggedElement.TrackId && k.Id != draggedElement.Id
+                        && k.TrackType == DirectorReplayElementTrackType.FollowEntity
+                        && k.FollowEntityRole == wantRole
+                        && Math.Abs(k.TimeSeconds - draggedElement.TimeSeconds) * pixelsPerSecond <= GuiElement.scaled(8))
+                    .OrderBy(k => Math.Abs(k.TimeSeconds - draggedElement.TimeSeconds))
+                    .FirstOrDefault();
+                if (partner is not null && draggedElement.FollowEntityRole != wantRole)
+                {
+                    draggedElement = partner;
+                    replayAuxiliaryKeyframeDragId = partner.Id;
+                    replayAuxiliaryDragOriginalTime = partner.TimeSeconds;
+                    replayKeyframeDragTime = partner.TimeSeconds;
+                    selectedReplayElementKeyframeId = partner.Id;
+                }
+            }
             if (draggedElement is not null)
             {
                 if (!DirectorTimelineCoordinateMath.TryDragTime(replayAuxiliaryDragOriginalTime,
@@ -1426,6 +1452,27 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
                         == DirectorReplayTimelapseKeyframeRole.Start
                         ? Math.Min(nextTime, timelapsePair.End.TimeSeconds - minimumGap)
                         : Math.Max(nextTime, timelapsePair.Start.TimeSeconds + minimumGap);
+                    nextTime = Math.Clamp(nextTime, 0d, owner.ReplayDurationSeconds);
+                }
+                if (draggedElement.TrackType == DirectorReplayElementTrackType.FollowEntity)
+                {
+                    // Keep start before its end (and end after its start).
+                    double gap = 1d / ReplayTimelineTicksPerSecond;
+                    var frames = CurrentReplayViewportTimeline().ElementKeyframes
+                        .Where(k => k.TrackId == draggedElement.TrackId && k.Id != draggedElement.Id
+                            && k.TrackType == DirectorReplayElementTrackType.FollowEntity).ToList();
+                    if (draggedElement.FollowEntityRole == DirectorReplayFollowEntityKeyframeRole.Start)
+                    {
+                        var end = frames.Where(k => k.FollowEntityRole == DirectorReplayFollowEntityKeyframeRole.End
+                            && k.TimeSeconds >= replayAuxiliaryDragOriginalTime).OrderBy(k => k.TimeSeconds).FirstOrDefault();
+                        if (end is not null) nextTime = Math.Min(nextTime, end.TimeSeconds - gap);
+                    }
+                    else
+                    {
+                        var start = frames.Where(k => k.FollowEntityRole == DirectorReplayFollowEntityKeyframeRole.Start
+                            && k.TimeSeconds <= replayAuxiliaryDragOriginalTime).OrderBy(k => k.TimeSeconds).LastOrDefault();
+                        if (start is not null) nextTime = Math.Max(nextTime, start.TimeSeconds + gap);
+                    }
                     nextTime = Math.Clamp(nextTime, 0d, owner.ReplayDurationSeconds);
                 }
                 replayAuxiliaryKeyframeDragMoved |= ReplayTimelineTickAt(nextTime)
@@ -6836,10 +6883,10 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
     {
         DirectorConfig config = owner.Config;
         SetDirectorSlider(composer, "replayRangeBelow",
-            config.ReplayRangeBelowBlocks, 1, DirectorConfig.ReplayRangeMaxBlocks, 1,
+            config.ReplayRangeBelowBlocks, 0, DirectorConfig.ReplayRangeMaxBlocks, 1,
             value => Lang.Get("vsdirector:replay-range-blocks", value));
         SetDirectorSlider(composer, "replayRangeAbove",
-            config.ReplayRangeAboveBlocks, 1, DirectorConfig.ReplayRangeMaxBlocks, 1,
+            config.ReplayRangeAboveBlocks, 0, DirectorConfig.ReplayRangeMaxBlocks, 1,
             value => Lang.Get("vsdirector:replay-range-blocks", value));
         SetDirectorSlider(composer, "replayRangeRadius",
             Math.Clamp(config.ReplaySnapshotRadiusChunks, 1, 16), 1, 16, 1,
@@ -15479,7 +15526,20 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         };
 
     private IReadOnlyList<DirectorReplayElementTrack> ActiveReplayTimelineElementTracks()
-        => CurrentReplayViewportTimeline().VisibleTracks(expandedReplayPresetGroups).ToArray();
+        => CollapseVoiceRows(CurrentReplayViewportTimeline().VisibleTracks(expandedReplayPresetGroups)).ToArray();
+
+    /// <summary>
+    /// The rows the replay timeline draws: with voices collapsed, only the first voice row stays.
+    /// Drawing and mouse hit-testing must use the same list, or clicks land on the wrong row.
+    /// </summary>
+    private List<DirectorReplayElementTrack> CollapseVoiceRows(IEnumerable<DirectorReplayElementTrack> visible)
+    {
+        var tracks = visible.ToList();
+        if (!collapseReplayVoices) return tracks;
+        var first = tracks.FirstOrDefault(t => t.TrackType == DirectorReplayElementTrackType.VoiceAudio);
+        if (first is null || tracks.Count(t => t.TrackType == DirectorReplayElementTrackType.VoiceAudio) < 2) return tracks;
+        return tracks.Where(t => t.TrackType != DirectorReplayElementTrackType.VoiceAudio || t.Id == first.Id).ToList();
+    }
 
     private static string ReplayTimelineElementTrackName(ReplayTimelineElementKind kind)
         => Lang.Get(kind switch
@@ -19634,7 +19694,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         }
         replayTimelineBounds.CalcWorldBounds();
         int targetIndex = TimelineRowAt(mouseY, true);
-        List<DirectorReplayElementTrack> visible = replayViewportDraftTimeline.VisibleTracks(expandedReplayPresetGroups).ToList();
+        List<DirectorReplayElementTrack> visible = CollapseVoiceRows(replayViewportDraftTimeline.VisibleTracks(expandedReplayPresetGroups));
         if (visible.Count < 2)
         {
             return;

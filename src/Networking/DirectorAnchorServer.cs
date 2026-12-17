@@ -46,7 +46,9 @@ internal sealed class DirectorAnchorServer : IDisposable
         channel = sapi.Network.GetChannel(DirectorNetwork.ChannelName)
             .SetMessageHandler<DirectorAnchorRequest>(OnAnchorRequest)
             .SetMessageHandler<DirectorChunkPreloadRequest>(OnPreloadRequest)
-            .SetMessageHandler<DirectorBlockSoundEvent>(OnBlockSound);
+            .SetMessageHandler<DirectorBlockSoundEvent>(OnBlockSound)
+            .SetMessageHandler<DirectorStrictSurfaceRequest>(OnStrictSurface);
+        StrictSurfaceServerFilter.TryPatch(sapi.Logger);
         sapi.Event.PlayerDisconnect += OnPlayerDisconnect;
         tickListenerId = sapi.Event.RegisterGameTickListener(OnServerTick, 50);
     }
@@ -888,8 +890,16 @@ internal sealed class DirectorAnchorServer : IDisposable
         }, player);
     }
 
+    // Only ever reduces what this player is sent, so no permission is needed.
+    private void OnStrictSurface(IServerPlayer player, DirectorStrictSurfaceRequest request)
+    {
+        if (sapi.World is ServerMain server && server.Clients.TryGetValue(player.ClientId, out var client))
+            StrictSurfaceServerFilter.Set(server, client, request);
+    }
+
     private void OnPlayerDisconnect(IServerPlayer player)
     {
+        StrictSurfaceServerFilter.Remove(player.ClientId);
         RemoveAnchor(player.PlayerUID);
         RemovePreload(player.PlayerUID);
         blockSoundRates.Remove(player.PlayerUID);
