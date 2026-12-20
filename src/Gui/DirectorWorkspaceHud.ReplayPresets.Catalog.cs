@@ -64,6 +64,8 @@ internal sealed partial class DirectorWorkspaceHud
             k.FollowViewMode = CameraFollowViewMode.FirstPerson;
             k.FollowMotionMode = CameraFollowMotionMode.Immediate;
             k.FollowFov = 80f;
+            // Only preset with hands + held item shown (rest of the body hidden).
+            k.FollowShowBody = true;
         });
         // Weapon shots: the camera sits by the held item (sword, spear, modded gun) and frames the
         // face on one third with the weapon filling the other side. Empty hands fall back to the eyes.

@@ -15,6 +15,11 @@ internal static class ReplayPauseFreezePatch
 {
     private static bool Paused => DirectorReplayRuntime.Manager is { IsPlaying: true, IsPaused: true, IsLoading: false };
 
+    // The particle tick runs on the async particle thread. Reading replay state there raced the
+    // main thread (HashSet modified while enumerated, crashed the game), so it uses the value the
+    // main thread last computed.
+    private static volatile bool pausedOnMainThread;
+
     internal static void TryPatch(Harmony harmony, ILogger logger)
     {
         Patch(harmony, logger, AccessTools.Method(typeof(DefaultShaderUniforms), nameof(DefaultShaderUniforms.Update)), nameof(ZeroDeltaPrefix));
@@ -35,9 +40,13 @@ internal static class ReplayPauseFreezePatch
         }
     }
 
-    private static void ZeroDeltaPrefix(ref float dt) { if (Paused) dt = 0f; }
+    private static void ZeroDeltaPrefix(ref float dt)
+    {
+        pausedOnMainThread = Paused;
+        if (pausedOnMainThread) dt = 0f;
+    }
 
     private static void ZeroDtPrefix(ref float dt) { if (Paused) dt = 0f; }
 
-    private static bool SkipWhilePausedPrefix() => !Paused;
+    private static bool SkipWhilePausedPrefix() => !pausedOnMainThread;
 }

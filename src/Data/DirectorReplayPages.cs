@@ -409,7 +409,7 @@ public sealed class DirectorReplayPages
             NativePayloadVersion = primary ? DirectorReplayDocument.CurrentNativePayloadVersion : document.NativePayloadVersion,
             CreatedUtc = document.CreatedUtc, SampleRate = document.SampleRate, DurationSeconds = document.DurationSeconds,
             CaptureScope = document.CaptureScope, ServerRecording = document.ServerRecording, ServerReplay = document.ServerReplay,
-            SessionMerge = document.SessionMerge, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
+            SessionMerge = document.SessionMerge, Segment = document.Segment, IncludesWorldSnapshot = document.IncludesWorldSnapshot,
             ParticleCaptureVersion = document.ParticleCaptureVersion, WeatherCaptureVersion = document.WeatherCaptureVersion, AmbientCaptureVersion = document.AmbientCaptureVersion, Markers = document.Markers, SpeedKeyframes = document.SpeedKeyframes,
             ViewportTimeline = document.ViewportTimeline, IncludedPreloadColumns = document.IncludedPreloadColumns, ExcludedPreloadColumns = document.ExcludedPreloadColumns,
             WorldSnapshot = new() { FollowCaptureArea = document.WorldSnapshot.FollowCaptureArea,

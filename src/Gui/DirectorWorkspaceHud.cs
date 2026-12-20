@@ -2933,6 +2933,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             ReplayFloatingEditorKind.NewScene => Lang.Get("vsdirector:replay-scene-new"),
             ReplayFloatingEditorKind.RenameScene => Lang.Get("vsdirector:replay-scene-rename"),
             ReplayFloatingEditorKind.PlayerPicker => Lang.Get("vsdirector:replay-move-to-player"),
+            ReplayFloatingEditorKind.SmartApply => pendingSmartPreset is { } smart ? PresetText(smart.Id, string.Empty, smart.Name) : string.Empty,
             _ => string.Empty
         };
 
@@ -22534,7 +22535,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         EntityPopup,
         NewScene,
         RenameScene,
-        PlayerPicker
+        PlayerPicker,
+        SmartApply
     }
 
     private enum ReplayTimelineElementKind

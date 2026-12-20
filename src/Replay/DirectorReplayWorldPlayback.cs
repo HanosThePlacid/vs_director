@@ -388,7 +388,11 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             if (backgroundRefresh == key) backgroundRefresh = null;
             parallelBackground.Remove(key);
             // Buried below the recorded surface: the camera above ground cannot see it.
-            if (phase != ApplyPhase.Baseline && IsBuried(key)) { skippedBuried.Add(key); return; }
+            if (phase != ApplyPhase.Baseline && IsBuried(key))
+            {
+                skippedBuried.Add(key);
+                return;
+            }
             if (restoreJobs.Remove(key)) historyRefreshSet.Remove(key);
             // The rebuild has not reached this chunk yet and will write it from the
             // live blocks the server just sent; restoring it now only repeats that
@@ -658,9 +662,20 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             try
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var open = DirectorReplaySkyOpenBoxes.Compute(skyChunks, skyCancel);
+                var report = new System.Text.StringBuilder();
+                var open = DirectorReplaySkyOpenBoxes.Compute(skyChunks, report, skyCancel);
                 skyOpenBoxes = open;
-                capi.Logger.Debug("VS Director: sky-open boxes {0} of {1} recorded chunks ({2} ms).", open.Count, skyChunks.Length, watch.ElapsedMilliseconds);
+                capi.Logger.Notification("VS Director: strict surface keeps {0} of {1} recorded chunks ({2} ms).", open.Count, skyChunks.Length, watch.ElapsedMilliseconds);
+                try
+                {
+                    string path = System.IO.Path.Combine(GamePaths.Logs, "vsdirector-surface-chunks.txt");
+                    System.IO.File.WriteAllText(path,
+                        $"Strict surface chunk report {DateTime.Now:yyyy-MM-dd HH:mm:ss}: kept {open.Count} of {skyChunks.Length} recorded chunks.\n"
+                        + "Per map column (chunk X,Z): surface block heights, box range kept, recorded/kept/skipped box Y (box = 32 blocks, y = box*32).\n"
+                        + report);
+                    capi.Logger.Notification("VS Director: strict surface chunk report written to {0}", path);
+                }
+                catch (Exception exception) { capi.Logger.Debug("VS Director: surface chunk report not written: {0}", exception.Message); }
             }
             catch (OperationCanceledException) { }
             catch (Exception exception) { capi.Logger.Warning("VS Director: sky-open box scan failed: {0}", exception.Message); }

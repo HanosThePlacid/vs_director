@@ -81,8 +81,9 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         ImGui.TextDisabled(L("replay-export-file-name-hint"));
         Input(L("replay-export-ffmpeg-path"), "##ffmpeg", ref ffmpegText);
         ImGui.Checkbox(L("replay-export-audio"), ref includeAudio);
+        DirectorOptionHelp.Marker(L("replay-export-audio"));
         ImGui.Checkbox(L("replay-export-uncap-fps"), ref uncapFrameRate);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(L("replay-export-uncap-fps-help"));
+        DirectorOptionHelp.Marker(L("replay-export-uncap-fps"));
         Input(L("replay-export-audio-bitrate"), "##audio-bitrate", ref audioBitrateText);
         Input(L("replay-export-settle"), "##settle", ref settleText);
         ImGui.Spacing();
@@ -217,6 +218,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         ImGui.TableSetColumnIndex(0);
         ImGui.AlignTextToFramePadding();
         ImGui.TextWrapped(label);
+        DirectorOptionHelp.Marker(label);
         ImGui.TableSetColumnIndex(1);
         ImGui.SetNextItemWidth(-1);
         return true;

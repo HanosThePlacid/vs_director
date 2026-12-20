@@ -14,12 +14,14 @@ internal sealed class DirectorConfirmWindow : IDisposable
     private readonly Action onConfirm;
     private readonly string confirmLabel;
     private readonly string confirmTone;
+    private readonly string? cancelLabel;
     private DirectorConfirmDialog? window;
 
     internal DirectorConfirmWindow(ICoreClientAPI api, string title, string message, Action onConfirm,
-        string? confirmLabel = null, string confirmTone = "danger")
+        string? confirmLabel = null, string confirmTone = "danger", string? cancelLabel = null)
     {
         this.api = api;
+        this.cancelLabel = cancelLabel;
         this.title = title;
         this.message = message;
         this.onConfirm = onConfirm;
@@ -31,7 +33,7 @@ internal sealed class DirectorConfirmWindow : IDisposable
 
     internal void TryOpen()
     {
-        window ??= new DirectorConfirmDialog(api, title, message, onConfirm, confirmLabel, confirmTone);
+        window ??= new DirectorConfirmDialog(api, title, message, onConfirm, confirmLabel, confirmTone, cancelLabel);
         window.Open();
     }
 
@@ -54,12 +56,14 @@ internal sealed class DirectorConfirmWindow : IDisposable
         private readonly Action onConfirm;
         private readonly string confirmLabel;
         private readonly string confirmTone;
+        private readonly string cancelLabel;
         private bool visible;
 
         internal DirectorConfirmDialog(ICoreClientAPI api, string title, string message, Action onConfirm,
-            string confirmLabel, string confirmTone)
+            string confirmLabel, string confirmTone, string? cancelLabel = null)
             : base(api, ImGuiWindowFlags.AlwaysAutoResize, title, "vsdirector-confirm", false)
         {
+            this.cancelLabel = cancelLabel ?? Lang.Get("vsdirector:cancel");
             this.message = message;
             this.onConfirm = onConfirm;
             this.confirmLabel = confirmLabel;
@@ -108,9 +112,9 @@ internal sealed class DirectorConfirmWindow : IDisposable
             ImGui.Spacing();
 
             float buttonWidth = MathF.Max(100 * DirectorImGuiTheme.Scale, MathF.Max(
-                ImGui.CalcTextSize(Lang.Get("vsdirector:cancel")).X, ImGui.CalcTextSize(confirmLabel).X) + 32 * DirectorImGuiTheme.Scale);
+                ImGui.CalcTextSize(cancelLabel).X, ImGui.CalcTextSize(confirmLabel).X) + 32 * DirectorImGuiTheme.Scale);
             using var cancelTone = DirectorImGuiTheme.Button();
-            if (ImGui.Button(Lang.Get("vsdirector:cancel"), new System.Numerics.Vector2(buttonWidth, 0)))
+            if (ImGui.Button(cancelLabel, new System.Numerics.Vector2(buttonWidth, 0)))
             {
                 Close();
             }

@@ -1,4 +1,4 @@
-# VS Director Fork 1.5.8
+# VS Director Fork 1.5.9
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
@@ -6,7 +6,47 @@
 
 ---
 
+## What's new in 1.5.9
+
+### Every option now explains itself
+Settings, the replay panel, the View tab, the export window and the Creation editor show a small **(?)** next to options. Hover it to read what the option does and when to use it.
+
+### Replays you record
+- **Long recordings are one entry.** Recordings are saved in parts every **15 minutes** by default (so a crash loses at most one part), but the parts show and play as one recording in the list. Change it in Settings > Replay.
+- **If saving fails you are told.** A "Replay NOT saved" window appears with **Retry save**; the recording stays in memory until it is saved.
+- New default name: `Replay yyyy-MM-dd-HH:mm:ss`.
+- Replay folders per world now have readable names (server name + date). Old folders are renamed automatically on the next join.
+
+### Players in replays look right
+- Fixed: players leaning sideways, lying on the ground or tilted while running (a stuck death animation and Ricochet gun model effects were played back).
+- Fixed: some remote players invisible (spectator check on the live player, or the Dead mod hiding a player who was recorded while dead).
+- Fixed: players stuck lying down (Downed mod) after they got back up.
+- Fixed: far players flashing in and out during "follow the action".
+- New in View > World: show or hide **Survival**, **Creative** and **Spectator** players separately.
+
+### Cameras and presets
+- First-person follow with **show hands**: hands and held item now turn with the head. Off by default; the "Follow: first-person POV" preset turns it on.
+- Smart presets ask how long to run: preset default, 30 s, 1/2/5/10 min, **To the end** or **Whole recording**. Change it later from the preset group's menu.
+- Presets that need a player use the player you last focused.
+- Player picker in keyframes has a search box.
+- Voice rows are folded into one row by default (button still unfolds them).
+
+### Surface only
+- Tall builds and towers are no longer cut off.
+- Fixed holes in canyon and river walls (sky showing through).
+
+### Export and fixes
+- Editing overlays (entity boxes, look lines, camera path, composition guides) are hidden in exported videos.
+- Fixed a crash with the async particles option while a replay plays.
+- Fixed "{0} blocks" errors filling the log.
+- The hidden gun camera tuning settings are now built in.
+
 ## What's new in 1.5.8
+
+### Heads up: "Surface only" is now on by default
+When you watch a replay, only the **ground surface** is loaded now: for every 32x32 area, the chunk holding the surface plus the chunk above it (so trees are not cut off). Everything deeper, like caves, mines and rock under the ground, is **not loaded and not shown**. If your replay happens underground, or you want to fly the camera through caves, turn it off: replay panel > Replay range > **Surface only (strict test)**, or Settings > Replay.
+
+**Why:** a 45 minute replay of a big base can hold 7000+ chunks, and most of them are rock nobody ever sees. Skipping them means the game no longer receives, unpacks and builds meshes for all that rock (the server skips sending them too when it runs the mod). Together with the changes below, jumping back and forth in a long replay went from about half a minute to a few seconds.
 
 ### Replays load much faster
 - Terrain loads ring by ring outward from the recording player, with the direction they are heading first. No more far chunks before the ones you are looking at.
@@ -172,7 +212,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Install
 - **Client:** drop the zip into your Mods folder. VSImGui is built in, so no separate download is needed.
 - **Server (optional):** install it on the server only if you want server-wide recording. Players without the mod can still join.
-- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6** build of 1.5.8 is in the files list.
+- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6 / 1.21.7** build of 1.5.9 is in the files list as **1.5.9-rc.1**.
 - **Do not install together with the original VS Director.** If both are loaded, the fork disables itself. Both share the same VSDirector data folders, so switching keeps your replays and projects.
 
 ---

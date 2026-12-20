@@ -428,6 +428,22 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     public bool HasPendingSave => pendingSave is not null;
 
+    /// <summary>
+    /// Set just before an automatic split starts the next part: that recording joins the same
+    /// group (one entry in the replay list). Any other start begins a new group.
+    /// </summary>
+    internal DirectorReplaySegment? NextSegment { get; set; }
+
+    /// <summary>The group and part of the recording in progress.</summary>
+    internal DirectorReplaySegment? ActiveSegment => recording?.Segment;
+
+    private DirectorReplaySegment TakeNextSegment()
+    {
+        DirectorReplaySegment next = NextSegment ?? new DirectorReplaySegment { GroupId = Guid.NewGuid(), Index = 0 };
+        NextSegment = null;
+        return next;
+    }
+
     public bool HasFailedSave => pendingSave is { Operation.IsSaving: false };
 
     public string ReplaySaveError => pendingSave?.Error ?? string.Empty;
@@ -2082,7 +2098,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
         RetireStore(store);
         currentWorld = null;
-        try { store = new DirectorReplayStore(capi, worldId, config.ReplayOutputDirectory, config.ReplayListOtherWorlds); }
+        try { store = new DirectorReplayStore(capi, worldId, config.ReplayOutputDirectory, config.ReplayListOtherWorlds, DescribeWorldFolderLabel()); }
         catch (Exception e) { store = null; capi.Logger.Error("VS Director replay directory: {0}", e.Message); capi.ShowChatMessage(Lang.Get("vsdirector:replay-directory-error", e.Message)); }
         EnsureCurrentWorld(forceWrite: false, out _);
     }
@@ -2108,7 +2124,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (string.IsNullOrEmpty(capi.World?.SavegameIdentifier)) return;
         if (IsRecording || HasPendingSave || IsPlaying || IsLoading || IsExporting)
             throw new InvalidOperationException("Stop recording, playback and export, and finish saving before changing the replay directory.");
-        var next = new DirectorReplayStore(capi, capi.World.SavegameIdentifier, directory, config.ReplayListOtherWorlds);
+        var next = new DirectorReplayStore(capi, capi.World.SavegameIdentifier, directory, config.ReplayListOtherWorlds, DescribeWorldFolderLabel());
         RetireStore(store); store = next;
         currentWorld = null;
         EnsureCurrentWorld(forceWrite: false, out _);
@@ -2157,6 +2173,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             RecorderPlayerUid = capi.World.Player?.PlayerUID ?? string.Empty,
             NativePayloadVersion = DirectorReplayDocument.CurrentNativePayloadVersion,
             CreatedUtc = DateTimeOffset.UtcNow,
+            Segment = TakeNextSegment(),
             SampleRate = DirectorReplayMath.NormalizeSampleRate(config.ReplaySampleRate),
             ParticleCaptureVersion = config.ReplayCaptureParticles
                 ? DirectorReplayDocument.CurrentParticleCaptureVersion
@@ -8059,6 +8076,37 @@ internal sealed partial class DirectorReplayManager : IDisposable
         entity.OnEntityDespawn(new EntityDespawnData { Reason = EnumDespawnReason.Removed });
     }
 
+    /// <summary>
+    /// A player's "die" animation can stay running after respawn (seen at weight ~0.5 next to
+    /// walk/aim in live recordings): invisible in first person, but in replay it bends the body
+    /// 45-90 degrees toward the ground. A real death plays "die" at full weight with no movement or
+    /// weapon animation, so drop it only when it is mixed with those or not fully blended in.
+    /// </summary>
+    internal static void DropStuckDeathAnimation(DirectorReplayActorSample sample)
+    {
+        DirectorReplayAnimationSample? die = sample.AnimationStates.FirstOrDefault(state => IsDeathAnimationCode(state.Code));
+        bool listed = sample.Animations.Any(IsDeathAnimationCode);
+        if (die is null && !listed) return;
+        bool alive = (die is not null && die.BlendedWeight < 0.95f)
+            || sample.AnimationStates.Any(state => IsAliveAnimationCode(state.Code) && state.BlendedWeight > 0.05f)
+            || sample.Animations.Any(IsAliveAnimationCode);
+        if (!alive) return;
+        sample.AnimationStates.RemoveAll(state => IsDeathAnimationCode(state.Code));
+        sample.Animations.RemoveAll(IsDeathAnimationCode);
+    }
+
+    private static bool IsDeathAnimationCode(string? code)
+        => string.Equals(code, "die", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAliveAnimationCode(string? code)
+        => code is not null
+            && (code.Equals("walk", StringComparison.OrdinalIgnoreCase)
+                || code.Equals("sprint", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("sneak", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("swim", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("ricochet", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("helditem", StringComparison.OrdinalIgnoreCase));
+
     private DirectorReplayActorSample CaptureSample(Entity entity, double timeSeconds)
     {
         EntityPlayer? player = entity as EntityPlayer;
@@ -8070,6 +8118,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
             : CaptureAnimationStates(
                 entity.AnimManager,
                 normalizePlayerCodes: false);
+        if (player is not null && player.Alive)
+        {
+            // Stuck "die" layer left over from a respawn (see DropStuckDeathAnimation).
+            animationStates.RemoveAll(state => IsDeathAnimationCode(state.Code));
+        }
         List<string> animations = animationStates.Select(state => state.Code).ToList();
         EntityAgent? agent = entity as EntityAgent;
         ReplayRenderedPose? renderedPose = renderedCapturePoses.TryGetValue(entity.EntityId, out ReplayRenderedPose? pose)
@@ -8124,6 +8177,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             ServerHandUse = (int)(player?.ServerControls.HandUse ?? EnumHandInteract.None),
             WalkYaw = player?.WalkYaw ?? 0f,
             WalkPitch = player?.WalkPitch ?? 0f,
+            GameMode = player?.Player?.WorldData is { } worldData ? (int)worldData.CurrentGameMode : -1,
             RightHandItem = SerializeItemStack(player?.RightHandItemSlot?.Itemstack),
             LeftHandItem = SerializeItemStack(player?.LeftHandItemSlot?.Itemstack),
             EquipmentItems = SerializeInventory(
@@ -10050,7 +10104,17 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
         if (entity is EntityPlayer)
         {
-            return visuals.ShowPlayers;
+            if (!visuals.ShowPlayers) return false;
+            if (playback?.BindingsByEntityId.TryGetValue(entity.EntityId, out ActorBinding? binding) == true)
+            {
+                switch ((EnumGameMode)binding.InterpolatedSample.GameMode)
+                {
+                    case EnumGameMode.Survival or EnumGameMode.Guest when !visuals.ShowSurvivalPlayers: return false;
+                    case EnumGameMode.Creative when !visuals.ShowCreativePlayers: return false;
+                    case EnumGameMode.Spectator when !visuals.ShowSpectatorPlayers: return false;
+                }
+            }
+            return true;
         }
         return true;
     }
@@ -10627,6 +10691,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
         bool updateAnimations = true,
         bool poseAlreadyApplied = false)
     {
+        if (entity is EntityPlayer)
+        {
+            DropStuckDeathAnimation(sample);
+            ClearDownedState(entity, sample);
+        }
         if (!poseAlreadyApplied)
         {
             ApplyReplayPose(entity, sample);
@@ -10755,7 +10824,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
             new DirectorReplayActorPosition(sample.X, sample.Y, sample.Z, sample.Dimension));
         entity.Pos.Yaw = sample.Yaw;
         entity.Pos.Pitch = sample.Pitch;
-        entity.Pos.Roll = sample.Roll;
+        // Players never roll their body. A recorded roll comes from a seat (Ricochet push and
+        // towed guns copy the gun's tilt into the pusher) and laid the replay player on the ground.
+        entity.Pos.Roll = entity is EntityPlayer ? 0f : sample.Roll;
         entity.Pos.HeadYaw = ReplayHeadYaw(entity, sample);
         entity.Pos.HeadPitch = ReplayHeadPitch(entity, sample);
         entity.Pos.Motion.Set(sample.MotionX, sample.MotionY, sample.MotionZ);
@@ -11136,7 +11207,45 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     private static bool IsReplayTriggered(AnimationMetaData? metadata)
         => metadata?.TriggeredBy is { } trigger
-            && !(trigger.OnControls?.Contains(EnumEntityActivity.Dead) ?? false);
+            && !(trigger.OnControls?.Contains(EnumEntityActivity.Dead) ?? false)
+            && !IsModPoseAnimation(metadata.Code);
+
+    /// <summary>
+    /// Downed mod poses are tied to Idle/Move controls but only allowed while the entity is
+    /// downed. Left to the control system, a replay player keeps (or never gets) them depending on
+    /// stale watched attributes, so replay starts and stops them exactly as recorded.
+    /// </summary>
+    private static bool IsModPoseAnimation(string? code)
+        => code is not null && (code.Equals("downedprone", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("pronecrawl", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("deathprone", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("dragged", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("dragging", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("draggingidle", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("execute", StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] DownedStateAttributes =
+        { "downed", "downeddied", "executing", "beingexecuted", "dragged", "dragging", "carried", "carrying", "stowed",
+          // Dead mod: deadBodyHidden hides the whole player body while the corpse stands in for it.
+          "deadBodyHidden", "deadPending", "deadstowed", "deadhanging", "deaddragging", "deaddying" };
+
+    /// <summary>
+    /// The Downed mod vetoes walk/idle while these watched attributes say "downed". A replay
+    /// player copies them from the first recorded state, so one downed at the start stayed prone
+    /// for the whole replay. Replay animations come from the recording, so clear them.
+    /// </summary>
+    private static void ClearDownedState(Entity entity, DirectorReplayActorSample? sample = null)
+    {
+        if (entity.EntityId >= 0) return; // replay copies only, never a live entity
+        // A player recorded dead keeps Alive=false from its initial state; renderers and mods skip
+        // dead players. Follow the recorded pose instead.
+        bool recordedDead = sample?.Animations?.Any(code => code is "die" or "deathprone") == true;
+        if (entity.Alive == recordedDead) entity.Alive = !recordedDead;
+        foreach (string key in DownedStateAttributes)
+        {
+            if (entity.WatchedAttributes.GetBool(key)) entity.WatchedAttributes.SetBool(key, false);
+        }
+    }
 
     private static bool ShouldApplyRecordedAnimationRenderMetadata(Entity entity)
         => entity is not EntityPlayer;
@@ -11966,8 +12075,25 @@ internal sealed partial class DirectorReplayManager : IDisposable
         var token = loading.Cancellation.Token;
         loading.Task = Task.Run(async () =>
         {
-            var document = await LoadReplayWithServerCompanionAsync(loading.Info.Path,
-                new ReplayLoadProgress(loading), token).ConfigureAwait(false);
+            DirectorReplayDocument document;
+            if (loading.Info.PartPaths is { Count: > 1 } partPaths)
+            {
+                // A split recording: every part file stays separate on disk and is read lazily;
+                // they play as one replay, the borders show as "Part N" markers.
+                var parts = new List<DirectorReplayDocument>(partPaths.Count);
+                foreach (string partPath in partPaths)
+                {
+                    parts.Add(await LoadReplayWithServerCompanionAsync(partPath, null, token).ConfigureAwait(false));
+                    token.ThrowIfCancellationRequested();
+                }
+                document = DirectorReplayGroupMerge.Merge(parts);
+                capi.Logger.Notification("VS Director: playing {0} replay parts as one ({1:0.#} s).", parts.Count, document.DurationSeconds);
+            }
+            else
+            {
+                document = await LoadReplayWithServerCompanionAsync(loading.Info.Path,
+                    new ReplayLoadProgress(loading), token).ConfigureAwait(false);
+            }
             token.ThrowIfCancellationRequested();
             if (!loading.ProjectOwned) activeStore?.ApplyTimelineEdits(loading.Info.Path, document);
             // Put back damage and death sounds the recording client never heard.
@@ -12909,6 +13035,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         public bool PlayerSkinTexturePrepared { get; set; }
 
         public bool WasVisible { get; set; }
+
 
         public bool WasInCurrentView { get; set; }
 

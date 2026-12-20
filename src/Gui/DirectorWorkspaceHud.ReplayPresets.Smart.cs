@@ -735,7 +735,8 @@ internal sealed partial class DirectorWorkspaceHud
 
     // ----- Recording analysis ------------------------------------------------------------------
 
-    private static double SmartEnd(ReplayPresetContext c, double seconds) => Math.Min(c.Duration, c.Start + seconds);
+    private static double SmartEnd(ReplayPresetContext c, double seconds)
+        => Math.Min(c.Duration, c.Start + (c.SpanOverride > 0d ? c.SpanOverride : seconds));
 
     private static DirectorReplayActorPathSource? SourceByKey(ReplayPresetContext c, string actorKey)
     {

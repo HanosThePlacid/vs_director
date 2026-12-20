@@ -355,7 +355,7 @@ internal sealed partial class DirectorWorkspaceHud
             InspectorSection(form, "range");
             DirectorConfig config = owner.Config;
             int rangeSteps = DirectorConfig.ReplayRangeMaxBlocks / DirectorConfig.ReplayRangeStepBlocks;
-            string blocksFormat = ImGuiLabel("replay-range-blocks-value");
+            string blocksFormat = Lang.GetUnformatted("vsdirector:replay-range-blocks-value");
             form.StepSlider(ImGuiLabel("replay-range-below"), config.ReplayRangeBelowBlocks, DirectorConfig.ReplayRangeStepBlocks,
                 rangeSteps, blocksFormat, v => owner.SetReplayRange(blocksBelow: v), ImGuiLabel("replay-range-chunks-help"), minSteps: 0);
             form.StepSlider(ImGuiLabel("replay-range-above"), config.ReplayRangeAboveBlocks, DirectorConfig.ReplayRangeStepBlocks,

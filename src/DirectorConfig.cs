@@ -129,7 +129,10 @@ public sealed class DirectorConfig
     /// Split long replay recordings: every this many minutes the replay is saved and a
     /// new one starts right away (manual and automatic recordings). 0 = never split.
     /// </summary>
-    public int ReplaySegmentMinutes { get; set; }
+    public int ReplaySegmentMinutes { get; set; } = 15;
+
+    /// <summary>1 once the 15-minute split default was applied to an older config (which saved 0).</summary>
+    public int ReplaySegmentDefaultApplied { get; set; }
 
     public Data.DirectorReplayCompressionProfile ReplayCompression { get; set; }
         = Data.DirectorReplayCompressionProfile.Balanced;
@@ -268,109 +271,55 @@ public sealed class DirectorConfig
     /// <summary>Replace terrain nobody can see (buried in solid ground) with plain rock when saving. Smaller files; a free camera underground sees plain rock.</summary>
     public bool ReplayTrimHiddenTerrain { get; set; }
 
-    // Locked weapon shots with Ricochet guns (blocks; tilt in degrees).
-    public double GunCameraLongPast { get; set; } = -0.135d;
 
-    public double GunCameraLongSide { get; set; } = 0.095d;
 
-    public double GunCameraLongHeight { get; set; } = 0.055d;
 
-    public double GunCameraSidearmPast { get; set; } = -0.09d;
 
-    public double GunCameraSidearmSide { get; set; } = 0.1d;
 
-    public double GunCameraSidearmHeight { get; set; } = 0.115d;
 
-    public double GunCameraSidearmTopTilt { get; set; } = 30d;
 
-    public double GunCameraFovShift { get; set; } = 0.002d;
 
-    public double GunCamera90LongPast { get; set; } = -0.165d;
 
-    public double GunCamera90LongSide { get; set; } = 0.115d;
 
-    public double GunCamera90LongHeight { get; set; } = 0.06d;
 
-    public double GunCamera90SidearmPast { get; set; } = -0.15d;
 
-    public double GunCamera90SidearmSide { get; set; } = 0.17d;
 
-    public double GunCamera90SidearmHeight { get; set; } = 0.02d;
 
-    public double GunCamera90SidearmTopTilt { get; set; } = 40d;
 
-    public double GunCamera115LongPast { get; set; } = -0.18d;
 
-    public double GunCamera115LongSide { get; set; } = 0.13d;
 
-    public double GunCamera115LongHeight { get; set; } = 0.06d;
 
-    public double GunCamera115SidearmPast { get; set; } = -0.12d;
 
-    public double GunCamera115SidearmSide { get; set; } = 0.1d;
 
-    public double GunCamera115SidearmHeight { get; set; } = 0.22d;
 
-    public double GunCamera115SidearmTopTilt { get; set; } = 30.035d;
 
-    // Locked to blade (side) gun sets; the GunCamera/GunCamera90/GunCamera115 sets are locked on top.
-    public double GunCameraBlade40LongPast { get; set; } = -0.07d;
 
-    public double GunCameraBlade40LongSide { get; set; } = 0.05d;
 
-    public double GunCameraBlade40LongHeight { get; set; } = 0.06d;
 
-    public double GunCameraBlade40SidearmPast { get; set; } = -0.07d;
 
-    public double GunCameraBlade40SidearmSide { get; set; } = 0.045d;
 
-    public double GunCameraBlade40SidearmHeight { get; set; } = 0.2d;
 
-    public double GunCameraBlade40SidearmTopTilt { get; set; } = -5d;
 
-    public double GunCameraBlade90LongPast { get; set; } = 0.12d;
 
-    public double GunCameraBlade90LongSide { get; set; } = 0.1d;
 
-    public double GunCameraBlade90LongHeight { get; set; } = 0.06d;
 
-    public double GunCameraBlade90SidearmPast { get; set; } = -0.12d;
 
-    public double GunCameraBlade90SidearmSide { get; set; } = 0.1d;
 
-    public double GunCameraBlade90SidearmHeight { get; set; } = -0.01d;
 
-    public double GunCameraBlade90SidearmTopTilt { get; set; } = 0d;
 
-    public double GunCameraBlade115LongPast { get; set; } = 0.1d;
 
-    public double GunCameraBlade115LongSide { get; set; } = 0.1d;
 
-    public double GunCameraBlade115LongHeight { get; set; } = 0.06d;
 
-    public double GunCameraBlade115SidearmPast { get; set; } = -0.17d;
 
-    public double GunCameraBlade115SidearmSide { get; set; } = 0.1d;
 
-    public double GunCameraBlade115SidearmHeight { get; set; } = -0.01d;
 
-    public double GunCameraBlade115SidearmTopTilt { get; set; } = 0d;
 
-    // Locked to blade: turn the camera left/right (degrees).
-    public double GunCameraBlade40LongYaw { get; set; }
 
-    public double GunCameraBlade40SidearmYaw { get; set; }
 
-    public double GunCameraBlade90LongYaw { get; set; }
 
-    public double GunCameraBlade90SidearmYaw { get; set; }
 
-    public double GunCameraBlade115LongYaw { get; set; }
 
-    public double GunCameraBlade115SidearmYaw { get; set; }
 
-    /// <summary>Set once the old FOV-shift was folded into the FOV 40 values.</summary>
-    public bool GunCameraFov40Migrated { get; set; } = true;
 
     /// <summary>One-time switch of every existing config to the Fast seek mode (1.5.7).</summary>
     public bool ReplaySeekFastMigrated { get; set; }
@@ -486,67 +435,10 @@ public sealed class DirectorConfig
             : 2d;
         ReplayMaxWorldEvents = Math.Clamp(ReplayMaxWorldEvents, 1000, 5000000);
         ReplayWorldOperationsPerFrame = Math.Clamp(ReplayWorldOperationsPerFrame, 4096, 262144);
-        GunCameraLongPast = double.IsFinite(GunCameraLongPast) ? Math.Clamp(GunCameraLongPast, -2d, 2d) : -0.135d;
-        GunCameraLongSide = double.IsFinite(GunCameraLongSide) ? Math.Clamp(GunCameraLongSide, -2d, 2d) : 0.095d;
-        GunCameraLongHeight = double.IsFinite(GunCameraLongHeight) ? Math.Clamp(GunCameraLongHeight, -2d, 2d) : 0.055d;
-        GunCameraSidearmPast = double.IsFinite(GunCameraSidearmPast) ? Math.Clamp(GunCameraSidearmPast, -2d, 2d) : -0.09d;
-        GunCameraSidearmSide = double.IsFinite(GunCameraSidearmSide) ? Math.Clamp(GunCameraSidearmSide, -2d, 2d) : 0.1d;
-        GunCameraSidearmHeight = double.IsFinite(GunCameraSidearmHeight) ? Math.Clamp(GunCameraSidearmHeight, -2d, 2d) : 0.115d;
-        GunCameraSidearmTopTilt = double.IsFinite(GunCameraSidearmTopTilt) ? Math.Clamp(GunCameraSidearmTopTilt, -45d, 45d) : 30d;
-        GunCameraFovShift = double.IsFinite(GunCameraFovShift) ? Math.Clamp(GunCameraFovShift, -2d, 2d) : 0.002d;
-        GunCamera90LongPast = double.IsFinite(GunCamera90LongPast) ? Math.Clamp(GunCamera90LongPast, -2d, 2d) : -0.165d;
-        GunCamera90LongSide = double.IsFinite(GunCamera90LongSide) ? Math.Clamp(GunCamera90LongSide, -2d, 2d) : 0.115d;
-        GunCamera90LongHeight = double.IsFinite(GunCamera90LongHeight) ? Math.Clamp(GunCamera90LongHeight, -2d, 2d) : 0.06d;
-        GunCamera90SidearmPast = double.IsFinite(GunCamera90SidearmPast) ? Math.Clamp(GunCamera90SidearmPast, -2d, 2d) : -0.15d;
-        GunCamera90SidearmSide = double.IsFinite(GunCamera90SidearmSide) ? Math.Clamp(GunCamera90SidearmSide, -2d, 2d) : 0.17d;
-        GunCamera90SidearmHeight = double.IsFinite(GunCamera90SidearmHeight) ? Math.Clamp(GunCamera90SidearmHeight, -2d, 2d) : 0.02d;
-        GunCamera90SidearmTopTilt = double.IsFinite(GunCamera90SidearmTopTilt) ? Math.Clamp(GunCamera90SidearmTopTilt, -45d, 45d) : 40d;
-        GunCamera115LongPast = double.IsFinite(GunCamera115LongPast) ? Math.Clamp(GunCamera115LongPast, -2d, 2d) : -0.18d;
-        GunCamera115LongSide = double.IsFinite(GunCamera115LongSide) ? Math.Clamp(GunCamera115LongSide, -2d, 2d) : 0.13d;
-        GunCamera115LongHeight = double.IsFinite(GunCamera115LongHeight) ? Math.Clamp(GunCamera115LongHeight, -2d, 2d) : 0.06d;
-        GunCamera115SidearmPast = double.IsFinite(GunCamera115SidearmPast) ? Math.Clamp(GunCamera115SidearmPast, -2d, 2d) : -0.12d;
-        GunCamera115SidearmSide = double.IsFinite(GunCamera115SidearmSide) ? Math.Clamp(GunCamera115SidearmSide, -2d, 2d) : 0.1d;
-        GunCamera115SidearmHeight = double.IsFinite(GunCamera115SidearmHeight) ? Math.Clamp(GunCamera115SidearmHeight, -2d, 2d) : 0.22d;
-        GunCamera115SidearmTopTilt = double.IsFinite(GunCamera115SidearmTopTilt) ? Math.Clamp(GunCamera115SidearmTopTilt, -45d, 45d) : 30.035d;
-        GunCameraBlade40LongPast = double.IsFinite(GunCameraBlade40LongPast) ? Math.Clamp(GunCameraBlade40LongPast, -2d, 2d) : -0.07d;
-        GunCameraBlade40LongSide = double.IsFinite(GunCameraBlade40LongSide) ? Math.Clamp(GunCameraBlade40LongSide, -2d, 2d) : 0.05d;
-        GunCameraBlade40LongHeight = double.IsFinite(GunCameraBlade40LongHeight) ? Math.Clamp(GunCameraBlade40LongHeight, -2d, 2d) : 0.06d;
-        GunCameraBlade40SidearmPast = double.IsFinite(GunCameraBlade40SidearmPast) ? Math.Clamp(GunCameraBlade40SidearmPast, -2d, 2d) : -0.07d;
-        GunCameraBlade40SidearmSide = double.IsFinite(GunCameraBlade40SidearmSide) ? Math.Clamp(GunCameraBlade40SidearmSide, -2d, 2d) : 0.045d;
-        GunCameraBlade40SidearmHeight = double.IsFinite(GunCameraBlade40SidearmHeight) ? Math.Clamp(GunCameraBlade40SidearmHeight, -2d, 2d) : 0.2d;
-        GunCameraBlade40SidearmTopTilt = double.IsFinite(GunCameraBlade40SidearmTopTilt) ? Math.Clamp(GunCameraBlade40SidearmTopTilt, -45d, 45d) : -5d;
-        GunCameraBlade90LongPast = double.IsFinite(GunCameraBlade90LongPast) ? Math.Clamp(GunCameraBlade90LongPast, -2d, 2d) : 0.12d;
-        GunCameraBlade90LongSide = double.IsFinite(GunCameraBlade90LongSide) ? Math.Clamp(GunCameraBlade90LongSide, -2d, 2d) : 0.1d;
-        GunCameraBlade90LongHeight = double.IsFinite(GunCameraBlade90LongHeight) ? Math.Clamp(GunCameraBlade90LongHeight, -2d, 2d) : 0.06d;
-        GunCameraBlade90SidearmPast = double.IsFinite(GunCameraBlade90SidearmPast) ? Math.Clamp(GunCameraBlade90SidearmPast, -2d, 2d) : -0.12d;
-        GunCameraBlade90SidearmSide = double.IsFinite(GunCameraBlade90SidearmSide) ? Math.Clamp(GunCameraBlade90SidearmSide, -2d, 2d) : 0.1d;
-        GunCameraBlade90SidearmHeight = double.IsFinite(GunCameraBlade90SidearmHeight) ? Math.Clamp(GunCameraBlade90SidearmHeight, -2d, 2d) : -0.01d;
-        GunCameraBlade90SidearmTopTilt = double.IsFinite(GunCameraBlade90SidearmTopTilt) ? Math.Clamp(GunCameraBlade90SidearmTopTilt, -45d, 45d) : 0d;
-        GunCameraBlade115LongPast = double.IsFinite(GunCameraBlade115LongPast) ? Math.Clamp(GunCameraBlade115LongPast, -2d, 2d) : 0.1d;
-        GunCameraBlade115LongSide = double.IsFinite(GunCameraBlade115LongSide) ? Math.Clamp(GunCameraBlade115LongSide, -2d, 2d) : 0.1d;
-        GunCameraBlade115LongHeight = double.IsFinite(GunCameraBlade115LongHeight) ? Math.Clamp(GunCameraBlade115LongHeight, -2d, 2d) : 0.06d;
-        GunCameraBlade115SidearmPast = double.IsFinite(GunCameraBlade115SidearmPast) ? Math.Clamp(GunCameraBlade115SidearmPast, -2d, 2d) : -0.17d;
-        GunCameraBlade115SidearmSide = double.IsFinite(GunCameraBlade115SidearmSide) ? Math.Clamp(GunCameraBlade115SidearmSide, -2d, 2d) : 0.1d;
-        GunCameraBlade115SidearmHeight = double.IsFinite(GunCameraBlade115SidearmHeight) ? Math.Clamp(GunCameraBlade115SidearmHeight, -2d, 2d) : -0.01d;
-        GunCameraBlade115SidearmTopTilt = double.IsFinite(GunCameraBlade115SidearmTopTilt) ? Math.Clamp(GunCameraBlade115SidearmTopTilt, -45d, 45d) : 0d;
-        GunCameraBlade40LongYaw = double.IsFinite(GunCameraBlade40LongYaw) ? Math.Clamp(GunCameraBlade40LongYaw, -90d, 90d) : 0d;
-        GunCameraBlade40SidearmYaw = double.IsFinite(GunCameraBlade40SidearmYaw) ? Math.Clamp(GunCameraBlade40SidearmYaw, -90d, 90d) : 0d;
-        GunCameraBlade90LongYaw = double.IsFinite(GunCameraBlade90LongYaw) ? Math.Clamp(GunCameraBlade90LongYaw, -90d, 90d) : 0d;
-        GunCameraBlade90SidearmYaw = double.IsFinite(GunCameraBlade90SidearmYaw) ? Math.Clamp(GunCameraBlade90SidearmYaw, -90d, 90d) : 0d;
-        GunCameraBlade115LongYaw = double.IsFinite(GunCameraBlade115LongYaw) ? Math.Clamp(GunCameraBlade115LongYaw, -90d, 90d) : 0d;
-        GunCameraBlade115SidearmYaw = double.IsFinite(GunCameraBlade115SidearmYaw) ? Math.Clamp(GunCameraBlade115SidearmYaw, -90d, 90d) : 0d;
         if (!ReplaySeekFastMigrated)
         {
             ReplaySeekMode = DirectorReplaySeekMode.Fast;
             ReplaySeekFastMigrated = true;
-        }
-        if (!GunCameraFov40Migrated)
-        {
-            // The unprefixed values were tuned at FOV 40 with a per-degree shift added on top; keep that look.
-            double shift = 50d * (double.IsFinite(GunCameraFovShift) ? GunCameraFovShift : 0.002d);
-            GunCameraLongPast += shift;
-            GunCameraSidearmPast += shift;
-            GunCameraFov40Migrated = true;
         }
         ReplayFreeCameraSpeed = double.IsFinite(ReplayFreeCameraSpeed)
             ? Math.Clamp(ReplayFreeCameraSpeed, 0.1d, 256d)
@@ -628,6 +520,7 @@ public sealed class DirectorConfig
         RecordReplayWithVideo = source.RecordReplayWithVideo;
         AutoRecordReplay = source.AutoRecordReplay;
         ReplaySegmentMinutes = source.ReplaySegmentMinutes;
+        ReplaySegmentDefaultApplied = source.ReplaySegmentDefaultApplied;
         ReplayCompression = source.ReplayCompression;
         ReplayQuickMode = source.ReplayQuickMode;
         ReplayUseDedicatedRenderer = source.ReplayUseDedicatedRenderer;
@@ -665,57 +558,7 @@ public sealed class DirectorConfig
         ReplayCaptureParticles = source.ReplayCaptureParticles;
         ReplayCaptureButterflies = source.ReplayCaptureButterflies;
         ReplayTrimHiddenTerrain = source.ReplayTrimHiddenTerrain;
-        GunCameraLongPast = source.GunCameraLongPast;
-        GunCameraLongSide = source.GunCameraLongSide;
-        GunCameraLongHeight = source.GunCameraLongHeight;
-        GunCameraSidearmPast = source.GunCameraSidearmPast;
-        GunCameraSidearmSide = source.GunCameraSidearmSide;
-        GunCameraSidearmHeight = source.GunCameraSidearmHeight;
-        GunCameraSidearmTopTilt = source.GunCameraSidearmTopTilt;
-        GunCameraFovShift = source.GunCameraFovShift;
-        GunCamera90LongPast = source.GunCamera90LongPast;
-        GunCamera90LongSide = source.GunCamera90LongSide;
-        GunCamera90LongHeight = source.GunCamera90LongHeight;
-        GunCamera90SidearmPast = source.GunCamera90SidearmPast;
-        GunCamera90SidearmSide = source.GunCamera90SidearmSide;
-        GunCamera90SidearmHeight = source.GunCamera90SidearmHeight;
-        GunCamera90SidearmTopTilt = source.GunCamera90SidearmTopTilt;
-        GunCamera115LongPast = source.GunCamera115LongPast;
-        GunCamera115LongSide = source.GunCamera115LongSide;
-        GunCamera115LongHeight = source.GunCamera115LongHeight;
-        GunCamera115SidearmPast = source.GunCamera115SidearmPast;
-        GunCamera115SidearmSide = source.GunCamera115SidearmSide;
-        GunCamera115SidearmHeight = source.GunCamera115SidearmHeight;
-        GunCamera115SidearmTopTilt = source.GunCamera115SidearmTopTilt;
-        GunCameraFov40Migrated = source.GunCameraFov40Migrated;
         ReplaySeekFastMigrated = source.ReplaySeekFastMigrated;
-        GunCameraBlade40LongYaw = source.GunCameraBlade40LongYaw;
-        GunCameraBlade40SidearmYaw = source.GunCameraBlade40SidearmYaw;
-        GunCameraBlade90LongYaw = source.GunCameraBlade90LongYaw;
-        GunCameraBlade90SidearmYaw = source.GunCameraBlade90SidearmYaw;
-        GunCameraBlade115LongYaw = source.GunCameraBlade115LongYaw;
-        GunCameraBlade115SidearmYaw = source.GunCameraBlade115SidearmYaw;
-        GunCameraBlade40LongPast = source.GunCameraBlade40LongPast;
-        GunCameraBlade40LongSide = source.GunCameraBlade40LongSide;
-        GunCameraBlade40LongHeight = source.GunCameraBlade40LongHeight;
-        GunCameraBlade40SidearmPast = source.GunCameraBlade40SidearmPast;
-        GunCameraBlade40SidearmSide = source.GunCameraBlade40SidearmSide;
-        GunCameraBlade40SidearmHeight = source.GunCameraBlade40SidearmHeight;
-        GunCameraBlade40SidearmTopTilt = source.GunCameraBlade40SidearmTopTilt;
-        GunCameraBlade90LongPast = source.GunCameraBlade90LongPast;
-        GunCameraBlade90LongSide = source.GunCameraBlade90LongSide;
-        GunCameraBlade90LongHeight = source.GunCameraBlade90LongHeight;
-        GunCameraBlade90SidearmPast = source.GunCameraBlade90SidearmPast;
-        GunCameraBlade90SidearmSide = source.GunCameraBlade90SidearmSide;
-        GunCameraBlade90SidearmHeight = source.GunCameraBlade90SidearmHeight;
-        GunCameraBlade90SidearmTopTilt = source.GunCameraBlade90SidearmTopTilt;
-        GunCameraBlade115LongPast = source.GunCameraBlade115LongPast;
-        GunCameraBlade115LongSide = source.GunCameraBlade115LongSide;
-        GunCameraBlade115LongHeight = source.GunCameraBlade115LongHeight;
-        GunCameraBlade115SidearmPast = source.GunCameraBlade115SidearmPast;
-        GunCameraBlade115SidearmSide = source.GunCameraBlade115SidearmSide;
-        GunCameraBlade115SidearmHeight = source.GunCameraBlade115SidearmHeight;
-        GunCameraBlade115SidearmTopTilt = source.GunCameraBlade115SidearmTopTilt;
         ReplayCaptureSounds = source.ReplayCaptureSounds;
         ReplayCaptureVoiceModAudio = source.ReplayCaptureVoiceModAudio;
         ReplayCaptureAegisVoice = source.ReplayCaptureAegisVoice;

@@ -51,7 +51,7 @@ internal sealed partial class DirectorWorkspaceHud
             };
         }
         bool entityPopup = replay && replayFloatingEditorKind == ReplayFloatingEditorKind.EntityPopup;
-        bool addMenu = replay ? replayFloatingEditorKind is ReplayFloatingEditorKind.AddElement or ReplayFloatingEditorKind.PlayerPicker : pathFloatingEditorKind == PathFloatingEditorKind.AddElement;
+        bool addMenu = replay ? replayFloatingEditorKind is ReplayFloatingEditorKind.AddElement or ReplayFloatingEditorKind.PlayerPicker or ReplayFloatingEditorKind.SmartApply : pathFloatingEditorKind == PathFloatingEditorKind.AddElement;
         bool browser = replay && replayFloatingEditorKind == ReplayFloatingEditorKind.AddElement;
         var form = new DirectorImGuiForm
         {
@@ -68,6 +68,7 @@ internal sealed partial class DirectorWorkspaceHud
         {
             if (entityPopup) ImGuiReplayEntityPopup(form);
             else if (replayFloatingEditorKind == ReplayFloatingEditorKind.PlayerPicker) ImGuiReplayPlayerPicker(form);
+            else if (replayFloatingEditorKind == ReplayFloatingEditorKind.SmartApply) ImGuiSmartApply(form);
             else if (replayFloatingEditorKind is ReplayFloatingEditorKind.AddElement or ReplayFloatingEditorKind.Track or ReplayFloatingEditorKind.NewScene or ReplayFloatingEditorKind.RenameScene)
                 ImGuiReplayTimelineMenu(form);
             else if (replayFloatingEditorKind == ReplayFloatingEditorKind.CameraKeyframe) ImGuiReplayCameraKeyframe(form);
@@ -130,6 +131,7 @@ internal sealed partial class DirectorWorkspaceHud
         var track = timeline.Tracks.FirstOrDefault(t => t.Id == replayFloatingTrackId);
         if (track is null) return;
         form.Text(ImGuiLabel("name"), replayFloatingTrackName, value => replayFloatingTrackName = value);
+        ImGuiSmartGroupLength(form, track);
         var clips = timeline.ElementKeyframes.Where(k => k.TrackId == track.Id
             && k.TrackType == DirectorReplayElementTrackType.VoiceAudio && !string.IsNullOrEmpty(k.AudioAsset)).ToArray();
         if (clips.Length > 0)

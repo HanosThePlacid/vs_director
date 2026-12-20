@@ -899,8 +899,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
     /// Places the free replay camera a few blocks behind and above a replay actor's head,
     /// looking at it. Used by the replay "Move to player" button.
     /// </summary>
+    /// <summary>Last replay actor the user moved the camera to or spectated. Presets that need a
+    /// player use it before falling back to the local or first recorded player.</summary>
+    internal string LastFocusedReplayActorKey { get; set; } = string.Empty;
+
     internal bool TryMoveCameraToReplayActor(string actorKey, out string message)
     {
+        LastFocusedReplayActorKey = actorKey ?? string.Empty;
         message = string.Empty;
         if (replay?.IsPlaying != true || controller is null)
         {
@@ -1625,6 +1630,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
     public override void StartClientSide(ICoreClientAPI api)
     {
         capi = api;
+        VSDirector.Gui.DirectorOptionHelp.Init(api);
         DirectorWorkspaceViewportRuntime.HideHudSetting = () => config.HideHudOnCamera;
         microphoneRecorder = new DirectorMicrophoneRecorder(api);
         microphoneRecorder.FrameCaptured = samples =>
@@ -1739,7 +1745,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             ReplayCameraElementPreviewPaths,
             ReplayOrbitElementPreviewGuides,
             () => workspace?.IsOpened() == true,
-            () => HasEscapeMenuRecording);
+            () => HasEscapeMenuRecording || DirectorReplayVisualRuntime.ExportActive);
+        DirectorReplayVisualRuntime.ExportActiveProvider = () => IsReplayExporting;
         greenScreenSkyRenderer = new DirectorGreenScreenSkyRenderer(api);
         DirectorGreenScreenRuntime.Attach(config, greenScreenSkyRenderer);
         greenScreenPreviewRenderer = new DirectorGreenScreenPreviewRenderer(api);
@@ -1767,6 +1774,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
         ReplayRemoteChunkPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayMeshUploadPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayStrictSurfaceTessellationPatch.TryPatch(harmony, api.Logger);
+        RicochetFirstPersonCompatPatch.TryPatch(harmony, api.Logger);
+        PlayerSwivelClampPatch.TryPatch(harmony, api.Logger);
+        ReplaySpectatorLookupPatch.TryPatch(harmony, api.Logger);
         ReplayPauseFreezePatch.TryPatch(harmony, api.Logger);
         ReplayBlockEntityStateCapturePatch.TryPatch(harmony, api.Logger);
         DirectorGreenScreenRenderPatch.TryPatch(harmony, api.Logger);
@@ -8942,7 +8952,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
 
         string name = string.IsNullOrWhiteSpace(requestedName)
             ? "Replay " + DateTime.Now.ToString(
-                "yyyyMMdd-HHmmss",
+                "yyyy-MM-dd-HH:mm:ss",
                 CultureInfo.InvariantCulture)
             : requestedName.Trim();
         return TryStartReplayRecording(name, out message);
@@ -11740,6 +11750,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         CameraFollowViewMode viewMode,
         out string message)
     {
+        LastFocusedReplayActorKey = actorSelector ?? string.Empty;
         if (replay?.IsPlaying != true || controller is null)
         {
             message = Lang.Get("vsdirector:replay-not-playing");
@@ -12523,7 +12534,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             if (replay?.IsRecording != true)
             {
                 string name = "Replay " + DateTime.Now.ToString(
-                    "yyyyMMdd-HHmmss",
+                    "yyyy-MM-dd-HH:mm:ss",
                     CultureInfo.InvariantCulture);
                 TryStartReplayRecording(name, out _);
             }
@@ -13394,10 +13405,19 @@ public sealed partial class VSDirectorModSystem : ModSystem
             return;
 
         string worldId = capi?.World.SavegameIdentifier ?? string.Empty;
+        // The next part continues this recording's group: one entry in the replay list.
+        VSDirector.Data.DirectorReplaySegment? group = manager.ActiveSegment;
+        VSDirector.Data.DirectorReplaySegment? nextPart = group is null ? null
+            : new VSDirector.Data.DirectorReplaySegment { GroupId = group.GroupId, Index = group.Index + 1 };
         if (automaticReplayRecording)
         {
             capi?.Logger.Notification("VS Director: replay reached {0} min, saving and starting the next part.", minutes);
-            StopAutomaticReplay(() => TryStartAutomaticReplay(worldId), out _);
+            StopAutomaticReplay(() =>
+            {
+                if (replay is { } r) r.NextSegment = nextPart;
+                TryStartAutomaticReplay(worldId);
+                if (replay is { IsRecording: false } idle) idle.NextSegment = null;
+            }, out _);
             return;
         }
 
@@ -13410,7 +13430,9 @@ public sealed partial class VSDirectorModSystem : ModSystem
         pendingAutomaticReplayAction = () =>
         {
             if (IsShuttingDown || capi?.World.SavegameIdentifier != worldId) return;
+            if (replay is { } r) r.NextSegment = nextPart;
             TryStartReplayRecording(nextName, out _);
+            if (replay is { IsRecording: false } idle) idle.NextSegment = null;
         };
         if (manager.RequestStopRecording(out string error))
         {
@@ -14693,6 +14715,36 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
     }
 
+    private VSDirector.Gui.DirectorConfirmWindow? replaySaveFailedWindow;
+
+    /// <summary>
+    /// A failed replay save must not be missed: a window that stays until clicked, with the
+    /// error and a Retry button. The recording stays in memory until a save succeeds, so
+    /// retrying (here or with Record/Stop later) loses nothing. No discard button on purpose.
+    /// </summary>
+    private void ShowReplaySaveFailed(string error)
+    {
+        if (capi is null || IsShuttingDown) return;
+        replaySaveFailedWindow?.Dispose();
+        string detail = ReplayErrorText(error, string.Empty);
+        replaySaveFailedWindow = new VSDirector.Gui.DirectorConfirmWindow(
+            capi,
+            Lang.Get("vsdirector:replay-save-failed-title"),
+            Lang.Get("vsdirector:replay-save-failed-message", detail),
+            () =>
+            {
+                string retryError = "replay-not-recording";
+                if (replay?.RequestStopRecording(out retryError) == true)
+                    Show(Lang.Get("vsdirector:replay-save-retrying"));
+                else
+                    ShowReplaySaveFailed(retryError);
+            },
+            Lang.Get("vsdirector:replay-save-retry"),
+            "primary",
+            Lang.Get("vsdirector:replay-save-later"));
+        replaySaveFailedWindow.TryOpen();
+    }
+
     private void OnReplayRecordingSaveCompleted(DirectorReplayInfo? info, string error)
     {
         ReplaySavePurpose purpose = pendingReplaySavePurpose;
@@ -14704,6 +14756,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                 activeTakeCapture.Error = error;
             }
             Show(ReplayErrorText(error, activeTakeCapture?.ReplayName ?? string.Empty));
+            ShowReplaySaveFailed(error);
             RefreshWorkspaceDialogs();
             return;
         }
@@ -16181,6 +16234,13 @@ public sealed partial class VSDirectorModSystem : ModSystem
             loaded.Normalize();
             // User request (2026-12-16): strict surface on with every new version until they say otherwise.
             string version = Mod.Info.Version;
+            // User request (2026-12-20): split recordings every 15 min by default (crash safety);
+            // older configs saved 0, apply once, later changes are kept.
+            if (loaded.ReplaySegmentDefaultApplied < 1)
+            {
+                if (loaded.ReplaySegmentMinutes == 0) loaded.ReplaySegmentMinutes = 15;
+                loaded.ReplaySegmentDefaultApplied = 1;
+            }
             if (loaded.ReplayStrictSurfaceForcedVersion != version)
             {
                 loaded.ReplayStrictSurfaceOnly = true;

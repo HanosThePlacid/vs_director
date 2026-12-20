@@ -35,7 +35,7 @@ internal sealed partial class DirectorCreationWorkspace
     { ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]); ImGui.TextWrapped(text); ImGui.PopStyleColor(); }
     private static bool KeyButton(string id = "key") => DirectorImGuiIcons.Button(DirectorImGuiIcons.Get("square-rotated-filled") + "##" + id, new(ImGui.GetFrameHeight()));
     private static bool Combo(string label, string preview)
-    { ImGui.TextWrapped(label); ImGui.SetNextItemWidth(-1); return ImGui.BeginCombo("##" + label, preview); }
+    { ImGui.TextWrapped(label); DirectorOptionHelp.Marker(label); ImGui.SetNextItemWidth(-1); return ImGui.BeginCombo("##" + label, preview); }
     private void Widget(string label, bool changed, Action apply, bool finished = false, bool poseOnly = false)
     {
         if (changed) Session.BeginGesture(poseOnly);
@@ -44,14 +44,14 @@ internal sealed partial class DirectorCreationWorkspace
     }
     private void TextField(string label, string value, Action<string> set)
     {
-        ImGui.PushID(label); ImGui.TextWrapped(label); ImGui.SetNextItemWidth(-1);
+        ImGui.PushID(label); ImGui.TextWrapped(label); ImGui.SetNextItemWidth(Math.Min(-1f, -DirectorOptionHelp.MarkerWidth(label)));
         bool changed = ImGui.InputText("##value", ref value, 2048);
-        Widget(label, changed, () => set(value)); ImGui.PopID();
+        Widget(label, changed, () => set(value)); DirectorOptionHelp.Marker(label); ImGui.PopID();
     }
     private void Number(string label, double value, Action<double> set, double min = -1e8, double max = 1e8, float step = .1f, Action? key = null)
     {
         ImGui.PushID(label);
-        float keyWidth=key is null?0:ImGui.GetFrameHeight()+ImGui.GetStyle().ItemSpacing.X;
+        float keyWidth=(key is null?0:ImGui.GetFrameHeight()+ImGui.GetStyle().ItemSpacing.X)+DirectorOptionHelp.MarkerWidth(label);
         bool inline = ImGui.CalcTextSize(label).X + ImGui.GetStyle().ItemSpacing.X + 85 * DirectorImGuiTheme.Scale + keyWidth <= ImGui.GetContentRegionAvail().X;
         if (inline) ImGui.AlignTextToFramePadding();
         ImGui.TextWrapped(label);
@@ -60,6 +60,7 @@ internal sealed partial class DirectorCreationWorkspace
         bool changed = DirectorImGuiNumeric.Double("##value", ref value, step, min, max);
         Widget(label, changed, () => set(value));
         if(key is not null){ImGui.SameLine();if(KeyButton())Run(key);if(ImGui.IsItemHovered())DirectorImGuiTooltip.Show(L("creation-add-keyframe-at-current-time"));}
+        DirectorOptionHelp.Marker(label);
         ImGui.PopID();
     }
     private void Toggle(string label, bool value, Action<bool> set)
@@ -70,12 +71,14 @@ internal sealed partial class DirectorCreationWorkspace
         bool changed = ImGui.Checkbox("##value", ref value);
         ImGui.SameLine(); ImGui.TextWrapped(label);
         if (ImGui.IsItemClicked()) { value = !value; changed = true; }
+        DirectorOptionHelp.Marker(label);
         ImGui.PopID(); return changed;
     }
     private void Choice<T>(string label, T value, Action<T> set, string[] names) where T : struct, Enum
     {
-        int selected = Convert.ToInt32(value); ImGui.PushID(label); ImGui.TextWrapped(label); ImGui.SetNextItemWidth(-1);
+        int selected = Convert.ToInt32(value); ImGui.PushID(label); ImGui.TextWrapped(label); ImGui.SetNextItemWidth(Math.Min(-1f, -DirectorOptionHelp.MarkerWidth(label)));
         if (ImGui.Combo("##choice", ref selected, names, names.Length)) Session.Edit(label, _ => set((T)Enum.ToObject(typeof(T), selected)));
+        DirectorOptionHelp.Marker(label);
         ImGui.PopID();
     }
     private void VectorField(string label, CreationVector value, Action<CreationVector> set, float step = .1f, Action? key = null, bool inline = false, bool poseOnly = false)
@@ -88,6 +91,7 @@ internal sealed partial class DirectorCreationWorkspace
             return;
         }
         ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(label);
+        DirectorOptionHelp.Marker(label);
         if (key is not null && !Session.PoseEditing) { ImGui.SameLine(); if (KeyButton()) Run(key); if (ImGui.IsItemHovered()) DirectorImGuiTooltip.Show(L("creation-add-keyframe-at-current-time")); }
         float spacing = Math.Max(4, ImGui.GetStyle().ItemSpacing.X);
         float width = Math.Max(18, (ImGui.GetContentRegionAvail().X - 2 * spacing) / 3);

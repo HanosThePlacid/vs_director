@@ -804,8 +804,10 @@ internal sealed class DirectorImGuiForm
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextWrapped(label);
                 ImGui.TableNextColumn();
-                ImGui.SetNextItemWidth(-1);
+                string? help = DirectorOptionHelp.For(label);
+                ImGui.SetNextItemWidth(Math.Min(-1f, -DirectorOptionHelp.MarkerWidth(label)));
                 draw();
+                DirectorOptionHelp.MarkerText(help);
             }
             finally { ImGui.EndTable(); }
         });
@@ -895,10 +897,10 @@ internal sealed class DirectorImGuiForm
         double number = value;
         AddField(label, () =>
         {
-            if (help is not null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
+            if (help is not null && DirectorOptionHelp.For(label) is null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
             if (DirectorImGuiNumeric.Double("##value", ref number, (float)step, min, max,
                 $"%.{Math.Clamp((int)Math.Round(Math.Max(0, -Math.Log10(Math.Max(step, 0.000001)))), 0, 6)}f")) changed(number);
-            if (help is null) return;
+            if (help is null || DirectorOptionHelp.For(label) is not null) return;
             ImGui.SameLine();
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("(?)");
@@ -911,11 +913,12 @@ internal sealed class DirectorImGuiForm
         int steps = Math.Clamp((int)Math.Round(value / (double)step), minSteps, maxSteps);
         AddField(label, () =>
         {
-            if (help is not null) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
-            else ImGui.SetNextItemWidth(-1);
+            bool ownHelp = help is not null && DirectorOptionHelp.For(label) is null;
+            if (ownHelp) ImGui.SetNextItemWidth(-ImGui.CalcTextSize("(?)").X - ImGui.GetStyle().ItemSpacing.X);
+            else ImGui.SetNextItemWidth(Math.Min(-1f, -DirectorOptionHelp.MarkerWidth(label)));
             if (ImGui.SliderInt("##steps", ref steps, minSteps, maxSteps, string.Format(unitFormat, steps * step), ImGuiSliderFlags.AlwaysClamp))
                 changed(steps * step);
-            if (help is null) return;
+            if (help is null || DirectorOptionHelp.For(label) is not null) return;
             ImGui.SameLine();
             ImGui.AlignTextToFramePadding();
             ImGui.TextDisabled("(?)");
@@ -951,6 +954,43 @@ internal sealed class DirectorImGuiForm
                     changed(c.Value);
                 }
                 if (selected) ImGui.SetItemDefaultFocus();
+            }
+            ImGui.EndCombo();
+        });
+    }
+    private static readonly Dictionary<string, string> searchSelectQueries = new(StringComparer.Ordinal);
+
+    /// <summary>Dropdown with a type-to-filter box at the top (case-insensitive, matches any part of the name).</summary>
+    public void SearchSelect(string label, string value, IEnumerable<(string Value, string Name)> options, Action<string> changed)
+    {
+        var choices = options.ToArray();
+        string currentValue = value;
+        AddField(label, () =>
+        {
+            string current = choices.FirstOrDefault(c => c.Value == currentValue).Name ?? currentValue;
+            if (!ImGui.BeginCombo("##value", current, ImGuiComboFlags.HeightLarge)) return;
+            searchSelectQueries.TryGetValue(label, out string? query);
+            query ??= string.Empty;
+            if (ImGui.IsWindowAppearing())
+            {
+                query = string.Empty;
+                ImGui.SetKeyboardFocusHere();
+            }
+            ImGui.SetNextItemWidth(-1f);
+            ImGui.InputTextWithHint("##search", Lang.Get("vsdirector:element-search"), ref query, 128);
+            searchSelectQueries[label] = query;
+            string q = query.Trim();
+            foreach (var c in choices)
+            {
+                if (q.Length > 0 && c.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                bool selected = c.Value == currentValue;
+                if (ImGui.Selectable(c.Name, selected))
+                {
+                    currentValue = c.Value;
+                    changed(c.Value);
+                    searchSelectQueries[label] = string.Empty;
+                }
+                if (selected && q.Length == 0) ImGui.SetItemDefaultFocus();
             }
             ImGui.EndCombo();
         });

@@ -3,9 +3,10 @@ using System.Collections;
 namespace VSDirector.Data;
 
 /// <summary>
-/// Finds the recorded chunks (32x32x32 boxes) that hold the ground surface: exactly one box per
-/// 32x32 map square, the one holding the most topmost solid blocks of its block columns,
-/// plus the box directly above it (tree tops).
+/// Finds the recorded chunks (32x32x32 boxes) that hold the ground surface. Per 32x32 map square:
+/// every box from its lowest surface block (or a lower neighbour's, up to 2 boxes down, so canyon
+/// and cliff walls stay solid) minus the ground layer, up to its highest surface block plus one box
+/// (tree tops), plus every higher box up to build height that holds any block (towers).
 /// Everything else (cliff sides, caves, rock under the surface, slopes crossing into the next
 /// box) counts as buried and is skipped while the camera stays above ground.
 /// </summary>
@@ -19,6 +20,13 @@ public static class DirectorReplaySkyOpenBoxes
 
     public static HashSet<(int X, int Y, int Z, int Dimension)> Compute(
         IReadOnlyList<DirectorReplayChunkSnapshot> chunks, CancellationToken cancel = default)
+        => Compute(chunks, null, cancel);
+
+    /// <param name="report">When given, gets one line per map column: recorded box heights,
+    /// surface range, kept and skipped boxes (for tuning strict surface).</param>
+    public static HashSet<(int X, int Y, int Z, int Dimension)> Compute(
+        IReadOnlyList<DirectorReplayChunkSnapshot> chunks, System.Text.StringBuilder? report,
+        CancellationToken cancel = default)
     {
         var open = new HashSet<(int, int, int, int)>();
         var columns = new Dictionary<(int X, int Z, int D), List<DirectorReplayChunkSnapshot>>();
@@ -37,6 +45,8 @@ public static class DirectorReplaySkyOpenBoxes
 
         int[] ids = new int[Volume];
         var topY = new int[Size * Size];
+        // Per map column: lowest and highest surface block (world Y), and the box ranges they need.
+        var surface = new Dictionary<(int X, int Z, int D), (int MinTop, int MaxTop)>();
         foreach (((int cx, int cz, int d), List<DirectorReplayChunkSnapshot> boxes) in columns)
         {
             cancel.ThrowIfCancellationRequested();
@@ -62,18 +72,60 @@ public static class DirectorReplaySkyOpenBoxes
                             }
                     }
             }
-            // One box per 32x32 map square: the one holding the most top-surface blocks.
-            var votes = new Dictionary<int, int>();
+            int minTop = int.MaxValue, maxTop = int.MinValue;
             foreach (int y in topY)
-                if (y != int.MinValue) votes[y >> 5] = votes.GetValueOrDefault(y >> 5) + 1;
-            if (votes.Count > 0)
             {
-                int surfaceY = votes.MaxBy(v => v.Value).Key;
-                open.Add((cx, surfaceY, cz, d));
-                // Plus the box above, so tree tops reaching past the surface box are not cut off.
-                open.Add((cx, surfaceY + 1, cz, d));
+                if (y == int.MinValue) continue;
+                minTop = Math.Min(minTop, y);
+                maxTop = Math.Max(maxTop, y);
+            }
+            if (minTop != int.MaxValue) surface[(cx, cz, d)] = (minTop, maxTop);
+        }
+
+        foreach (((int cx, int cz, int d), List<DirectorReplayChunkSnapshot> boxes) in columns)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!surface.TryGetValue((cx, cz, d), out var own))
+            {
+                report?.AppendLine($"{cx},{cz} d{d}: no solid surface; recorded [{string.Join(",", boxes.Select(b => b.ChunkY).OrderBy(y => y))}] kept none");
+                continue;
+            }
+            // Down to the lowest surface of this column or a lower neighbour (canyon / cliff walls
+            // are seen from there), minus the ground layer; up to this column's highest surface.
+            int low = own.MinTop;
+            foreach ((int nx, int nz) in new[] { (cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1) })
+                if (surface.TryGetValue((nx, nz, d), out var n)) low = Math.Min(low, Math.Max(n.MinTop, own.MinTop - 2 * Size));
+            int lowBox = (low - GroundDepth) >> 5;
+            int highBox = (own.MaxTop >> 5) + 1; // plus the box above: tree tops
+            var kept = new List<int>();
+            foreach (DirectorReplayChunkSnapshot box in boxes)
+            {
+                bool keep = box.ChunkY >= lowBox && box.ChunkY <= highBox;
+                // Tall builds (towers, spires): every higher box that holds any block.
+                if (!keep && box.ChunkY > highBox && HasAnyBlock(box, ids)) keep = true;
+                if (keep)
+                {
+                    open.Add((cx, box.ChunkY, cz, d));
+                    kept.Add(box.ChunkY);
+                }
+            }
+            if (report is not null)
+            {
+                var recorded = boxes.Select(b => b.ChunkY).OrderBy(y => y).ToList();
+                kept.Sort();
+                report.AppendLine($"{cx},{cz} d{d}: surface y {own.MinTop}..{own.MaxTop} (box {own.MinTop >> 5}..{own.MaxTop >> 5}), "
+                    + $"keep box {lowBox}..{highBox}; recorded [{string.Join(",", recorded)}] kept [{string.Join(",", kept)}] "
+                    + $"skipped [{string.Join(",", recorded.Except(kept))}]");
             }
         }
         return open;
+    }
+
+    private static bool HasAnyBlock(DirectorReplayChunkSnapshot box, int[] ids)
+    {
+        DirectorReplayChunkCodec.DecodeInto(box.SolidRuns, ids);
+        foreach (int id in ids)
+            if (id != 0) return true;
+        return false;
     }
 }

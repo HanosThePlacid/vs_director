@@ -17,6 +17,7 @@ internal static class SmokeTests
     {
         ("head motion interpolation, local camera axes, trimming, deterministic seek, mute, persistence and undo", RunSync(HeadMotionChecks.Run)),
         ("recording capture area follows player and camera", RunSync(ReplayCaptureAreaChecks.Run)),
+        ("split recording parts merge lazily into one replay with shifted times and part markers", RunSync(ReplayGroupMergeChecks.Run)),
         ("surface-only terrain hides closed caves, buried ore and chests, keeps what the sky or a player can see", RunSync(SurfaceTerrainChecks.Run)),
         ("preset groups persist, collapse, mute and delete all children; visual elements restore baseline", RunSync(ReplayElementGroupChecks.Run)),
         ("replay style undo/redo restores visuals, camera and markers atomically; bounded progress history", RunSync(ReplayEditingProgressChecks.Run)),
@@ -5609,7 +5610,7 @@ internal static class SmokeTests
         Check.False(custom.Composition.VerticalGuide);
         Check.False(custom.Audio.ListenFromFocus);
         Check.Equal(
-            47,
+            50,
             typeof(DirectorReplayWorldVisuals).GetProperties().Length
             + typeof(DirectorReplaySkyVisuals).GetProperties().Length
             + typeof(DirectorReplayEnvironmentVisuals).GetProperties().Length

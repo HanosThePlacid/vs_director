@@ -19,7 +19,7 @@ internal sealed partial class DirectorCreationWorkspace
         {
             var rgba = DirectorReplayVisualRuntime.ParseColor(value, new(0, 0, 0, 1));
             Vector3 rgb = new(rgba.X, rgba.Y, rgba.Z);
-            ImGui.PushID(key); ImGui.TextWrapped(L("replay-visual-" + key)); ImGui.SetNextItemWidth(-1);
+            ImGui.PushID(key); ImGui.TextWrapped(L("replay-visual-" + key)); DirectorOptionHelp.Marker(L("replay-visual-" + key)); ImGui.SetNextItemWidth(-1);
             bool changed = ImGui.ColorEdit3("##color", ref rgb);
             Widget(key, changed, () => set($"#{(int)(Math.Clamp(rgb.X,0,1)*255):X2}{(int)(Math.Clamp(rgb.Y,0,1)*255):X2}{(int)(Math.Clamp(rgb.Z,0,1)*255):X2}")); ImGui.PopID();
         }
