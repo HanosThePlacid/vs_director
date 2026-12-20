@@ -31,6 +31,7 @@ internal sealed class DirectorReplayCompositionOverlay : IRenderer, IDisposable
         _ = deltaTime;
         _ = stage;
         if (DirectorOffscreenRenderRuntime.IsRendering
+            || DirectorReplayVisualRuntime.ExportActive
             || DirectorReplayVisualRuntime.Current?.Composition is not { } composition
             || !HasVisibleOverlay(composition))
         {

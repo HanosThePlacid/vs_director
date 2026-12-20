@@ -73,6 +73,8 @@ internal sealed partial class DirectorWorkspaceHud
         DirectorReplayDocument? Document)
     {
         internal Guid GroupId { get; set; }
+        /// <summary>Smart preset length chosen by the user (0 = preset default, infinity = to the end).</summary>
+        internal double SpanOverride { get; set; }
         internal List<DirectorReplayMarker> AddedMarkers { get; } = new();
         /// <summary>Horizontal forward of the current camera.</summary>
         internal (double X, double Z) Forward
@@ -128,11 +130,15 @@ internal sealed partial class DirectorWorkspaceHud
     }
 
     private bool ApplyReplayPreset(ReplayPreset preset)
+        => ApplyReplayPreset(preset, null, 0d);
+
+    private bool ApplyReplayPreset(ReplayPreset preset, double? startOverride, double span)
     {
         CloseReplayFloatingEditor();
         double duration = owner.ReplayDurationSeconds;
         if (!owner.IsReplayPlaying || duration <= 1e-9d)
         {
+            ShowWorkspaceNotification(Lang.Get("vsdirector:replay-preset-no-replay"));
             return true;
         }
         CameraPreset pose = owner.TryCaptureReplayCameraKeyframe(PresetText(preset.Id, string.Empty, preset.Name),
@@ -143,8 +149,13 @@ internal sealed partial class DirectorWorkspaceHud
         // need the -90..90 form (capture already gives it; this guards other sources).
         CameraViewAngles.Normalize(pose);
         float baseFov = float.IsFinite(pose.Fov) && pose.Fov > 1f ? pose.Fov : CameraFollowMath.DefaultFov;
-        double start = ReplayTimelineTickAt(Math.Clamp(owner.ReplayTimeSeconds, 0d, duration))
+        double start = ReplayTimelineTickAt(Math.Clamp(startOverride ?? owner.ReplayTimeSeconds, 0d, duration))
             / ReplayTimelineTicksPerSecond;
+        if (startOverride is null && span < 0d)
+        {
+            // "Whole recording": from the very start to the end.
+            start = 0d;
+        }
         DirectorReplayActorPathSource? player = PreferredReplayPlayer();
         PresetPoint? head = null;
         double playerYaw = pose.Yaw;
@@ -164,7 +175,10 @@ internal sealed partial class DirectorWorkspaceHud
 
         DirectorReplayViewportTimeline timeline = owner.ReplayViewportTimeline;
         var context = new ReplayPresetContext(this, timeline, start, duration, baseFov, pose,
-            LookPoint(pose), player, head, playerYaw, owner.ActiveReplayDocument);
+            LookPoint(pose), player, head, playerYaw, owner.ActiveReplayDocument)
+        {
+            SpanOverride = span < 0d ? double.PositiveInfinity : span
+        };
         Guid? select;
         try
         {
@@ -178,6 +192,7 @@ internal sealed partial class DirectorWorkspaceHud
         }
         if (!CommitReplayViewportTimeline(timeline))
         {
+            ShowWorkspaceNotification(Lang.Get("vsdirector:replay-preset-commit-failed"));
             return true;
         }
         presetUsage.RecordUse(preset.Id);
@@ -197,6 +212,14 @@ internal sealed partial class DirectorWorkspaceHud
             TrackType = DirectorReplayElementTrackType.PresetGroup,
             Name = PresetText(preset.Id, string.Empty, preset.Name)
         };
+        group.PresetId = preset.Id;
+        if (preset.Group == PresetSmartGroup)
+        {
+            group.Name += " · " + SmartSpanShortName(context.Start <= 0d && double.IsPositiveInfinity(context.SpanOverride) ? -1d : context.SpanOverride);
+        }
+        group.PresetStartSeconds = context.Start;
+        // JSON cannot hold infinity: "to the end" is stored as -1.
+        group.PresetSpanSeconds = double.IsPositiveInfinity(context.SpanOverride) ? -1d : context.SpanOverride;
         context.GroupId = group.Id;
         context.Timeline.Tracks.Add(group);
         preset.Apply(context);
@@ -776,6 +799,15 @@ internal sealed partial class DirectorWorkspaceHud
         {
             return null;
         }
+        // The player the user last moved the camera to / spectated.
+        string focusedKey = owner.LastFocusedReplayActorKey;
+        if (focusedKey.Length > 0)
+        {
+            foreach (DirectorReplayActorPathSource source in sources)
+            {
+                if (source.ActorKey == focusedKey) return source;
+            }
+        }
         string selectedKey = SelectedReplayElementKeyframe()?.EntityActorKey ?? string.Empty;
         if (selectedKey.Length > 0)
         {
@@ -873,7 +905,7 @@ internal sealed partial class DirectorWorkspaceHud
             options.Add((current, Lang.Get("vsdirector:replay-element-player-other")));
         }
         options.AddRange(players.Select(player => (player.ActorKey, PlayerLabel(player))));
-        form.Select(ImGuiLabel(label), current, options, value =>
+        form.SearchSelect(ImGuiLabel(label), current, options, value =>
         {
             if (allowNone && string.IsNullOrEmpty(value))
             {

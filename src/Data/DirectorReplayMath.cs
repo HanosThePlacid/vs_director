@@ -17,6 +17,9 @@ public static class DirectorReplayMath
     internal static IEqualityComparer<DirectorReplayParticleEvent> ParticlePayloadComparer { get; } =
         new ReplayParticlePayloadComparer();
 
+    /// <summary>Player lifetime gaps up to this long are joined (out-of-range resends).</summary>
+    public const double PlayerLifetimeGapBridgeSeconds = 6d;
+
     public static DirectorReplayDocument Normalize(DirectorReplayDocument? source, CancellationToken cancellationToken = default)
     {
         if (source is not null && source.SchemaVersion > DirectorReplayDocument.CurrentSchemaVersion)
@@ -42,7 +45,7 @@ public static class DirectorReplayMath
             Ids = source?.Ids is { IsEmpty: false } ids ? ids : null,
             ServerRecording = source?.ServerRecording?.Copy(),
             ServerReplay = source?.ServerReplay?.Copy(),
-            SessionMerge = source?.SessionMerge?.Copy(),
+            SessionMerge = source?.SessionMerge?.Copy(), Segment = source?.Segment?.Copy(),
             CreatedUtc = source?.CreatedUtc is { } created && created != default
                 ? created.ToUniversalTime()
                 : now,
@@ -750,7 +753,7 @@ public static class DirectorReplayMath
         }
         if (source.Lifetimes is not null)
         {
-            foreach (DirectorReplayActorLifetime? lifetime in source.Lifetimes)
+            foreach (DirectorReplayActorLifetime? lifetime in source.Lifetimes.Where(item => item is not null).OrderBy(item => item!.StartSeconds))
             {
                 if (lifetime is null)
                 {
@@ -759,7 +762,10 @@ public static class DirectorReplayMath
 
                 double start = NormalizeNonNegative(lifetime.StartSeconds);
                 double end = Math.Max(start, NormalizeNonNegative(lifetime.EndSeconds));
-                if (result.Lifetimes.Count > 0 && start <= result.Lifetimes[^1].EndSeconds + TimeEpsilon)
+                // Far from the recorder the server keeps dropping and re-sending players, leaving
+                // 1-3 s holes; bridge short ones so the player does not flash in and out.
+                double bridge = string.IsNullOrEmpty(source.PlayerUid) ? TimeEpsilon : PlayerLifetimeGapBridgeSeconds;
+                if (result.Lifetimes.Count > 0 && start <= result.Lifetimes[^1].EndSeconds + bridge)
                 {
                     DirectorReplayActorLifetime existing = result.Lifetimes[^1];
                     if (end >= existing.EndSeconds - TimeEpsilon)
@@ -1477,6 +1483,7 @@ public static class DirectorReplayMath
             ServerHandUse = source.ServerHandUse,
             WalkYaw = NormalizeFinite(source.WalkYaw),
             WalkPitch = NormalizeFinite(source.WalkPitch),
+            GameMode = source.GameMode,
             RightHandItem = CloneBytes(source.RightHandItem),
             LeftHandItem = CloneBytes(source.LeftHandItem),
             EquipmentItems = NormalizeItemList(source.EquipmentItems, 64),
@@ -1948,6 +1955,7 @@ public static class DirectorReplayMath
         destination.ServerHandUse = source.ServerHandUse;
         destination.WalkYaw = source.WalkYaw;
         destination.WalkPitch = source.WalkPitch;
+        destination.GameMode = source.GameMode;
         destination.RightHandItem = source.RightHandItem ?? Array.Empty<byte>();
         destination.LeftHandItem = source.LeftHandItem ?? Array.Empty<byte>();
         CopyItemList(source.EquipmentItems, destination.EquipmentItems);

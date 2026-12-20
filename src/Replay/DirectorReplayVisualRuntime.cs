@@ -10,6 +10,19 @@ internal static class DirectorReplayVisualRuntime
 {
     private static DirectorReplayVisualSettings? current;
     private static double replaySpeed = 1d;
+
+    /// <summary>Set by the mod system: true while any replay/creation export renders.</summary>
+    internal static Func<bool>? ExportActiveProvider;
+
+    /// <summary>View-tab debug overlays (entity boxes, look directions, composition guides, camera path) are hidden while true.</summary>
+    internal static bool ExportActive
+    {
+        get
+        {
+            try { return ExportActiveProvider?.Invoke() == true || VSDirector.Runtime.DirectorCreationRuntime.Current?.Exporting == true; }
+            catch { return false; }
+        }
+    }
     internal static DirectorReplayVisualSettings? Applied => Volatile.Read(ref current);
 
     internal static DirectorReplayVisualSettings? Current

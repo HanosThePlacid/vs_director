@@ -295,7 +295,6 @@ internal static class DirectorHeldItemTip
     internal static DirectorConfig? Config;
     private static float shotFov = 90f;
     private static bool shotTop;
-    private static readonly DirectorConfig LockedTopDefaults = new();
 
     /// <summary>Guns, FOV 90 as the benchmark: narrow lenses step back, wide ones come in (0.002 per degree).</summary>
     private static double GunFovShift => 0d;
@@ -303,12 +302,9 @@ internal static class DirectorHeldItemTip
     /// <summary>Gun tuning for the locked shot's lens: FOV 40, 90 or 115 set, by nearest.</summary>
     private static double Gun(string name, double fallback)
     {
-        // Locked on top is finished: always the built-in values, whatever the config says.
-        DirectorConfig? source = shotTop ? LockedTopDefaults : Config;
-        if (source is null) return fallback;
         string lens = shotFov < 65f ? "40" : shotFov < 102.5f ? "90" : "115";
-        string prefix = shotTop ? (lens == "40" ? "GunCamera" : "GunCamera" + lens) : "GunCameraBlade" + lens;
-        return typeof(DirectorConfig).GetProperty(prefix + name)?.GetValue(source) is double value ? value : fallback;
+        string prefix = shotTop ? (lens == "40" ? "" : lens) : "Blade" + lens;
+        return DirectorGunCameraTuning.Values.TryGetValue(prefix + name, out double value) ? value : fallback;
     }
 
     /// <summary>Sidearms (short guns): the measured muzzle overshoots the drawn pistol by about 0.25.</summary>

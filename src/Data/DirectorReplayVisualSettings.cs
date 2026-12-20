@@ -71,6 +71,10 @@ public sealed class DirectorReplayWorldVisuals
     public bool HideTrackedEntity { get; set; }
     public bool ShowEntityBoxes { get; set; }
     public bool ShowEntityLookDirections { get; set; }
+    /// <summary>Show players that were in survival / creative / spectator mode (per recorded sample).</summary>
+    public bool ShowSurvivalPlayers { get; set; } = true;
+    public bool ShowCreativePlayers { get; set; } = true;
+    public bool ShowSpectatorPlayers { get; set; } = true;
 
     public DirectorReplayWorldVisuals DeepClone() => (DirectorReplayWorldVisuals)MemberwiseClone();
     internal void Normalize() { }

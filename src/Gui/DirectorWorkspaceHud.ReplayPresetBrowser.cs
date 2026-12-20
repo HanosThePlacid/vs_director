@@ -69,7 +69,9 @@ internal sealed partial class DirectorWorkspaceHud
             ReplayPreset chosen = preset;
             entries.Add(new PresetBrowserEntry(preset.Id, PresetText(preset.Id, string.Empty, preset.Name),
                 PresetGroupIcon(preset.Group), PresetText(preset.Id, "-help", preset.Help), preset.Group,
-                PresetGroupName(preset.Group), () => ApplyReplayPreset(chosen), preset.Needs.HasFlag(PresetNeeds.Player)));
+                PresetGroupName(preset.Group),
+                () => preset.Group == PresetSmartGroup ? OpenSmartApply(chosen) : ApplyReplayPreset(chosen),
+                preset.Needs.HasFlag(PresetNeeds.Player)));
         }
         return entries;
     }

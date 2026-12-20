@@ -66,6 +66,8 @@ public sealed class DirectorReplayDocument
     /// <summary>Shared server data required to complete a coordinated replay.</summary>
     public VSDirector.Data.DirectorServerReplayLink? ServerReplay { get; set; }
     public DirectorSessionMergeOrigin? SessionMerge { get; set; }
+    /// <summary>Part of a split recording (ReplaySegmentMinutes); null in older replays.</summary>
+    public DirectorReplaySegment? Segment { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasHistoricalBaselines => SessionMerge is not null || ServerReplay?.Materialized == true
         || WorldSnapshot?.FollowCaptureArea == true;
@@ -125,7 +127,7 @@ public sealed class DirectorReplayDocument
             CaptureScope = CaptureScope,
             ServerRecording = ServerRecording?.Copy(),
             ServerReplay = ServerReplay?.Copy(),
-            SessionMerge = SessionMerge?.Copy(),
+            SessionMerge = SessionMerge?.Copy(), Segment = Segment?.Copy(),
             IncludesWorldSnapshot = IncludesWorldSnapshot,
             WorldSnapshot = WorldSnapshot?.DeepClone() ?? new DirectorReplayWorldSnapshot(),
             BlockEvents = BlockEvents is null
@@ -427,6 +429,8 @@ public sealed class DirectorReplayActorSample
     public float WalkYaw { get; set; }
 
     public float WalkPitch { get; set; }
+    /// <summary>Player game mode (EnumGameMode: 1 guest, 2 survival, 3 creative, 4 spectator); -1 = not recorded.</summary>
+    public int GameMode { get; set; } = -1;
 
     public byte[] RightHandItem { get; set; } = Array.Empty<byte>();
 
@@ -498,6 +502,7 @@ public sealed class DirectorReplayActorSample
             ServerHandUse = ServerHandUse,
             WalkYaw = WalkYaw,
             WalkPitch = WalkPitch,
+            GameMode = GameMode,
             RightHandItem = RightHandItem is null ? Array.Empty<byte>() : (byte[])RightHandItem.Clone(),
             LeftHandItem = LeftHandItem is null ? Array.Empty<byte>() : (byte[])LeftHandItem.Clone(),
             EquipmentItems = CloneItemList(EquipmentItems),

@@ -740,6 +740,10 @@ internal static class ReplayPlayerShapeRendererPatch
             smoothedBodyYawField?.SetValue(__instance, replayBodyYaw);
             state.Entity = entity;
             state.OriginalYaw = entity.Pos.Yaw;
+            // The hands-follow-head patch runs inside this render scope and needs the real
+            // look direction, not the body yaw bound below.
+            ReplayHandsOnlyMesh.RenderLookYawEntityId = entity.EntityId;
+            ReplayHandsOnlyMesh.RenderLookYaw = entity.Pos.Yaw;
             state.RestoreYaw = true;
             // EntityPlayerShapeRenderer's third-person matrix path uses
             // Pos.Yaw (not EntityAgent.BodyYaw), and overwrites its own
@@ -854,6 +858,7 @@ internal static class ReplayPlayerShapeRendererPatch
         if (renderState.RestoreYaw && renderState.Entity is not null)
         {
             renderState.Entity.Pos.Yaw = renderState.OriginalYaw;
+            ReplayHandsOnlyMesh.RenderLookYawEntityId = 0;
         }
     }
 
@@ -1907,6 +1912,10 @@ internal static class ReplayHandsOnlyMesh
     /// <summary>Entity drawn as hands only, refreshed every frame by the follow camera; 0 = none.</summary>
     internal static long EntityId;
     internal static long SetAtMs;
+    // Look (head) yaw of the player being drawn, saved before the replay renderer binds
+    // Pos.Yaw to the body yaw for the render scope.
+    internal static long RenderLookYawEntityId;
+    internal static float RenderLookYaw;
 
     private sealed class Meshes
     {
@@ -1984,5 +1993,37 @@ internal static class ReplayHandsOnlyRenderPatch
     private static void Postfix(Vintagestory.GameContent.EntityShapeRenderer __instance, MultiTextureMeshRef? __state)
     {
         if (__state is not null) ReplayHandsOnlyMesh.Restore(__instance, __state);
+    }
+}
+
+/// <summary>
+/// First person "show hands": the arms belong to the body, and the body only turns once the
+/// head has turned far. The camera follows the head, so without this the hands and held item
+/// lag behind (head 15 degrees right, gun still forward). While a player is drawn hands-only,
+/// turn the whole model by the look-vs-body yaw difference around the player's vertical axis.
+/// </summary>
+[HarmonyPatch(typeof(Vintagestory.GameContent.EntityPlayerShapeRenderer), nameof(Vintagestory.GameContent.EntityPlayerShapeRenderer.loadModelMatrixForPlayer))]
+internal static class ReplayHandsFollowHeadPatch
+{
+    private static readonly AccessTools.FieldRef<Vintagestory.GameContent.EntityPlayerShapeRenderer, float> SmoothedBodyYaw =
+        AccessTools.FieldRefAccess<Vintagestory.GameContent.EntityPlayerShapeRenderer, float>("smoothedBodyYaw");
+    private static readonly MethodInfo? RenderOffset =
+        AccessTools.Method(typeof(Vintagestory.GameContent.EntityPlayerShapeRenderer), "GetOtherPlayerRenderOffset");
+
+    private static void Postfix(Vintagestory.GameContent.EntityPlayerShapeRenderer __instance, Entity entity, bool isSelf)
+    {
+        if (isSelf || ReplayHandsOnlyMesh.EntityId == 0 || entity.EntityId != ReplayHandsOnlyMesh.EntityId) return;
+        if (entity.World.Api is not ICoreClientAPI capi || capi.ElapsedMilliseconds - ReplayHandsOnlyMesh.SetAtMs > 300) return;
+        if (entity is EntityAgent { MountedOn: not null }) return;
+        float lookYaw = ReplayHandsOnlyMesh.RenderLookYawEntityId == entity.EntityId
+            ? ReplayHandsOnlyMesh.RenderLookYaw
+            : entity.Pos.Yaw;
+        float delta = GameMath.AngleRadDistance(SmoothedBodyYaw(__instance), lookYaw);
+        if (Math.Abs(delta) < 0.0001f || RenderOffset?.Invoke(__instance, null) is not Vec3f origin) return;
+        float[] turn = Mat4f.Create();
+        Mat4f.Translate(turn, turn, origin.X, origin.Y, origin.Z);
+        Mat4f.RotateY(turn, turn, delta);
+        Mat4f.Translate(turn, turn, -origin.X, -origin.Y, -origin.Z);
+        Mat4f.Mul(__instance.ModelMat, turn, (float[])__instance.ModelMat.Clone());
     }
 }

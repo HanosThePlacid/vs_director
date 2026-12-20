@@ -360,7 +360,7 @@ internal sealed partial class DirectorWorkspaceHud
         replayTimelineScrollTicks = 0d;
     }
 
-    private bool collapseReplayVoices;
+    private bool collapseReplayVoices = true;
 
     private void BuildImGuiReplayTimeline(double width, double height, double label)
     {

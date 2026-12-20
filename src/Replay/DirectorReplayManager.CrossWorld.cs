@@ -106,6 +106,14 @@ internal sealed partial class DirectorReplayManager
         return captured;
     }
 
+    /// <summary>Short name for the replay folder: the server name (or host), without the address.</summary>
+    private string DescribeWorldFolderLabel()
+    {
+        string label = DescribeOpenWorld();
+        int paren = label.LastIndexOf(" (", StringComparison.Ordinal);
+        return paren > 0 && label.EndsWith(')') ? label[..paren] : label;
+    }
+
     private string DescribeOpenWorld()
     {
         string serverName = string.Empty;

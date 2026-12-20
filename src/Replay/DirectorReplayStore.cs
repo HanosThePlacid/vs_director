@@ -35,6 +35,19 @@ internal sealed record DirectorReplayInfo(
     /// </summary>
     public IReadOnlyList<string>? Mods { get; init; }
 
+    /// <summary>Split-recording group (Guid.Empty: not part of a group).</summary>
+    public Guid SegmentGroupId { get; init; }
+
+    public int SegmentIndex { get; init; }
+
+    /// <summary>
+    /// For a split recording shown as one entry: every part file in order (this Path is the
+    /// first). Null for a single file.
+    /// </summary>
+    public IReadOnlyList<string>? PartPaths { get; init; }
+
+    public int PartCount => PartPaths?.Count ?? 1;
+
     /// <summary>The name to show in lists: other-world replays carry their world's label.</summary>
     public string ListName => OtherWorld && WorldLabel.Length > 0 ? $"{Name}  [{WorldLabel}]" : Name;
 }
@@ -71,13 +84,14 @@ internal sealed class DirectorReplayStore : IDisposable
         ICoreClientAPI capi,
         string worldId,
         string outputDirectory = "",
-        bool includeOtherWorlds = true)
+        bool includeOtherWorlds = true,
+        string worldLabel = "")
     {
         this.capi = capi;
         this.worldId = worldId;
         this.includeOtherWorlds = includeOtherWorlds;
         root = ResolveRoot(capi, outputDirectory);
-        directory = Path.Combine(root, BuildWorldDirectory(worldId));
+        directory = ResolveWorldDirectory(root, worldId, worldLabel);
         Directory.CreateDirectory(directory);
         BeginIndexRefresh();
     }
@@ -232,8 +246,32 @@ internal sealed class DirectorReplayStore : IDisposable
         BeginIndexRefresh();
         lock (indexGate)
         {
-            return Ordered(indexedByPath.Values.GroupBy(info => info.Id)
-                .Select(group => group.OrderBy(info => IsLocal(info.Path) ? 0 : 1).First())).ToArray();
+            var unique = indexedByPath.Values.GroupBy(info => info.Id)
+                .Select(group => group.OrderBy(info => IsLocal(info.Path) ? 0 : 1).First());
+            return Ordered(GroupSegments(unique)).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Parts of one split recording (same SegmentGroupId) become one entry: the first part's
+    /// name and path, total length, every part file in PartPaths. The files stay separate.
+    /// </summary>
+    internal static IEnumerable<DirectorReplayInfo> GroupSegments(IEnumerable<DirectorReplayInfo> replays)
+    {
+        foreach (var group in replays.GroupBy(r => r.SegmentGroupId == Guid.Empty ? Guid.NewGuid() : r.SegmentGroupId))
+        {
+            var parts = group.OrderBy(r => r.SegmentIndex).ThenBy(r => r.CreatedUtc).ToArray();
+            if (parts.Length == 1)
+            {
+                yield return parts[0];
+                continue;
+            }
+            yield return parts[0] with
+            {
+                DurationSeconds = parts.Sum(p => p.DurationSeconds),
+                ActorCount = parts.Max(p => p.ActorCount),
+                PartPaths = parts.Select(p => p.Path).ToArray()
+            };
         }
     }
 
@@ -392,14 +430,29 @@ internal sealed class DirectorReplayStore : IDisposable
                 return false;
             }
 
-            File.Delete(fullPath);
-            File.Delete(fullPath + ".session.json"); // Remove legacy optional session cache.
-            File.Delete(fullPath + DirectorReplayPages.Suffix);
-            File.Delete(MetadataPath(fullPath));
-            File.Delete(TimelinePath(fullPath));
-            lock (indexGate)
+            // A split recording is one entry: delete every part of its group.
+            List<string> paths = [fullPath];
+            if (match.SegmentGroupId != Guid.Empty)
             {
-                indexedByPath.Remove(fullPath);
+                lock (indexGate)
+                {
+                    paths.AddRange(indexedByPath.Values
+                        .Where(info => info.SegmentGroupId == match.SegmentGroupId && IsLocal(info.Path))
+                        .Select(info => Path.GetFullPath(info.Path))
+                        .Where(p => !string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase)));
+                }
+            }
+            foreach (string partPath in paths)
+            {
+                File.Delete(partPath);
+                File.Delete(partPath + ".session.json"); // Remove legacy optional session cache.
+                File.Delete(partPath + DirectorReplayPages.Suffix);
+                File.Delete(MetadataPath(partPath));
+                File.Delete(TimelinePath(partPath));
+                lock (indexGate)
+                {
+                    indexedByPath.Remove(partPath);
+                }
             }
             BeginIndexRefresh(force: true);
             deletedName = match.Name;
@@ -639,7 +692,9 @@ internal sealed class DirectorReplayStore : IDisposable
             Description = metadata.Description?.Trim() ?? string.Empty,
             Tags = NormalizeTags(metadata.Tags),
             WorldId = metadata.WorldId,
-            Mods = metadata.Mods
+            Mods = metadata.Mods,
+            SegmentGroupId = metadata.SegmentGroupId,
+            SegmentIndex = metadata.SegmentIndex
         };
         if (metadata.SchemaVersion < MetadataSchemaVersion)
         {
@@ -675,7 +730,9 @@ internal sealed class DirectorReplayStore : IDisposable
             CreatedUtc = info.CreatedUtc,
             DurationSeconds = info.DurationSeconds,
             ActorCount = info.ActorCount,
-            Mods = info.Mods?.ToList()
+            Mods = info.Mods?.ToList(),
+            SegmentGroupId = info.SegmentGroupId,
+            SegmentIndex = info.SegmentIndex
         };
         string metadataPath = MetadataPath(replayPath);
         Directory.CreateDirectory(Path.GetDirectoryName(metadataPath)!);
@@ -704,6 +761,8 @@ internal sealed class DirectorReplayStore : IDisposable
     private static DirectorReplayInfo ToInfo(string path, DirectorReplayDocument replay)
         => new(path, replay.Id, replay.Name, replay.CreatedUtc, replay.DurationSeconds, replay.Actors.Count)
         { WorldId = replay.WorldId ?? string.Empty,
+          SegmentGroupId = replay.Segment?.GroupId ?? Guid.Empty,
+          SegmentIndex = replay.Segment?.Index ?? 0,
           Mods = replay.World?.Mods is { } mods ? mods.ToArray() : null,
           Tags = replay.SessionMerge is not null ? ["Director", "merged"] : [],
           Description = replay.SessionMerge is { } merge ? $"Session {merge.SessionId}; {merge.Replays.Count} sources; clock uncertainty {merge.MaxClockUncertaintyUs / 1000d:0.###} ms. "
@@ -742,6 +801,53 @@ internal sealed class DirectorReplayStore : IDisposable
                     throw new InvalidOperationException("Replay timeline path is outside the current world store.");
         }
         return fullPath;
+    }
+
+    /// <summary>
+    /// World folder name: "{label}_{yyyy-MM-dd_HHmm}_{id}". The time is when the folder was
+    /// first made (first recording in that world); the id suffix (hash of the world id)
+    /// finds the folder again even if the server is renamed. Old hash-named folders are
+    /// renamed to this form the first time the world is joined.
+    /// </summary>
+    private static string ResolveWorldDirectory(string root, string worldId, string label)
+    {
+        Directory.CreateDirectory(root);
+        string suffix = "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(worldId)))[..10].ToLowerInvariant();
+        try
+        {
+            foreach (string folder in Directory.EnumerateDirectories(root))
+            {
+                if (Path.GetFileName(folder).EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return folder;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+
+        string legacy = Path.Combine(root, BuildWorldDirectory(worldId));
+        DateTime created = DateTime.Now;
+        if (Directory.Exists(legacy))
+        {
+            created = Directory.GetCreationTime(legacy);
+            try
+            {
+                DateTime first = ReplayFiles(legacy).Select(File.GetLastWriteTime).DefaultIfEmpty(created).Min();
+                if (first < created) created = first;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
+
+        string readable = DirectorRecordingFiles.SanitizeFilePart(label, "World");
+        if (readable.Length > 40) readable = readable[..40].TrimEnd('.', ' ');
+        string target = Path.Combine(root, $"{readable}_{created:yyyy-MM-dd_HHmm}{suffix}");
+        if (!Directory.Exists(legacy)) return target;
+        try
+        {
+            Directory.Move(legacy, target);
+            return target;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return legacy;
+        }
     }
 
     private static string BuildWorldDirectory(string value)
@@ -797,5 +903,9 @@ internal sealed class DirectorReplayStore : IDisposable
         public int ActorCount { get; set; }
 
         public List<string>? Mods { get; set; }
+
+        public Guid SegmentGroupId { get; set; }
+
+        public int SegmentIndex { get; set; }
     }
 }

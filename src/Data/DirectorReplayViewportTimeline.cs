@@ -115,6 +115,12 @@ public sealed class DirectorReplayElementTrack
     /// </summary>
     public double TimelapseDurationSeconds { get; set; }
 
+    /// <summary>Preset group only: which preset made it and over what span, so smart presets can be re-run with another length.</summary>
+    public string PresetId { get; set; } = string.Empty;
+    public double PresetStartSeconds { get; set; }
+    /// <summary>0 = the preset's own length; positive = seconds; -1 = to the end of the recording (never infinity: JSON).</summary>
+    public double PresetSpanSeconds { get; set; }
+
     public DirectorReplayElementTrack DeepClone()
         => (DirectorReplayElementTrack)MemberwiseClone();
 }
