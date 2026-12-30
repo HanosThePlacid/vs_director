@@ -222,6 +222,7 @@ public static class DirectorReplaySurfaceTerrain
         int sounds = document.SoundEvents.RemoveAll(sound => sound is not null && !sound.RelativePosition
             && HiddenAbsolute(sound.X, sound.Y, sound.Z));
         int particles = document.ParticleEvents.RemoveAll(particle => particle is not null && !particle.IsWeatherParticle
+            && !DirectorReplayModEffect.IsState(particle)
             && HiddenAbsolute((particle.MinX + particle.MaxX) / 2, (particle.MinY + particle.MaxY) / 2, (particle.MinZ + particle.MaxZ) / 2));
         return (samples, actors, sounds, particles);
     }

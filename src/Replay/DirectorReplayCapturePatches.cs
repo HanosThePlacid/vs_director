@@ -121,7 +121,12 @@ internal static class ReplayAnimationFrameIsolationPatch
             return false;
         }
 
-        return manager.ShouldDriveReplayAnimation(entity.EntityId) != true;
+        if (!manager.ShouldDriveReplayAnimation(entity.EntityId))
+        {
+            return true;
+        }
+        manager.ResetReplayModPose(entity);
+        return false;
     }
     [HarmonyPostfix]
     private static void Postfix(AnimationManager __instance, bool __runOriginal, (Entity? Entity, bool Rendered) __state)

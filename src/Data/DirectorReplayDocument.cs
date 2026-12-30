@@ -210,6 +210,15 @@ public sealed class DirectorReplayClockSample
 
     public float? SeasonOverride { get; set; }
 
+    /// <summary>Hours in a day of the recorded world; 0 = not recorded (older recordings).</summary>
+    public float HoursPerDay { get; set; }
+
+    /// <summary>Days in a month of the recorded world; 0 = not recorded (older recordings).</summary>
+    public int DaysPerMonth { get; set; }
+
+    /// <summary>Season at the recording player, 0..1 through the year, hemisphere included; null = not recorded.</summary>
+    public float? SeasonRel { get; set; }
+
     /// <summary>Weather at the recording player (WeatherCaptureVersion 1): vanilla EnumPrecipitationType value (Rain 0, Snow 1, Hail 2, Auto 3).</summary>
     public int PrecipitationType { get; set; }
 

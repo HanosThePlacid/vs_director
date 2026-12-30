@@ -9,6 +9,9 @@ public sealed class DirectorConfig
 
     public bool ShowSwitchNotifications { get; set; } = true;
 
+    /// <summary>Vanilla's cyan glow on players for a while after they are revived; off = hidden on this client.</summary>
+    public bool ReviveGlow { get; set; } = true;
+
     public bool ShowWorkflowEditors { get; set; }
 
     // Retained for config compatibility. Preloading is now permission-driven.
@@ -465,6 +468,7 @@ public sealed class DirectorConfig
         HideHudOnCamera = source.HideHudOnCamera;
         LockPlayerInput = source.LockPlayerInput;
         ShowSwitchNotifications = source.ShowSwitchNotifications;
+        ReviveGlow = source.ReviveGlow;
         ShowWorkflowEditors = source.ShowWorkflowEditors;
         ShowRemoteChunkPreload = source.ShowRemoteChunkPreload;
         ShowCameraSequences = source.ShowCameraSequences;

@@ -83,6 +83,13 @@ public sealed class DirectorServerCaptureRecorder : IDisposable
         actors.WriteDiscovery(discovery);
     }
 
+    public void AddClock(DirectorServerCaptureClock clock)
+    {
+        if (stopped) return;
+        Advance(clock.Sample.TimeSeconds);
+        actors.WriteClock(clock);
+    }
+
     public void AddVoice(DirectorServerCaptureVoice voice)
     {
         if (stopped) return;
@@ -465,6 +472,8 @@ public static class DirectorServerCaptureSlice
             document.Actors.Add(track);
         }
 
+        AddClocks(document, actorData.Clocks, from, to, focusPlayerUids);
+
         // ----- Discoveries become timeline markers ------------------------------------------
         foreach (var discovery in actorData.Discoveries.OrderBy(d => d.TimeSeconds))
         {
@@ -596,6 +605,35 @@ public static class DirectorServerCaptureSlice
         document.WorldSnapshot.FollowCaptureArea = true;
         document.BlockEvents = new DirectorReplayList<DirectorReplayBlockEvent>(document.BlockEvents.OrderBy(e => e.TimeSeconds).ToList());
         return document;
+    }
+
+    /// <summary>
+    /// World time and weather for the slice. A replay has one sky, so it follows the first chosen
+    /// player who was online at each moment (nobody chosen: the player seen the longest).
+    /// </summary>
+    internal static void AddClocks(DirectorReplayDocument document, IReadOnlyList<DirectorServerCaptureClock> clocks,
+        double from, double to, IReadOnlyCollection<string> focusPlayerUids)
+    {
+        const double margin = 2.5d; // clock records are a few seconds apart; keep the ones just outside
+        var inRange = clocks.Where(c => c.Sample.TimeSeconds >= from - margin && c.Sample.TimeSeconds <= to + margin).ToList();
+        if (inRange.Count == 0) return;
+        List<string> order = focusPlayerUids.Where(uid => !string.IsNullOrWhiteSpace(uid)).ToList();
+        order.AddRange(inRange.GroupBy(c => c.PlayerUid).OrderByDescending(g => g.Count()).Select(g => g.Key));
+        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (string uid in order) rank.TryAdd(uid, rank.Count);
+
+        var samples = new SortedDictionary<double, DirectorReplayClockSample>();
+        foreach (var moment in inRange.GroupBy(c => c.Sample.TimeSeconds).OrderBy(g => g.Key))
+        {
+            DirectorServerCaptureClock best = moment.MinBy(c => rank[c.PlayerUid])!;
+            DirectorReplayClockSample sample = best.Sample.DeepClone();
+            sample.TimeSeconds = Math.Clamp(moment.Key - from, 0d, to - from);
+            // At the end keep the first one past it, at the start the last one before it.
+            if (moment.Key > to) samples.TryAdd(sample.TimeSeconds, sample);
+            else samples[sample.TimeSeconds] = sample;
+        }
+        document.ClockSamples = new DirectorReplayList<DirectorReplayClockSample>(samples.Values.ToList());
+        if (inRange.Any(c => c.HasWeather)) document.WeatherCaptureVersion = DirectorReplayDocument.CurrentWeatherCaptureVersion;
     }
 
     private static DirectorReplayIdTable ReadIds(string folder, DirectorServerCaptureManifest manifest)

@@ -22,7 +22,9 @@ internal static class DirectorReplayWeatherVisualPatch
 {
     // Vanilla EnumPrecipitationType order: Rain, Snow, Hail, Auto (Auto = rain or snow by temperature).
     private static readonly string[] PrecipitationTypeNames = ["Rain", "Snow", "Hail", "Auto"];
+    private const int RainType = 0;
     private const int SnowType = 1;
+    private const int AutoType = 3;
 
     private static volatile DirectorReplayRecordedWeather? recordedWeather;
 
@@ -42,16 +44,21 @@ internal static class DirectorReplayWeatherVisualPatch
 
     private static object? LiveWeatherData(ICoreClientAPI capi)
     {
-        weatherSystemType ??= AccessTools.TypeByName("Vintagestory.GameContent.WeatherSystemClient");
-        if (weatherSystemType is null) return null;
-        object? system = capi.ModLoader.Systems.FirstOrDefault(candidate => weatherSystemType.IsInstanceOfType(candidate));
+        object? system = LiveWeatherSystem(capi);
         object? reader = system is null ? null : GetFieldValue(system, "WeatherDataAtPlayer");
         return reader is null ? null : GetFieldValue(reader, "BlendedWeatherData");
     }
 
+    private static object? LiveWeatherSystem(ICoreClientAPI capi)
+    {
+        weatherSystemType ??= AccessTools.TypeByName("Vintagestory.GameContent.WeatherSystemClient");
+        if (weatherSystemType is null) return null;
+        return capi.ModLoader.Systems.FirstOrDefault(candidate => weatherSystemType.IsInstanceOfType(candidate));
+    }
+
     internal static bool CanReadLiveWeather(ICoreClientAPI capi)
     {
-        try { return LiveWeatherData(capi) is { } data && FindField(data.GetType(), "PrecIntensity") is not null; }
+        try { return LiveWeatherData(capi) is not null && LiveWeatherSystem(capi) is { } system && FindField(system.GetType(), "clientClimateCond") is not null; }
         catch { return false; }
     }
 
@@ -60,10 +67,18 @@ internal static class DirectorReplayWeatherVisualPatch
         precipitationType = 0; intensity = 0f; lightningRate = 0f;
         try
         {
-            if (LiveWeatherData(capi) is not { } data) return false;
+            if (LiveWeatherData(capi) is not { } data || LiveWeatherSystem(capi) is not { } system
+                || GetFieldValue(system, "clientClimateCond") is not ClimateCondition climate) return false;
             object? type = GetFieldValue(data, "BlendedPrecType") ?? GetFieldValue(data, "nowPrecType");
             precipitationType = type is Enum value ? Convert.ToInt32(value) : 0;
-            intensity = GetFieldValue(data, "PrecIntensity") is float amount && float.IsFinite(amount) ? Math.Clamp(amount, 0f, 1f) : 0f;
+            // "Auto" is rain or snow by the temperature here and now; settle it now, the replay may be watched elsewhere.
+            if (precipitationType == AutoType)
+            {
+                float snowBelow = GetFieldValue(data, "snowThresholdTemp") is float threshold ? threshold : 4f;
+                precipitationType = climate.Temperature < snowBelow ? SnowType : RainType;
+            }
+            // The game rains by this climate value. It never fills the snapshot's PrecIntensity (always 0).
+            intensity = float.IsFinite(climate.Rainfall) ? Math.Clamp(climate.Rainfall, 0f, 1f) : 0f;
             lightningRate = GetFieldValue(data, "nearLightningRate") is float rate && float.IsFinite(rate) ? Math.Clamp(rate, 0f, 1f) : 0f;
             return true;
         }
@@ -195,8 +210,19 @@ internal static class DirectorReplayWeatherVisualPatch
         float dt,
         EnumRenderStage stage)
     {
-        if ((int)stage != 0 || ActiveEnvironment() is not { } environment)
+        if ((int)stage != 0)
         {
+            return;
+        }
+        bool replaying = DirectorReplayRuntime.Manager is { IsPlaying: true };
+        if (ActiveEnvironment() is not { } environment)
+        {
+            // Older recordings have no weather, but the mist of this world is still not theirs.
+            if (replaying && GetFieldValue(__instance, "capi") is ICoreClientAPI api
+                && api.Ambient.CurrentModifiers.TryGetValue("weather", out AmbientModifier? own) && own is not null)
+            {
+                api.Ambient.CurrentModifiers["weather"] = WithoutViewerFog(own, clear: false);
+            }
             return;
         }
 
@@ -218,12 +244,23 @@ internal static class DirectorReplayWeatherVisualPatch
                 return;
             }
             ApiOrderedDictionary modifiers = capi.Ambient.CurrentModifiers;
-            modifiers["weather"] = overrideAmbient;
+            bool clear = environment.Weather == DirectorReplayWeatherMode.Clear;
+            modifiers["weather"] = replaying || clear
+                ? WithoutViewerFog(overrideAmbient, clear)
+                : overrideAmbient;
         }
         catch
         {
             // Reflection hooks are optional across Vintage Story versions.
         }
+    }
+
+    /// <summary>A copy: the weather of the world itself has to be unchanged when the replay ends.</summary>
+    private static AmbientModifier WithoutViewerFog(AmbientModifier weather, bool clear)
+    {
+        AmbientModifier result = weather.Clone().EnsurePopulated();
+        (result.FlatFogDensity.Value, result.FogDensity.Value) = DirectorReplayFog.ForReplay(result.FogDensity.Value, clear);
+        return result;
     }
 
     private static void AmbientPostfix(object __instance)
@@ -263,6 +300,11 @@ internal static class DirectorReplayWeatherVisualPatch
         if (environment.Weather == DirectorReplayWeatherMode.Storm)
         {
             clone.Temperature = Math.Max(clone.Temperature, 40f);
+        }
+        else if (recordedWeather?.PrecipitationType == RainType && environment.Weather == DirectorReplayWeatherMode.Rain)
+        {
+            // The game mutes rain sound where it is cold; it was warm enough where this was recorded.
+            clone.Temperature = Math.Max(clone.Temperature, 10f);
         }
         return clone;
     }

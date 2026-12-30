@@ -13,12 +13,17 @@ public sealed partial class VSDirectorModSystem
                 : DirectorReplayCameraState.FromSource(DirectorReplayCameraMode.Fixed, Guid.Empty);
     }
 
+    // While the user flies the free camera the view is theirs: an edit must not move it. The
+    // remembered poses below date from before they took over, often their very first keyframe.
+    private bool UserOwnsReplayView => replayViewportCameraAuthority == DirectorReplayCameraAuthority.ManualFree
+        && controller?.IsFreeCamera == true;
+
     private DirectorReplayEditSnapshot? CaptureReplayEdit()
     {
         replayEditHistory.Select(ActiveReplayId);
         return ActiveReplayDocument is { } document
             ? new(DirectorReplayTimelineEditIO.Create(document),
-                ((replayElementCleanPoseReplayId == replay?.ActiveReplayId ? replayElementCleanPose : null)
+                (UserOwnsReplayView ? controller?.CurrentPose : (replayElementCleanPoseReplayId == replay?.ActiveReplayId ? replayElementCleanPose : null)
                     ?? replayElementReturnPose ?? replayShootingBasePose ?? controller?.CurrentPose)?.DeepClone()) : null;
     }
 
@@ -33,6 +38,11 @@ public sealed partial class VSDirectorModSystem
         // flag in that case leaves the last tracked pose active after the
         // group is deleted, so the next frame treats that already-modified
         // pose as its clean baseline.
+        if (UserOwnsReplayView)
+        {
+            ResetReplayElementRuntime();
+            return;
+        }
         var restore = replayElementReturnPose?.DeepClone();
         var fovRestore = (replayElementReturnPose ?? replayShootingBasePose)?.DeepClone();
         bool restoreCamera = restore is not null;
@@ -64,7 +74,7 @@ public sealed partial class VSDirectorModSystem
                 return false;
             }
             ResetReplayElementRuntime();
-            if (restored.Camera is { } pose && controller is not null)
+            if (!UserOwnsReplayView && restored.Camera is { } pose && controller is not null)
             {
                 RestoreReplayObserverPose(pose);
             }

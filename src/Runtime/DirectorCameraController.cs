@@ -459,6 +459,12 @@ internal sealed class DirectorCameraController : IDisposable
     internal void ResetReplayPreviewFollowState() => replayFollowPreviewState = null;
     internal System.Func<CameraPreset, bool>? CanPresentReplayFollowPose { get; set; }
 
+    /// <summary>(actor key, seconds) to how far the subject moves and turns in the coming seconds, or null when unknown.</summary>
+    internal System.Func<string, double, (double X, double Y, double Z, double TurnDegrees)?>? ReplayMoveAhead { get; set; }
+
+    /// <summary>Actor key to: lying on the ground (downed or dead), and not there at all, at the current replay time.</summary>
+    internal System.Func<string, (bool Lying, bool Absent)>? ReplaySubjectState { get; set; }
+
     /// <summary>(actor key, live entity, replay time, distance back) to a point on the subject's recorded path (feet), or null.</summary>
     internal System.Func<string, Entity, double, double, (double X, double Y, double Z)?>? ReplayTrailPoint { get; set; }
 
@@ -481,6 +487,25 @@ internal sealed class DirectorCameraController : IDisposable
             error = "The replay follow target has no valid camera pose.";
             return false;
         }
+
+        bool lying = false;
+        if (rig.AvoidTerrain && ReplaySubjectState?.Invoke(rig.TargetDisplayName) is { } state && (state.Lying || state.Absent))
+        {
+            lying = true;
+            if (rig.ViewMode == CameraFollowViewMode.FirstPerson)
+            {
+                // The eyes of somebody on the ground (or gone) are in the ground: look at the place from outside.
+                rig = rig.DeepClone();
+                rig.ViewMode = CameraFollowViewMode.ThirdPerson;
+                rig.ShowBody = false;
+                rig.Distance = Math.Clamp(rig.Distance, 3d, 6d);
+                rig.Height = Math.Max(rig.Height, 0.8d);
+            }
+            // The head can be below the surface; the body lies about half a block above the feet.
+            if (rig.Anchor is CameraFollowAnchor.Head or CameraFollowAnchor.Body)
+                targetPose = targetPose with { X = target.Pos.X, Y = target.Pos.Y + 0.5d, Z = target.Pos.Z };
+        }
+        double chest = lying ? 0d : Math.Clamp(targetPose.Y - target.Pos.Y - 0.5d, 0d, 0.7d);
 
         double orbitOffset = timeSeconds * rig.OrbitSpeedDegreesPerSecond;
         CameraFollowPose desired = CameraFollowMath.Evaluate(rig, targetPose, orbitOffset);
@@ -542,14 +567,29 @@ internal sealed class DirectorCameraController : IDisposable
             var (yaw, pitch) = CameraFollowMath.LookAt(output.X, output.Y, output.Z, targetPose.X, targetPose.Y, targetPose.Z);
             output = output with { YawDegrees = yaw, PitchDegrees = pitch };
         }
-        else if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
+        if (rig.AvoidTerrain && rig.ViewMode != CameraFollowViewMode.FirstPerson && rig.CutawayMargin <= 0d)
         {
-            var (cx, cy, cz) = FindClearView(rig.Id, timeSeconds, targetPose.X, targetPose.Y, targetPose.Z, targetPose.Dimension,
-                output.X, output.Y, output.Z);
+            int dimension = targetPose.Dimension;
+            DirectorCameraShot shot = new(output.X, output.Y, output.Z, targetPose.X, targetPose.Y, targetPose.Z);
+            bool Solid(double x, double y, double z) => CameraBallSolid(x, y, z, dimension) == true;
+            // The recording knows where the subject goes: the same rig around its later positions.
+            DirectorCameraShot? Ahead(double seconds)
+            {
+                if (ReplayMoveAhead?.Invoke(rig.TargetDisplayName, seconds) is not { } move) return null;
+                double turn = (rig.WorldAligned ? 0d : move.TurnDegrees) + rig.OrbitSpeedDegreesPerSecond * seconds;
+                var (px, py, pz) = shot.Place(-turn, 0d, 1d);
+                return new(px + move.X, py + move.Y, pz + move.Z, shot.TargetX + move.X, shot.TargetY + move.Y, shot.TargetZ + move.Z);
+            }
+            // A trail camera already follows open space; it only needs the last resort.
+            var (cx, cy, cz) = onTrail
+                ? CameraPlanner(rig.Id).Guard(timeSeconds, shot, Solid)
+                : CameraPlanner(rig.Id).Update(timeSeconds, shot, Ahead,
+                    (s, later) => ViewClear(s, dimension, later, chest), s => OpenSpot(s, dimension), Solid);
             if (cx != output.X || cy != output.Y || cz != output.Z)
             {
-                var (yaw, pitch) = CameraFollowMath.LookAt(cx, cy, cz, targetPose.X, targetPose.Y, targetPose.Z);
-                output = output with { X = cx, Y = cy, Z = cz, YawDegrees = yaw, PitchDegrees = pitch };
+                // Turn by as much as the direction changed: a smoothed view stays smooth.
+                CameraPreset moved = MoveCamera(output.ToPreset(rig.Id, rig.Name), cx, cy, cz, targetPose.X, targetPose.Y, targetPose.Z);
+                output = output with { X = cx, Y = cy, Z = cz, YawDegrees = moved.Yaw, PitchDegrees = moved.Pitch };
             }
         }
         if (applyToMainCamera)
@@ -1169,6 +1209,7 @@ internal sealed class DirectorCameraController : IDisposable
                 AdvanceFreeCamera(deltaTime);
             }
             AdvancePlayback(deltaTime);
+            cameraFrameSeconds = deltaTime;
             PrepareCameraFrame(camera);
         }
         catch (Exception ex)
@@ -1666,125 +1707,131 @@ internal sealed class DirectorCameraController : IDisposable
         return safe;
     }
 
-    /// <summary>Fixed and over-the-shoulder replay cameras: slide toward the target when terrain hides it.</summary>
-    internal CameraPreset KeepOutOfTerrain(Guid key, double timeSeconds, double targetX, double targetY, double targetZ, int dimension, CameraPreset pose)
+    /// <summary>Tracking and orbit replay cameras: go around terrain that hides the target.</summary>
+    internal CameraPreset KeepOutOfTerrain(Guid key, double timeSeconds, double targetX, double targetY, double targetZ, int dimension,
+        CameraPreset pose, double chest, System.Func<double, DirectorCameraShot?>? ahead)
     {
-        var (x, y, z) = FindClearView(key, timeSeconds, targetX, targetY, targetZ, dimension, pose.X, pose.Y, pose.Z);
+        var (x, y, z) = CameraPlanner(key).Update(timeSeconds, new DirectorCameraShot(pose.X, pose.Y, pose.Z, targetX, targetY, targetZ),
+            ahead, (shot, later) => ViewClear(shot, dimension, later, chest), shot => OpenSpot(shot, dimension), (bx, by, bz) => CameraBallSolid(bx, by, bz, dimension) == true);
+        return MoveCamera(pose, x, y, z, targetX, targetY, targetZ);
+    }
+
+    /// <summary>Moves the camera and turns it by as much as the direction to the target changed.</summary>
+    private static CameraPreset MoveCamera(CameraPreset pose, double x, double y, double z, double targetX, double targetY, double targetZ)
+    {
         if (x == pose.X && y == pose.Y && z == pose.Z) return pose;
         CameraPreset result = pose.DeepClone();
+        var (oldYaw, oldPitch) = CameraFollowMath.LookAt(pose.X, pose.Y, pose.Z, targetX, targetY, targetZ);
         var (yaw, pitch) = CameraFollowMath.LookAt(x, y, z, targetX, targetY, targetZ);
         result.X = x; result.Y = y; result.Z = z;
-        result.Yaw = (float)yaw; result.Pitch = (float)pitch;
+        result.Yaw = (float)CameraFollowMath.NormalizeDegrees(pose.Yaw + yaw - oldYaw);
+        result.Pitch = (float)Math.Clamp(pose.Pitch + pitch - oldPitch, -89.9d, 89.9d);
         return result;
     }
 
-    private sealed class ClearViewState
+    private readonly Dictionary<Guid, DirectorReplayCameraPlanner> cameraPlanners = new();
+    private DirectorReplayCameraPlanner CameraPlanner(Guid key)
     {
-        public double Yaw, Up, Scale = 1d;        // chosen offset
-        public double CurYaw, CurUp, CurScale = 1d; // eased offset actually used
-        public double ChosenAt, LastTime = double.NaN, BlockedSince = double.NaN;
+        if (cameraPlanners.TryGetValue(key, out DirectorReplayCameraPlanner? planner)) return planner;
+        if (cameraPlanners.Count >= 64) cameraPlanners.Clear();
+        return cameraPlanners[key] = new DirectorReplayCameraPlanner();
     }
-    private readonly Dictionary<Guid, ClearViewState> clearViews = new();
 
-    private static readonly (double Yaw, double Up, double Scale)[] ClearViewCandidates = BuildClearViewCandidates();
-    private static (double, double, double)[] BuildClearViewCandidates()
-    {
-        var list = new List<(double, double, double)>();
-        // Small changes first: raise a little, turn a little, come a little closer. Big swings read as jitter.
-        foreach (double scale in new[] { 1d, 0.8d })
-            foreach (double up in new[] { 0d, 1d, 2d })
-                foreach (double yaw in new[] { 0d, 20d, -20d, 40d, -40d })
-                    if (!(scale == 1d && up == 0d && yaw == 0d)) list.Add((yaw, up, scale));
-        foreach (double yaw in new[] { 65d, -65d }) list.Add((yaw, 1.5d, 0.9d));
-        list.Add((0d, 3.5d, 0.85d));
-        return list.ToArray();
-    }
+    private readonly Dictionary<Guid, DirectorCameraPull> cameraPulls = new();
 
     /// <summary>
-    /// Finds a camera spot from which nothing (rock, partial blocks, trunks, leaves, tall plants)
-    /// hides the target and nothing sits right in front of the lens. Tries the wanted spot, then
-    /// the same spot turned around the target, raised, or nearer. Remembers its choice per camera
-    /// and eases between choices, so the camera does not jitter.
+    /// "Keep subject visible": stops the camera in front of the first solid block between it and
+    /// its subject. In at once, back slowly.
     /// </summary>
-    internal (double X, double Y, double Z) FindClearView(Guid key, double time, double tx, double ty, double tz, int dimension,
-        double cx, double cy, double cz)
+    internal CameraPreset PullBeforeWalls(Guid key, double time, double targetX, double targetY, double targetZ, int dimension, CameraPreset pose)
     {
-        if (!clearViews.TryGetValue(key, out ClearViewState? state) || !(time >= state.LastTime - 0.001d) || time - state.LastTime > 1d)
+        double dx = pose.X - targetX, dy = pose.Y - targetY, dz = pose.Z - targetZ;
+        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (!double.IsFinite(length) || length < 0.6d || length > 256d || pose.Dimension != dimension) return pose;
+        double needed = 0d;
+        // Start a little away from the subject so its own block does not count.
+        for (double s = 0.6d; s <= length; s += 0.1d)
         {
-            state = new ClearViewState { ChosenAt = time };
-            clearViews[key] = state;
-            if (clearViews.Count > 64) { clearViews.Clear(); clearViews[key] = state; }
+            double t = s / length;
+            if (CameraBallSolid(targetX + dx * t, targetY + dy * t, targetZ + dz * t, dimension, 0.2d) != true) continue;
+            needed = length - Math.Max(0.3d, s - 0.2d);
+            break;
         }
-        double dt = double.IsNaN(state.LastTime) ? 10d : Math.Max(0d, time - state.LastTime);
-        state.LastTime = time;
-        double ox = cx - tx, oy = cy - ty, oz = cz - tz;
-        if (ox * ox + oy * oy + oz * oz < 0.01d) return (cx, cy, cz);
-
-        (double X, double Y, double Z) Place(double yaw, double up, double scale)
+        if (!cameraPulls.TryGetValue(key, out DirectorCameraPull? pull))
         {
-            double r = yaw * Math.PI / 180d, cos = Math.Cos(r), sin = Math.Sin(r);
-            return (tx + (ox * cos - oz * sin) * scale, ty + oy * scale + up, tz + (ox * sin + oz * cos) * scale);
+            if (cameraPulls.Count >= 64) cameraPulls.Clear();
+            cameraPulls[key] = pull = new DirectorCameraPull();
         }
-        bool Clear((double X, double Y, double Z) p) => ViewClear(p.X, p.Y, p.Z, tx, ty, tz, dimension);
-
-        bool wantedClear = Clear((cx, cy, cz));
-        bool chosenIsWanted = state.Yaw == 0d && state.Up == 0d && state.Scale == 1d;
-        bool chosenClear = chosenIsWanted ? wantedClear : Clear(Place(state.Yaw, state.Up, state.Scale));
-        // A leaf or grass tuft passing for a moment is not worth a camera move: wait 0.6 s.
-        if (chosenClear) state.BlockedSince = double.NaN;
-        else if (double.IsNaN(state.BlockedSince)) state.BlockedSince = time;
-        bool firstFrame = dt >= 10d;
-        bool blockedLong = !chosenClear && (firstFrame || time - state.BlockedSince >= 0.6d);
-        if (wantedClear && !chosenIsWanted && time - state.ChosenAt >= 4d)
-        {
-            // Back to the planned spot only after holding the detour 4 s.
-            state.Yaw = 0d; state.Up = 0d; state.Scale = 1d; state.ChosenAt = time;
-        }
-        else if (blockedLong)
-        {
-            bool found = false;
-            foreach (var c in ClearViewCandidates)
-            {
-                if (!Clear(Place(c.Yaw, c.Up, c.Scale))) continue;
-                state.Yaw = c.Yaw; state.Up = c.Up; state.Scale = c.Scale; state.ChosenAt = time; found = true;
-                break;
-            }
-            if (!found)
-            {
-                // Nothing clear: last resort, slide in along the wanted line, never into the target's head.
-                var pulled = PullOutOfTerrain(new CameraFollowTargetPose(tx, ty, tz, dimension, 0d, 0d),
-                    new CameraFollowPose(cx, cy, cz, dimension, 0d, 0d, 0d, 70f));
-                double px = pulled.X - tx, py = pulled.Y - ty, pz = pulled.Z - tz;
-                double len = Math.Sqrt(ox * ox + oy * oy + oz * oz);
-                double scale = Math.Clamp(Math.Sqrt(px * px + py * py + pz * pz) / len, Math.Min(1d, 2.5d / len), 1d);
-                state.Yaw = 0d; state.Up = 0d; state.Scale = scale; state.ChosenAt = time;
-            }
-        }
-
-        // Glide toward the choice (about 1.5 s), like a camera operator repositioning, never a snap.
-        double blend = 1d - Math.Exp(-Math.Min(dt, 1d) * 2d);
-        double yawDelta = state.Yaw - state.CurYaw;
-        state.CurYaw += yawDelta * blend; state.CurUp += (state.Up - state.CurUp) * blend; state.CurScale += (state.Scale - state.CurScale) * blend;
-        if (firstFrame) { state.CurYaw = state.Yaw; state.CurUp = state.Up; state.CurScale = state.Scale; }
-        return Place(state.CurYaw, state.CurUp, state.CurScale);
+        double k = Math.Min(pull.Update(time, needed,
+            new DirectorCameraShot(pose.X, pose.Y, pose.Z, targetX, targetY, targetZ)), length - 0.3d) / length;
+        if (k <= 0d) return pose;
+        CameraPreset moved = pose.DeepClone();
+        moved.X -= dx * k; moved.Y -= dy * k; moved.Z -= dz * k;
+        return moved;
     }
 
-    /// <summary>Nothing hides the target (head and chest) from this spot and nothing fills the lens.</summary>
-    private bool ViewClear(double x, double y, double z, double tx, double ty, double tz, int dimension)
+    /// <summary>The camera ball touches a full block or a collision box. Null when the terrain is not loaded.</summary>
+    internal bool? CameraBallSolid(double x, double y, double z, int dimension, double radius = DirectorCameraBall.Radius)
+    {
+        IBlockAccessor accessor = capi.World.BlockAccessor;
+        var pos = new BlockPos(0, 0, 0, dimension);
+        bool unknown = false;
+        for (int ix = (int)Math.Floor(x - radius); ix <= (int)Math.Floor(x + radius); ix++)
+            // One lower: boxes of fences and walls reach above their own block.
+            for (int iy = (int)Math.Floor(y - radius) - 1; iy <= (int)Math.Floor(y + radius); iy++)
+                for (int iz = (int)Math.Floor(z - radius); iz <= (int)Math.Floor(z + radius); iz++)
+                {
+                    pos.Set(ix, iy, iz);
+                    if (accessor.GetChunkAtBlockPos(pos) is null) { unknown = true; continue; }
+                    Block block = accessor.GetBlock(pos, BlockLayersAccess.Solid);
+                    if (block.Id == 0) continue;
+                    bool full = true;
+                    for (int face = 0; face < 6 && full; face++) full = block.SideOpaque[face];
+                    if (full)
+                    {
+                        if (DirectorCameraBall.Touches(x, y, z, radius, ix, iy, iz, ix + 1, iy + 1, iz + 1)) return true;
+                        continue;
+                    }
+                    if (block.GetCollisionBoxes(accessor, pos) is not { } boxes) continue;
+                    foreach (Cuboidf box in boxes)
+                        if (DirectorCameraBall.Touches(x, y, z, radius, ix + box.X1, iy + box.Y1, iz + box.Z1, ix + box.X2, iy + box.Y2, iz + box.Z2))
+                            return true;
+                }
+        return unknown ? null : false;
+    }
+
+    /// <summary>Nothing hides the target (and the point <paramref name="chest"/> below it) from this spot and nothing fills the lens.</summary>
+    private bool ViewClear(DirectorCameraShot shot, int dimension, bool later, double chest)
+    {
+        var (x, y, z, tx, ty, tz) = shot;
+        // Terrain the camera has not reached yet may still be loading: that is no reason for a detour.
+        if (later && capi.World.BlockAccessor.GetChunkAtBlockPos(
+                new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension)) is null) return true;
+        return LensClear(x, y, z, dimension) && LineClear(x, y, z, tx, ty, tz, dimension)
+            && (chest <= 0d || LineClear(x, y, z, tx, ty - chest, tz, dimension));
+    }
+
+    /// <summary>The camera is not buried and sees at least three blocks far toward its target.</summary>
+    private bool OpenSpot(DirectorCameraShot shot, int dimension)
+        => LensClear(shot.X, shot.Y, shot.Z, dimension)
+            && LineClear(shot.X, shot.Y, shot.Z, shot.TargetX, shot.TargetY, shot.TargetZ, dimension, 3d);
+
+    private bool LensClear(double x, double y, double z, int dimension)
     {
         const double R = 0.4d;
         for (int i = -1; i <= 1; i++)
             for (int j = -1; j <= 1; j++)
                 for (int k = -1; k <= 1; k++)
                     if (BlocksView(x + i * R, y + j * R, z + k * R, dimension)) return false;
-        return LineClear(x, y, z, tx, ty, tz, dimension) && LineClear(x, y, z, tx, ty - 0.7d, tz, dimension);
+        return true;
     }
 
-    private bool LineClear(double x, double y, double z, double tx, double ty, double tz, int dimension)
+    private bool LineClear(double x, double y, double z, double tx, double ty, double tz, int dimension,
+        double farthest = double.MaxValue)
     {
         double dx = tx - x, dy = ty - y, dz = tz - z;
         double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        for (double s = 0.2d; s < length - 0.45d; s += 0.2d)
+        for (double s = 0.2d; s < Math.Min(farthest, length - 0.45d); s += 0.2d)
         {
             double t = s / length;
             if (BlocksView(x + dx * t, y + dy * t, z + dz * t, dimension)) return false;
@@ -1842,42 +1889,6 @@ internal sealed class DirectorCameraController : IDisposable
         ReplayCutawayProjectionPatch.NearOverride = 0f;
         game.MainCamera.ZNear = GameMath.Clamp(0.1f - ClientSettings.FieldOfView / 90f / 25f, 0.025f, 0.1f);
         cutawayApplied = false;
-    }
-
-    /// <summary>
-    /// Walks from the follow target to the camera and stops just before the first block
-    /// that would put the camera inside terrain (vanilla third-person style). Unloaded
-    /// terrain counts as solid.
-    /// </summary>
-    private CameraFollowPose PullOutOfTerrain(CameraFollowTargetPose target, CameraFollowPose pose)
-    {
-        double dx = pose.X - target.X, dy = pose.Y - target.Y, dz = pose.Z - target.Z;
-        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        if (length < 0.05d || pose.Dimension != target.Dimension) return pose;
-        const double Step = 0.1d, Back = 0.25d;
-        double reached = length;
-        for (double s = Step; s <= length + 1e-6; s += Step)
-        {
-            double t = Math.Min(1d, s / length);
-            double px = target.X + dx * t, py = target.Y + dy * t, pz = target.Z + dz * t;
-            if (InsideSolid(px, py, pz) || InsideFoliage(px, py, pz, target.Dimension))
-            {
-                reached = Math.Max(0d, s - Step - Back);
-                break;
-            }
-        }
-        if (reached >= length - 1e-6) return pose;
-        double k = reached / length;
-        return pose with { X = target.X + dx * k, Y = target.Y + dy * k, Z = target.Z + dz * k };
-    }
-
-    /// <summary>Leaves, a trunk or tall plants at this point (they block the view even without a collision box).</summary>
-    private bool InsideFoliage(double x, double y, double z, int dimension)
-    {
-        Block block = capi.World.BlockAccessor.GetBlock(
-            new BlockPos((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Floor(z), dimension), BlockLayersAccess.Solid);
-        // Plant = tall grass, bushes, ferns, reeds: they hide low camera angles.
-        return block.Id != 0 && block.BlockMaterial is EnumBlockMaterial.Leaves or EnumBlockMaterial.Wood or EnumBlockMaterial.Plant;
     }
 
     /// <summary>True when this player may not see underground; the free camera then cannot enter solid ground.</summary>
@@ -2138,50 +2149,31 @@ internal sealed class DirectorCameraController : IDisposable
         pathCompletionPending = timeline.Completed;
     }
 
+    private readonly DirectorCameraNudge collisionNudge = new();
+    private double cameraFrameSeconds;
+    private double collisionExportTime = double.NaN;
+
     private CameraPreset ResolveCollisionSafePose(CameraPreset requested)
     {
-        if (DirectorReplayVisualRuntime.Current?.Camera.CameraCollision != true
-            || !IsCameraPointBlocked(requested.X, requested.Y, requested.Z, requested.Dimension))
-        {
-            return requested;
-        }
+        // The free camera is steered by hand and may go anywhere.
+        if (freeCameraActive || DirectorReplayVisualRuntime.Current?.Camera.CameraCollision != true) return requested;
 
-        float yaw = DegreesToRadians(requested.Yaw);
-        float pitch = DegreesToRadians(requested.Pitch);
-        Vec3f forward = EntityPos.GetViewVector(pitch, yaw);
-        (double X, double Y, double Z)[] directions =
+        double elapsed = cameraFrameSeconds;
+        cameraFrameSeconds = 0d;
+        if (DirectorReplayVisualRuntime.ExportActive && DirectorReplayRuntime.Manager is { } replay)
         {
-            (0d, 1d, 0d),
-            (-forward.X, -forward.Y, -forward.Z),
-            (1d, 0d, 0d),
-            (-1d, 0d, 0d),
-            (0d, 0d, 1d),
-            (0d, 0d, -1d),
-            (0d, -1d, 0d)
-        };
-        for (double distance = 0.2d; distance <= 2.0001d; distance += 0.2d)
-        {
-            foreach ((double x, double y, double z) in directions)
-            {
-                double candidateX = requested.X + x * distance;
-                double candidateY = requested.Y + y * distance;
-                double candidateZ = requested.Z + z * distance;
-                if (IsCameraPointBlocked(
-                        candidateX,
-                        candidateY,
-                        candidateZ,
-                        requested.Dimension))
-                {
-                    continue;
-                }
-                CameraPreset resolved = requested.DeepClone();
-                resolved.X = candidateX;
-                resolved.Y = candidateY;
-                resolved.Z = candidateZ;
-                return resolved;
-            }
+            // An export does not run in real time.
+            double time = replay.PreparedCameraTimeSeconds;
+            elapsed = Math.Abs(time - collisionExportTime);
+            collisionExportTime = time;
         }
-        return requested;
+        if (!double.IsFinite(elapsed)) elapsed = 0d;
+        var (x, y, z) = collisionNudge.Update(elapsed, requested.X, requested.Y, requested.Z,
+            (bx, by, bz) => CameraBallSolid(bx, by, bz, requested.Dimension) == true);
+        if (x == requested.X && y == requested.Y && z == requested.Z) return requested;
+        CameraPreset resolved = requested.DeepClone();
+        resolved.X = x; resolved.Y = y; resolved.Z = z;
+        return resolved;
     }
 
     private bool IsCameraPointBlocked(double x, double y, double z, int dimension)

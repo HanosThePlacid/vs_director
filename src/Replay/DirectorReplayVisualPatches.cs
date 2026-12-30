@@ -151,23 +151,50 @@ internal static class DirectorReplayGhostNameTag
             || DirectorReplayRuntime.Manager?.IsReplayGhost(entity.EntityId) != true
             || entity.Api is not ICoreClientAPI capi)
             return true;
+        Draw(__instance, capi);
+        return false;
+    }
+
+    /// <summary>
+    /// Draws the names of all visible replay players for a video export. The exporter takes
+    /// its picture before the game draws nametags, so they are drawn here just ahead of it.
+    /// </summary>
+    internal static void DrawForExport(ICoreClientAPI capi, IEnumerable<EntityPlayer> players, Vec3d? camera)
+    {
+        foreach (EntityPlayer player in players)
+        {
+            // First-person shot: the camera is in this player's head.
+            if (camera is not null
+                && camera.SquareDistanceTo(player.Pos.X + player.LocalEyePos.X,
+                    player.Pos.Y + player.LocalEyePos.Y, player.Pos.Z + player.LocalEyePos.Z) < 0.36d)
+                continue;
+            if (player.GetBehavior<EntityBehaviorNameTag>() is { } tag) Draw(tag, capi);
+        }
+    }
+
+    private static void Draw(EntityBehaviorNameTag __instance, ICoreClientAPI capi)
+    {
+        Entity entity = __instance.entity;
         try
         {
-            if (!DirectorReplayVisualEffectsPatch.ShouldRenderNameTag(entity)) return false;
+            if (!DirectorReplayVisualEffectsPatch.ShouldRenderNameTag(entity)) return;
             if (Handler(__instance) is null)
             {
                 Handler(__instance) = GetRenderer?.Invoke(capi.ModLoader.GetModSystem<EntityNameTagRendererRegistry>(), new object[] { entity })
                     as NameTagRendererDelegate;
                 NameChanged?.Invoke(__instance, null);
             }
-            if (Texture(__instance) is not { } texture || texture.TextureId == 0) return false;
-            if (entity.Properties.Client.Renderer is not EntityShapeRenderer shapeRenderer) return false;
-            if (__instance.ShowOnlyWhenTargeted && capi.World.Player.CurrentEntitySelection?.Entity != entity) return false;
+            // The game throws the texture away when the body dies; it is needed again after a respawn.
+            if (Texture(__instance) is null && entity.Alive && !string.IsNullOrEmpty(__instance.DisplayName))
+                NameChanged?.Invoke(__instance, null);
+            if (Texture(__instance) is not { } texture || texture.TextureId == 0) return;
+            if (entity.Properties.Client.Renderer is not EntityShapeRenderer shapeRenderer) return;
+            if (__instance.ShowOnlyWhenTargeted && capi.World.Player.CurrentEntitySelection?.Entity != entity) return;
 
             IRenderAPI render = capi.Render;
             Vec3d screen = MatrixToolsd.Project(shapeRenderer.getAboveHeadPosition(capi.World.Player.Entity),
                 render.PerspectiveProjectionMat, render.PerspectiveViewMat, render.FrameWidth, render.FrameHeight);
-            if (screen.Z < 0) return false;
+            if (screen.Z < 0) return;
             float scale = Math.Min(1f, 4f / Math.Max(1f, (float)screen.Z));
             if (scale > 0.75f) scale = 0.75f + (scale - 0.75f) / 2f;
             float x = (float)screen.X - scale * texture.Width / 2f;
@@ -178,6 +205,5 @@ internal static class DirectorReplayGhostNameTag
         {
             capi.Logger.VerboseDebug("VS Director: replay nametag failed: {0}", exception.Message);
         }
-        return false;
     }
 }

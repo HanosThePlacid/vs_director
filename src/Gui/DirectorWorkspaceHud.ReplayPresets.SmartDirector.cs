@@ -34,7 +34,7 @@ internal sealed partial class DirectorWorkspaceHud
         if (c.Document is null || ActorTrack(c.Document, actorKey) is not DirectorReplayActorTrack track
             || SampleAt(track, time) is not DirectorReplayActorSample sample) return null;
         double yaw = anchor == CameraFollowAnchor.Body && sample.BodyYaw != 0f ? sample.BodyYaw : sample.Yaw;
-        return new CameraFollowTargetPose(sample.X, sample.Y + (anchor == CameraFollowAnchor.Body ? 0.9d : 1.5d), sample.Z,
+        return new CameraFollowTargetPose(sample.X, sample.Y + (DirectorReplaySubject.IsLying(sample) ? 0.5d : anchor == CameraFollowAnchor.Body ? 0.9d : 1.5d), sample.Z,
             sample.Dimension, yaw * 180d / Math.PI, 0d);
     }
 
@@ -157,7 +157,8 @@ internal sealed partial class DirectorWorkspaceHud
                 if (penalty < best) { best = penalty; chosen = candidates[i]; bestSide = side; }
             }
         }
-        if (best > 0.4d && k.FollowViewMode != CameraFollowViewMode.FirstPerson)
+        if (best > 0.4d && k.FollowViewMode != CameraFollowViewMode.FirstPerson
+            && ActorTrack(c.Document, actor.ActorKey) is DirectorReplayActorTrack track && DirectorReplaySubject.CanFilm(track, start, length))
         {
             // Too tight for any third-person spot (narrow tunnel): go through the player's eyes.
             k.FollowViewMode = CameraFollowViewMode.FirstPerson;
@@ -406,7 +407,7 @@ internal sealed partial class DirectorWorkspaceHud
     /// </summary>
     private static Guid? AutoDirectorPreset(ReplayPresetContext c)
     {
-        if (c.Player is not DirectorReplayActorPathSource player)
+        if (c.Document is null || c.Player is not DirectorReplayActorPathSource player)
         {
             c.Hud.ShowWorkspaceNotification(PresetLang("vsdirector:replay-preset-no-player"));
             return null;
@@ -423,6 +424,22 @@ internal sealed partial class DirectorWorkspaceHud
         {
             if (planned.Beat is SmartBeat beat && SourceByKey(c, beat.ActorKey) is DirectorReplayActorPathSource who) subject = who;
             else if (planned.Beat is null) subject = player;
+            // Dead, downed or missing players only get the shot of their own death. Somebody who is there gets the rest.
+            if (planned.Beat?.Kind is not ("death" or "downed" or "execute") && !Filmable(subject))
+            {
+                List<DirectorReplayActorPathSource> others = Filmable(player) ? [player]
+                    : c.Hud.owner.ReplayActorPathSources.Where(source => source.IsPlayer && Filmable(source)).ToList();
+                if (others.Count > 0) subject = others.MinBy(source => DistanceTo(source, subject));
+            }
+            bool Filmable(DirectorReplayActorPathSource source)
+                => ActorTrack(c.Document!, source.ActorKey) is DirectorReplayActorTrack track
+                    && DirectorReplaySubject.CanFilm(track, planned.Start, planned.Length);
+            double DistanceTo(DirectorReplayActorPathSource source, DirectorReplayActorPathSource from)
+            {
+                if (FollowTargetAt(c, source.ActorKey, planned.Start, CameraFollowAnchor.Body) is not CameraFollowTargetPose a) return double.MaxValue;
+                if (FollowTargetAt(c, from.ActorKey, planned.Start, CameraFollowAnchor.Body) is not CameraFollowTargetPose b) return 0d;
+                return a.Dimension != b.Dimension ? double.MaxValue : (a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z);
+            }
             (double X, double Z)? place = FollowTargetAt(c, subject.ActorKey, planned.Start, CameraFollowAnchor.Body) is CameraFollowTargetPose p
                 ? (p.X, p.Z) : null;
             bool moved = lastPlace is null || place is (double x, double z) && lastPlace is (double lx, double lz)

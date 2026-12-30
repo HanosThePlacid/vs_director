@@ -461,6 +461,7 @@ internal sealed partial class DirectorWorkspaceHud
             }
             if (track.TrackType == DirectorReplayElementTrackType.Camera)
             {
+                DrawReplayPathClips(track.Id, X, y, rowHeight, label, width);
                 foreach (var clip in timeline.Clips.Where(c => c.TrackId == track.Id && c.SourceType == DirectorReplayViewportSourceType.StaticCamera))
                 {
                     RecordReplayTimelineHit(clip.Id, X(ClipTime(clip)), y, rowHeight);
