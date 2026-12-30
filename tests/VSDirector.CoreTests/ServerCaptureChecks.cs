@@ -14,6 +14,7 @@ internal static class ServerCaptureChecks
         AnimationCodes();
         Voices();
         Discoveries();
+        Clocks();
         string root = Path.Combine(Path.GetTempPath(), "director-servercap-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -24,6 +25,52 @@ internal static class ServerCaptureChecks
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void Clocks()
+    {
+        static DirectorServerCaptureClock Clock(double time, string uid, double hours, float rain) => new()
+        {
+            PlayerUid = uid, HasWeather = true,
+            Sample = new DirectorReplayClockSample { TimeSeconds = time, TotalHours = hours, HoursPerDay = 24f, DaysPerMonth = 9, SeasonRel = 0.4f, PrecipitationType = 1, PrecipitationIntensity = rain, LightningRate = 0.01f }
+        };
+        var writer = new DirectorServerCaptureStreamWriter(0d);
+        for (int t = 0; t <= 20; t += 2)
+        {
+            writer.WriteClock(Clock(t, "a", 100 + t, 0.25f));
+            if (t < 10) writer.WriteClock(Clock(t, "b", 100 + t, 0.75f));
+        }
+        var data = new DirectorServerCaptureSegmentData();
+        DirectorServerCaptureStreamReader.Read(new MemoryStream(writer.ToCompressed()), data);
+        var read = data.Clocks[1];
+        Expect(data.Clocks.Count == 16 && read is { PlayerUid: "b", HasWeather: true } && read.Sample is { TotalHours: 100, HoursPerDay: 24f, DaysPerMonth: 9,
+            SeasonRel: 0.4f, SeasonOverride: null, PrecipitationType: 1, PrecipitationIntensity: 0.75f, LightningRate: 0.01f }, "clock records round-trip");
+
+        var doc = new DirectorReplayDocument();
+        DirectorServerCaptureSlice.AddClocks(doc, data.Clocks, 5d, 15d, new[] { "b" });
+        Expect(doc.WeatherCaptureVersion == DirectorReplayDocument.CurrentWeatherCaptureVersion && doc.ClockSamples[0].TimeSeconds == 0d
+            && doc.ClockSamples[^1].TimeSeconds == 10d, "slice clocks span the slice");
+        Expect(DirectorReplayMath.TrySampleClock(doc.ClockSamples, 1d, out var early) && Math.Abs(early.TotalHours - 106d) < 0.01 && early.PrecipitationIntensity == 0.75f,
+            "slice time and weather come from the chosen player");
+        Expect(DirectorReplayMath.TrySampleClock(doc.ClockSamples, 7d, out var late) && Math.Abs(late.TotalHours - 112d) < 0.01 && late.PrecipitationIntensity == 0.25f,
+            "after the chosen player left, someone else's sky is used");
+        var none = new DirectorReplayDocument();
+        DirectorServerCaptureSlice.AddClocks(none, [], 0d, 10d, []);
+        Expect(none.ClockSamples.Count == 0 && none.WeatherCaptureVersion == 0, "older recordings without clocks still open");
+
+        // Watching in a world with other day and month lengths.
+        double Year(double days, int month) => days / (month * 12d) % 1d;
+        Expect(DirectorReplayCalendar.ViewerTotalDays(60.5 * 24, 24f, 9, 24d, 9) == 60.5, "same calendar changes nothing");
+        Expect(DirectorReplayCalendar.ViewerTotalDays(60.5 * 24, 0f, 0, 24d, 30) == 60.5, "unknown calendar is taken as the viewer's");
+        foreach (var (from, to) in new[] { (9, 30), (30, 9), (9, 1), (12, 7) })
+            for (double day = 0.25; day < from * 36; day += 1)
+            {
+                double mapped = DirectorReplayCalendar.ViewerTotalDays(day * 48, 48f, from, 24d, to);
+                Expect(Math.Abs(mapped - Math.Floor(mapped) - 0.25) < 1e-9, "hour of day is kept");
+                Expect(Math.Floor(mapped / (to * 12)) == Math.Floor(day / (from * 12)), "year is kept");
+                Expect(DirectorReplayCalendar.SeasonDistance(Year(mapped, to), Year(day, from)) <= 1d / (12 * Math.Min(from, to)), "date is kept to the day");
+            }
+        Expect(Math.Abs(DirectorReplayCalendar.SeasonDistance(0.95, 0.05) - 0.1) < 1e-9, "season distance wraps at new year");
     }
 
     private static void Discoveries()

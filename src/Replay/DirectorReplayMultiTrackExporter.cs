@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Vintagestory.API.Client;
+using Vintagestory.API.Common;
 using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 using VSDirector.Data;
 using VSDirector.Recording;
@@ -27,9 +29,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
     private readonly ClientMain game;
     private readonly DirectorConfig config;
     private readonly DirectorCameraController controller;
-    private readonly Func<double, bool> seekReplay;
-    private readonly Func<bool> replayReady;
-    private readonly Func<DirectorRecordingTrack, double, (bool Success, string Error)> applyTrack;
+    private readonly System.Func<double, bool> seekReplay;
+    private readonly System.Func<bool> replayReady;
+    private readonly System.Func<DirectorRecordingTrack, double, (bool Success, string Error)> applyTrack;
     private readonly object statusLock = new();
     private ExportSession? session;
     private string status = "idle";
@@ -48,9 +50,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         ICoreClientAPI capi,
         DirectorConfig config,
         DirectorCameraController controller,
-        Func<double, bool> seekReplay,
-        Func<bool> replayReady,
-        Func<DirectorRecordingTrack, double, (bool Success, string Error)> applyTrack)
+        System.Func<double, bool> seekReplay,
+        System.Func<bool> replayReady,
+        System.Func<DirectorRecordingTrack, double, (bool Success, string Error)> applyTrack)
     {
         this.capi = capi;
         this.config = config;
@@ -62,11 +64,14 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
             ?? throw new InvalidOperationException("Replay export requires the desktop client.");
         capi.Event.RegisterRenderer(this, EnumRenderStage.Ortho, "vsdirector-replay-multitrack");
         capi.Event.RegisterRenderer(this, EnumRenderStage.Done, "vsdirector-replay-multitrack-no-overlays");
+        nameRenderer = new PlayerNameRenderer(this);
+        capi.Event.RegisterRenderer(nameRenderer, EnumRenderStage.Ortho, "vsdirector-replay-export-names");
     }
 
     // Titles and fades are drawn at 0.992; GuiManager draws ImGui and the HUD at 1.
     public double RenderOrder => 0.995d;
     private bool receivedOrtho;
+    private readonly PlayerNameRenderer nameRenderer;
 
     public int RenderRange => int.MaxValue;
 
@@ -191,8 +196,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         {
             ExportSession? active = session;
             return active is null || active.TotalOutputFrames <= 0
-                ? Status is "complete" or "converting" ? 1d : 0d
-                : Math.Clamp(active.CompletedOutputFrames / (double)active.TotalOutputFrames, 0d, 1d);
+                ? Status switch { "complete" => 1d, "converting" => DirectorReplayExportProgress.BeforeDone, _ => 0d }
+                : DirectorReplayExportProgress.Working(active.CompletedOutputFrames, active.TotalOutputFrames,
+                    Volatile.Read(ref active.AudioProgress));
         }
     }
 
@@ -395,6 +401,7 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
                 options.FfmpegPath,
                 options.AudioBitrateKbps);
             created.UncapFrameRate = options.UncapFrameRate;
+            created.IncludePlayerNames = options.IncludePlayerNames;
             created.Boundaries = exportTimeline.Clips.SelectMany(c => new[] { c.TimelineStartSeconds, c.TimelineStartSeconds + c.DurationSeconds })
                 .Concat(exportTimeline.ElementKeyframes.Select(k => k.TimeSeconds)).Distinct().Order().ToArray();
             created.HasRemappedContent = exportTimeline.ElementKeyframes.Any(k => k.TrackType == DirectorReplayElementTrackType.Freeze);
@@ -498,6 +505,55 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         }
     }
 
+    /// <summary>
+    /// The game draws nametags after the exporter has captured the frame. This draws them
+    /// before that, and before titles and fades (0.992) so those stay on top.
+    /// </summary>
+    private sealed class PlayerNameRenderer(DirectorReplayMultiTrackExporter exporter) : IRenderer
+    {
+        public double RenderOrder => 0.991d;
+
+        public int RenderRange => int.MaxValue;
+
+        public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
+        {
+            if (exporter.session is { Finalizing: false, IncludePlayerNames: true }) exporter.DrawPlayerNames(stage);
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private void DrawPlayerNames(EnumRenderStage stage)
+    {
+        if (DirectorReplayRuntime.Manager is not { } manager) return;
+        Vec3d? camera = controller.CurrentPose is CameraPreset pose ? new Vec3d(pose.X, pose.Y, pose.Z) : null;
+        IReadOnlyList<EntityPlayer> players = manager.ReplayPlayersFarToNear(camera);
+        if (players.Count == 0) return;
+        if (stage == EnumRenderStage.Ortho)
+        {
+            DirectorReplayGhostNameTag.DrawForExport(capi, players, camera);
+            return;
+        }
+
+        // Overlays are hidden, so the game skipped its 2D pass; set up the same state.
+        game.guiShaderProg = ShaderPrograms.Gui;
+        game.guiShaderProg.Use();
+        game.OrthoMode(game.Platform.WindowSize.Width, game.Platform.WindowSize.Height);
+        try
+        {
+            game.Platform.GlDisableDepthTest();
+            game.Platform.GlToggleBlend(true);
+            DirectorReplayGhostNameTag.DrawForExport(capi, players, camera);
+        }
+        finally
+        {
+            game.PerspectiveMode();
+            game.guiShaderProg.Stop();
+        }
+    }
+
     public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
     {
         // The game copies its FPS setting into Platform.MaxFps at the start of each
@@ -549,6 +605,8 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
                 // fresh camera frame and the configured post-seek settle frames.
                 return;
             }
+
+            if (stage == EnumRenderStage.Done && active.IncludePlayerNames) DrawPlayerNames(stage);
 
             ExportTrack track = active.Tracks[active.TrackIndex];
             long scheduledBefore = track.Sink.Statistics.ScheduledFrames;
@@ -809,8 +867,10 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
             return string.Empty;
         }
 
-        foreach (ExportTrack track in active.Tracks)
+        for (int index = 0; index < active.Tracks.Count; index++)
         {
+            ExportTrack track = active.Tracks[index];
+            int finished = index;
             cancellationToken.ThrowIfCancellationRequested();
             DirectorReplayAudioExportResult result = DirectorReplayAudioExporter.RenderAndMux(
                 plan,
@@ -820,7 +880,8 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
                 active.FfmpegPath,
                 active.AudioBitrateKbps,
                 active.StartedUtc.AddSeconds(track.StartSeconds),
-                cancellationToken);
+                cancellationToken,
+                part => Volatile.Write(ref active.AudioProgress, (finished + part) / active.Tracks.Count));
             track.AudioSampleFrames = result.SampleFrames;
             track.AudioMuxed = result.HasAudio && result.Success;
             track.AudioError = result.Error;
@@ -1129,6 +1190,7 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         Stop();
         capi.Event.UnregisterRenderer(this, EnumRenderStage.Done);
         capi.Event.UnregisterRenderer(this, EnumRenderStage.Ortho);
+        capi.Event.UnregisterRenderer(nameRenderer, EnumRenderStage.Ortho);
     }
 
     private static int NormalizeEvenDimension(int value, int fallback)
@@ -1216,6 +1278,9 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
 
         public int FramesPerSecond { get; }
 
+        /// <summary>0 to 1, written by the audio thread.</summary>
+        public double AudioProgress;
+
         public int OutputWidth { get; }
 
         public int OutputHeight { get; }
@@ -1259,6 +1324,8 @@ internal sealed class DirectorReplayMultiTrackExporter : IRenderer, IDisposable
         public bool Finalizing { get; set; }
 
         public bool UncapFrameRate { get; set; }
+
+        public bool IncludePlayerNames { get; set; }
 
         /// <summary>Audio render + mux thread is running.</summary>
         public volatile bool AudioRunning;

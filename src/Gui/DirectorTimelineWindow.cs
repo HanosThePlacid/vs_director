@@ -648,6 +648,7 @@ internal sealed class DirectorTimelineWindow : DirectorImGuiDialog
                 : classes.Contains("alternate", StringComparison.Ordinal) ? Color(39, 37, 45) : Color(32, 32, 40);
         if (classes.Contains("timeline-interval", StringComparison.Ordinal))
             return classes.Contains("selected", StringComparison.Ordinal) ? Color(0, 104, 203) : Color(40, 69, 104);
+        if (classes.Contains("timeline-clip", StringComparison.Ordinal)) return Color(255, 82, 82);
         if (classes.Contains("timeline-export", StringComparison.Ordinal)) return Color(50, 94, 73, 150);
         if (classes.Contains("timeline-reorder", StringComparison.Ordinal)) return DirectorImGuiTheme.Accent;
         if (classes.Contains("timeline-tick", StringComparison.Ordinal)) return classes.Contains("major", StringComparison.Ordinal)

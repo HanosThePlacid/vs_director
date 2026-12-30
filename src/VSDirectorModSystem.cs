@@ -1661,6 +1661,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         config = LoadConfig(api);
         DirectorHeldItemTip.Config = config;
         DirectorOffscreenPointLights.Enabled = () => config.OffscreenDynamicLights;
+        Rendering.DirectorReviveGlowPatch.Enabled = () => config.ReviveGlow;
         vsmc2FileWatcher = new DirectorVsmc2FileWatcher(OnVsmc2FileChanged);
         presetStore = new DirectorPresetStore(api);
         actionStore = new DirectorActionStore(api);
@@ -1691,7 +1692,11 @@ public sealed partial class VSDirectorModSystem : ModSystem
             () => DirectorReplayRuntime.Manager?.IsVoiceRecording == true);
         replay.ActionDecoratorsActive = HasActiveReplayActionDecoration;
         controller.CanPresentReplayFollowPose = replay.CanPresentCameraPose;
-        controller.ReplayTrailPoint = ReplayTrailPoint;
+        // The follow time counts from the start of its element; the recorded path needs the replay time.
+        controller.ReplayTrailPoint = (actorKey, entity, _, back)
+            => ReplayTrailPoint(actorKey, entity, replay?.PreparedPlaybackTimeSeconds ?? 0d, back);
+        controller.ReplayMoveAhead = ReplayMoveAhead;
+        controller.ReplaySubjectState = ReplaySubjectState;
         replay.RequiresFullActorSampling = RequiresFullReplayActorSampling;
         replay.RequiresActorPoseSampling = RequiresReplayCameraActorPoseSampling;
         replay.ActionFrameDecorator = UpdateActionWorkflowEnvironment;
@@ -1745,7 +1750,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
             ReplayCameraElementPreviewPaths,
             ReplayOrbitElementPreviewGuides,
             () => workspace?.IsOpened() == true,
-            () => HasEscapeMenuRecording || DirectorReplayVisualRuntime.ExportActive);
+            () => HasEscapeMenuRecording || DirectorReplayVisualRuntime.ExportActive,
+            path => ReplayPathClips(path.Id));
         DirectorReplayVisualRuntime.ExportActiveProvider = () => IsReplayExporting;
         greenScreenSkyRenderer = new DirectorGreenScreenSkyRenderer(api);
         DirectorGreenScreenRuntime.Attach(config, greenScreenSkyRenderer);
@@ -1775,6 +1781,8 @@ public sealed partial class VSDirectorModSystem : ModSystem
         ReplayMeshUploadPriorityPatch.TryPatch(harmony, api.Logger);
         ReplayStrictSurfaceTessellationPatch.TryPatch(harmony, api.Logger);
         RicochetFirstPersonCompatPatch.TryPatch(harmony, api.Logger);
+        RicochetReplayEffects.TryPatch(harmony, api);
+        Rendering.VsptCompatPatch.TryPatch(harmony, api);
         PlayerSwivelClampPatch.TryPatch(harmony, api.Logger);
         ReplaySpectatorLookupPatch.TryPatch(harmony, api.Logger);
         ReplayPauseFreezePatch.TryPatch(harmony, api.Logger);
@@ -12531,6 +12539,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         api.Input.SetHotKeyHandler(ReplayRecordingStartHotkey, hotkey =>
         {
             _ = hotkey;
+            if (workspace?.EditsOpenReplay == true) return true; // redo, see DrawReplayHistoryShortcuts
             if (replay?.IsRecording != true)
             {
                 string name = "Replay " + DateTime.Now.ToString(
@@ -12958,6 +12967,11 @@ public sealed partial class VSDirectorModSystem : ModSystem
                         replayTimeSeconds,
                         out target))
                 {
+                    continue;
+                }
+                if (target.TrackClosestPlayer)
+                {
+                    if (replayClosestPlayers.TryGetValue(track.Id, out var closest) && closest.ActorKey == actor.ActorKey) return true;
                     continue;
                 }
             }
@@ -14871,6 +14885,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         AnnounceReplayExportEnd();
         RestoreWorkspaceAfterReplayExport();
         UpdateReplayTimelinePathFollow();
+        RefreshReplayPathClips();
         replayProgressOverlay?.Update();
         UpdatePendingWorkflowReplayRecording();
         recording?.OnGameTick();
@@ -15119,9 +15134,11 @@ public sealed partial class VSDirectorModSystem : ModSystem
         if (replayElementRuntimeReplayId != replay.ActiveReplayId) controller.ResetReplayPreviewFollowState();
         CameraPreset? cameraPose = null;
         bool preserveReplayFollowState = false;
+        bool avoidsTerrain = false; // two rules moving one camera would fight
         Entity? clearViewElementTarget = null;
         DirectorReplayCameraGuideTarget? cameraGuideTarget = null;
         Guid activeCameraId = Guid.Empty;
+        Guid activeCameraTrackId = Guid.Empty;
         HashSet<DirectorReplayElementTrackType> appliedCameraTypes = new();
         float preservedFov = editingFree ? ReplayCameraGuideFov(viewportTimeline, cameraTime)
             : replayElementReturnPose?.Fov ?? frameBasePose?.Fov ?? 70f;
@@ -15132,6 +15149,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
         {
             if (appliedCameraTypes.Count > 0) break;
             if (!DirectorReplayCameraPriority.IsActive(viewportTimeline, track, cameraTime)) continue;
+            activeCameraTrackId = track.Id;
 
             switch (track.TrackType)
             {
@@ -15176,6 +15194,12 @@ public sealed partial class VSDirectorModSystem : ModSystem
                     }
 
                     cameraPose = ReplayOrbitPose(orbit, cameraPose?.Fov ?? preservedFov);
+                    if (orbit.FollowAvoidTerrain)
+                    {
+                        cameraPose = controller.KeepOutOfTerrain(track.Id, cameraTime, orbit.X, orbit.Y, orbit.Z, orbit.Dimension, cameraPose, 0d,
+                            seconds => ReplayOrbitShotAt(viewportTimeline, track, cameraTime + seconds, orbit.Dimension));
+                        avoidsTerrain = true;
+                    }
                     cameraGuideTarget = new DirectorReplayCameraGuideTarget(
                         orbit.X,
                         orbit.Y,
@@ -15201,6 +15225,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                     // Preserve the camera while its tracked actor is temporarily
                     // unavailable to avoid jumping to another camera track.
                     appliedCameraTypes.Add(track.TrackType);
+                    tracking = ResolveClosestPlayer(track.Id, tracking, cameraTime);
                     if (tracking.TrackMode != DirectorReplayTrackMode.Attached)
                     {
                         if (!TryEvaluateReplayLookAtTrack(track.Id, tracking, cameraTime,
@@ -15209,9 +15234,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
                         {
                             continue;
                         }
-                        cameraPose = tracking.FollowAvoidTerrain
-                            ? controller.KeepOutOfTerrain(tracking.Id, cameraTime, lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose)
+                        // A tripod (security camera) stands where it was put and only turns, whatever is in the way.
+                        bool tripod = tracking.TrackMode == DirectorReplayTrackMode.Tripod;
+                        cameraPose = tracking.FollowAvoidTerrain && !tripod
+                            ? controller.KeepOutOfTerrain(track.Id, cameraTime, lookTarget.X, lookTarget.Y, lookTarget.Z, lookTarget.Dimension, lookPose,
+                                ReplaySubjectState(tracking.EntityActorKey) is { Lying: false, Absent: false } ? 0.7d : 0d,
+                                tracking.TrackFrameGroup ? null : seconds => ReplayTrackingShotAt(tracking, lookPose, lookTarget, seconds))
                             : lookPose;
+                        avoidsTerrain = tripod || tracking.FollowAvoidTerrain;
                         cameraGuideTarget = lookTarget;
                         activeCameraId = tracking.Id;
                         preserveReplayFollowState = false;
@@ -15259,6 +15289,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                     }
 
                     appliedCameraTypes.Add(track.TrackType);
+                    followStart = WithStandIn(followStart, cameraTime, followEnd.TimeSeconds);
                     Entity? followTarget = replay.ResolveReplayActor(
                         followStart.EntityActorKey,
                         null,
@@ -15283,6 +15314,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
                     }
 
                     cameraPose = followedPose;
+                    avoidsTerrain = followRig.AvoidTerrain;
                     cameraGuideTarget = new DirectorReplayCameraGuideTarget(
                         followTarget.Pos.X,
                         followTarget.Pos.Y,
@@ -15309,9 +15341,11 @@ public sealed partial class VSDirectorModSystem : ModSystem
             cameraTime,
             out _);
         UpdateReplayScreenEffects(viewportTimeline, cameraTime);
-        if (cameraPose is not null && visualCamera.AvoidOcclusion && cameraGuideTarget is { } occlusionTarget)
+        if (cameraPose is not null && visualCamera.AvoidOcclusion && !avoidsTerrain && cameraGuideTarget is { } occlusionTarget)
         {
-            cameraPose = AvoidReplayCameraOcclusion(cameraPose, occlusionTarget);
+            // Follow targets report their feet; look at the upper body instead of along the ground.
+            cameraPose = controller.PullBeforeWalls(activeCameraTrackId, cameraTime, occlusionTarget.X,
+                occlusionTarget.Y + (preserveReplayFollowState ? 1.5d : 0d), occlusionTarget.Z, occlusionTarget.Dimension, cameraPose);
         }
         bool hasCameraEffects = hasShake || hasFov || DirectorHeadMotion.TrySample(viewportTimeline, cameraTime, out _) || visualCamera.CameraShake
             || visualCamera.OverrideRoll || visualCamera.OverrideFov;
@@ -15431,12 +15465,14 @@ public sealed partial class VSDirectorModSystem : ModSystem
         }
 
         DirectorReplayViewportTimeline timeline = replay.ViewportTimeline;
+        replayPathClips.Clear();
         List<CameraPath> paths = new();
         foreach (DirectorReplayElementTrack track in timeline.Tracks.Where(track =>
             timeline.IsTrackEnabled(track) && track.TrackType == DirectorReplayElementTrackType.Camera))
         {
-            if (TryBuildReplayCameraElementPath(timeline, track, out CameraPath path, out _))
+            if (TryBuildReplayCameraElementPath(timeline, track, out CameraPath path, out List<DirectorReplayViewportClip> clips))
             {
+                replayPathClips[track.Id] = FindReplayPathClips(path, clips);
                 paths.Add(path);
             }
         }
@@ -15971,7 +16007,7 @@ public sealed partial class VSDirectorModSystem : ModSystem
             // deleted preset.  This also covers styles whose camera row does
             // not have an explicit FOV track.
             CameraPreset? restorePose = cleanPose ?? before?.Camera;
-            if (restorePose is not null && controller is not null)
+            if (!UserOwnsReplayView && restorePose is not null && controller is not null)
                 RestoreReplayObserverPose(restorePose);
             if (!notify)
             {

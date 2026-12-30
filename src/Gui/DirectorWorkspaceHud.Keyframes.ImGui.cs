@@ -132,6 +132,7 @@ internal sealed partial class DirectorWorkspaceHud
         if (track is null) return;
         form.Text(ImGuiLabel("name"), replayFloatingTrackName, value => replayFloatingTrackName = value);
         ImGuiSmartGroupLength(form, track);
+        ImGuiReplayPathClips(form, track.Id);
         var clips = timeline.ElementKeyframes.Where(k => k.TrackId == track.Id
             && k.TrackType == DirectorReplayElementTrackType.VoiceAudio && !string.IsNullOrEmpty(k.AudioAsset)).ToArray();
         if (clips.Length > 0)
@@ -273,6 +274,7 @@ internal sealed partial class DirectorWorkspaceHud
     {
         if (SelectedReplayViewportClip() is not { } clip) return;
         SyncReplayViewportFields(clip);
+        ImGuiReplayPathClips(form, clip.TrackId);
         form.Text(ImGuiLabel("name"), replayViewportNameText, v => replayViewportNameText = v);
         form.NumericText(ImGuiLabel("replay-element-time-seconds"), replayViewportStartText, v => replayViewportStartText = v, .05f);
         form.Select(ImGuiLabel("replay-camera-interpolation"), replayViewportInterpolationCode,
@@ -338,17 +340,20 @@ internal sealed partial class DirectorWorkspaceHud
         {
             case DirectorReplayElementTrackType.CameraOrbit:
                 Number("x", "X"); Number("y", "Y"); Number("z", "Z"); N("dimension", "camera-dimension");
-                N("distance", "replay-element-distance"); Number("yaw", "Yaw"); Number("pitch", "Pitch"); N("roll", "roll"); break;
+                N("distance", "replay-element-distance"); Number("yaw", "Yaw"); Number("pitch", "Pitch"); N("roll", "roll");
+                Check("followAvoidTerrain", "replay-follow-avoid-terrain"); break;
             case DirectorReplayElementTrackType.TrackEntity:
             {
                 Select("trackMode", "replay-track-mode", ("attached", "replay-track-mode-attached"), ("tripod", "replay-track-mode-tripod"),
                     ("shoulder", "replay-track-mode-shoulder"));
                 string mode = ReplayElementField("trackMode", "attached");
-                ImGuiReplayPlayerSelect(form);
+                ImGuiReplayPlayerSelect(form, allowClosest: true);
                 Text("entityActorKey", ImGuiLabel("replay-element-actor-key")); Text("entityId", ImGuiLabel("replay-element-entity-id"));
                 Select("bodyPart", "replay-element-body-part", ("head", "replay-element-body-head"), ("body", "replay-element-body-center"), ("root", "replay-element-body-root"));
                 if (mode == "attached")
                 {
+                    // The closest player is the one nearest to this spot.
+                    if (ReplayElementField("closestPlayer") == "true") { Number("x", "X"); Number("y", "Y"); Number("z", "Z"); }
                     foreach (string axis in new[] { "X", "Y", "Z" })
                     {
                         N("offset" + axis, "replay-element-offset-" + axis.ToLowerInvariant());
@@ -373,6 +378,7 @@ internal sealed partial class DirectorWorkspaceHud
                     Check("autoFrame", "replay-track-auto-frame");
                     N("frameSize", "replay-track-frame-size");
                     N("trackSmooth", "replay-track-smooth");
+                    if (mode != "tripod") Check("followAvoidTerrain", "replay-follow-avoid-terrain");
                 }
                 N("roll", "roll");
                 Check("clearView", "follow-clear-view", true); break;

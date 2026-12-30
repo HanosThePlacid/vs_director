@@ -45,6 +45,9 @@ public sealed class DirectorReplayExportOptions
     /// <summary>Ignore the game's FPS limit while frames are captured, so export runs as fast as the GPU allows.</summary>
     public bool UncapFrameRate { get; set; } = true;
 
+    /// <summary>Draw the recorded players' names into the video.</summary>
+    public bool IncludePlayerNames { get; set; } = true;
+
     public DirectorReplayExportOptions DeepClone() => (DirectorReplayExportOptions)MemberwiseClone();
 }
 

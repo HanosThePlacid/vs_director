@@ -150,9 +150,12 @@ public static class DirectorReplayTimelineEditIO
         {
             DirectorReplayViewportTimeline.MigrateLegacyElementRoll(viewportTimeline);
         }
+        List<DirectorReplayElementTrack> recordedRows = replay.ViewportTimeline.Tracks;
         replay.ViewportTimeline = DirectorReplayViewportTimeline.Normalize(
             viewportTimeline,
             replay.DurationSeconds);
+        // Edits saved before a speaker had a row (split recordings up to 1.5.10-pre.13).
+        DirectorReplayVoiceTrackPolicy.EnsureTracks(replay.ViewportTimeline, recordedRows);
         EnsureElementTracks(replay.ViewportTimeline, replay.SpeedKeyframes);
         replay.IncludedPreloadColumns = DirectorReplayPreloadPlanner.NormalizeOverrideColumns(
             edits.IncludedPreloadColumns);

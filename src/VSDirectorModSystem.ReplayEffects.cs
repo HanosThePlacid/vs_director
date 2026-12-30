@@ -18,6 +18,34 @@ public sealed partial class VSDirectorModSystem
     private readonly record struct LookAtSmoothing(double Time, LookAngles Target, LookAngles Result);
 
     private readonly Dictionary<Guid, LookAtSmoothing> replayLookAtSmoothing = new();
+    private readonly Dictionary<Guid, (double Time, string ActorKey)> replayClosestPlayers = new();
+
+    /// <summary>
+    /// Fills in the target of a tracking camera that watches the closest player: nearest to the
+    /// keyframe's position, or to the player whose shoulder the camera looks over.
+    /// </summary>
+    private DirectorReplayElementKeyframe ResolveClosestPlayer(Guid trackId, DirectorReplayElementKeyframe tracking, double time)
+    {
+        if (!tracking.TrackClosestPlayer || replay is null) return tracking;
+        (double x, double y, double z, int dimension) = (tracking.X, tracking.Y, tracking.Z, tracking.Dimension);
+        string exclude = string.Empty;
+        if (tracking.TrackMode == DirectorReplayTrackMode.OverShoulder)
+        {
+            if (replay.ResolveReplayActor(tracking.SecondaryEntityActorKey, null, tracking.SecondaryEntityId) is not { } shoulder)
+                return tracking;
+            (x, y, z, dimension) = (shoulder.Pos.X, shoulder.Pos.Y, shoulder.Pos.Z, shoulder.Pos.Dimension);
+            exclude = tracking.SecondaryEntityActorKey;
+        }
+        // After a jump in time the choice starts fresh.
+        string current = replayClosestPlayers.TryGetValue(trackId, out var last) && Math.Abs(time - last.Time) <= 0.5d
+            ? last.ActorKey : string.Empty;
+        if (replay.ClosestPlayer(x, y, z, dimension, current, exclude) is not { } closest) return tracking;
+        replayClosestPlayers[trackId] = (time, closest.ActorKey);
+        DirectorReplayElementKeyframe resolved = tracking.DeepClone();
+        resolved.EntityActorKey = closest.ActorKey;
+        resolved.EntityId = closest.EntityId;
+        return resolved;
+    }
 
     /// <summary>
     /// Evaluates a TrackEntity keyframe in Tripod or OverShoulder mode: resolves the
@@ -207,69 +235,10 @@ public sealed partial class VSDirectorModSystem
         return null;
     }
 
-    /// <summary>
-    /// Moves the camera toward its subject until no solid block is between them, like a
-    /// third-person camera does against walls.
-    /// </summary>
-    private CameraPreset AvoidReplayCameraOcclusion(CameraPreset pose, DirectorReplayCameraGuideTarget target)
-    {
-        if (capi is null)
-        {
-            return pose;
-        }
-        double dx = pose.X - target.X;
-        double dy = pose.Y - target.Y;
-        double dz = pose.Z - target.Z;
-        double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        if (!double.IsFinite(length) || length < 0.6d || length > 256d)
-        {
-            return pose;
-        }
-        dx /= length;
-        dy /= length;
-        dz /= length;
-        // Start a little away from the subject so its own block does not count.
-        const double step = 0.2d;
-        for (double distance = 0.6d; distance <= length; distance += step)
-        {
-            if (!IsReplayPointSolid(target.X + dx * distance, target.Y + dy * distance, target.Z + dz * distance,
-                    target.Dimension))
-            {
-                continue;
-            }
-            double safe = Math.Max(0.3d, distance - 0.3d);
-            CameraPreset moved = pose.DeepClone();
-            moved.X = target.X + dx * safe;
-            moved.Y = target.Y + dy * safe;
-            moved.Z = target.Z + dz * safe;
-            return moved;
-        }
-        return pose;
-    }
-
-    private bool IsReplayPointSolid(double x, double y, double z, int dimension)
-    {
-        int blockX = (int)Math.Floor(x);
-        int blockY = (int)Math.Floor(y);
-        int blockZ = (int)Math.Floor(z);
-        BlockPos position = new(blockX, blockY, blockZ, dimension);
-        Block block = capi!.World.BlockAccessor.GetBlock(position, BlockLayersAccess.Solid);
-        if (block.Id == 0)
-        {
-            return false;
-        }
-        Cuboidf[] boxes = block.GetCollisionBoxes(capi.World.BlockAccessor, position) ?? Array.Empty<Cuboidf>();
-        double localX = x - blockX;
-        double localY = y - blockY;
-        double localZ = z - blockZ;
-        return boxes.Any(box => localX >= box.X1 && localX <= box.X2
-            && localY >= box.Y1 && localY <= box.Y2
-            && localZ >= box.Z1 && localZ <= box.Z2);
-    }
-
     private void ResetReplayScreenEffects()
     {
         replayLookAtSmoothing.Clear();
+        replayClosestPlayers.Clear();
         DirectorReplayVisualRuntime.Grade = null;
         DirectorReplayVisualRuntime.Title = null;
     }

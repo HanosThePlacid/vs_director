@@ -9,6 +9,9 @@ internal sealed partial class DirectorWorkspaceHud
     private bool UndoReplayEdit() => RestoreReplayEdit(false);
     private bool RedoReplayEdit() => RestoreReplayEdit(true);
 
+    /// <summary>A replay is open in the editor: Ctrl+R means redo here, not "start recording".</summary>
+    internal bool EditsOpenReplay => IsOpened() && section == DirectorWorkspaceSection.Replay && !layout.NavigationMode && owner.IsReplayPlaying;
+
     private void DrawReplayHistoryShortcuts()
     {
         if (section != DirectorWorkspaceSection.Replay || layout.NavigationMode || ImGui.GetIO().WantTextInput) return;
@@ -17,7 +20,7 @@ internal sealed partial class DirectorWorkspaceHud
         if (!ctrl) return;
         bool shift = ImGui.GetIO().KeyShift || ImGui.IsKeyDown(ImGuiKey.LeftShift) || ImGui.IsKeyDown(ImGuiKey.RightShift);
         if (ImGui.IsKeyPressed(ImGuiKey.Z, false)) RestoreReplayEdit(shift);
-        else if (ImGui.IsKeyPressed(ImGuiKey.Y, false)) RestoreReplayEdit(true);
+        else if (ImGui.IsKeyPressed(ImGuiKey.Y, false) || EditsOpenReplay && ImGui.IsKeyPressed(ImGuiKey.R, false)) RestoreReplayEdit(true);
     }
 
     private bool RestoreReplayEdit(bool forward)

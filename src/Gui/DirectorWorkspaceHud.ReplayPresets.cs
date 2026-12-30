@@ -517,7 +517,8 @@ internal sealed partial class DirectorWorkspaceHud
                 Yaw = (float)step.Yaw,
                 Pitch = (float)step.Pitch,
                 Distance = Math.Max(0.5d, step.Distance),
-                Roll = step.Roll
+                Roll = step.Roll,
+                FollowAvoidTerrain = true
             });
         }
         EndPresetTrack(c, track, steps[^1].At + 0.05d);
@@ -878,14 +879,32 @@ internal sealed partial class DirectorWorkspaceHud
             .ToArray());
 
     /// <summary>Player-by-name picker for follow and tracking keyframes.</summary>
-    private void ImGuiReplayPlayerSelect(DirectorImGuiForm form)
-        => ImGuiReplayActorSelect(form, "entityActorKey", "entityId", "replay-element-player", allowNone: false);
+    private const string ClosestPlayerOption = "closest-player";
+
+    private void ImGuiReplayPlayerSelect(DirectorImGuiForm form, bool allowClosest = false)
+        => ImGuiReplayActorSelect(form, "entityActorKey", "entityId", "replay-element-player", allowNone: false, allowClosest);
+
+    private void ChooseReplayClosestPlayer()
+    {
+        replayElementFieldValues["closestPlayer"] = "true";
+        // Turning from one player to the next looks better as a pan than as a jump.
+        if (ReplayElementNumber("trackSmooth") <= 0d) replayElementFieldValues["trackSmooth"] = "0.6";
+        // "Closest" is measured from the keyframe's position; some keyframes never got one.
+        if (ReplayElementNumber("x") == 0d && ReplayElementNumber("y") == 0d && ReplayElementNumber("z") == 0d
+            && owner.TryCaptureReplayCameraKeyframe("Closest player", out CameraPreset pose, out _))
+        {
+            replayElementFieldValues["x"] = DirectorNumberFormatting.Format(pose.X);
+            replayElementFieldValues["y"] = DirectorNumberFormatting.Format(pose.Y);
+            replayElementFieldValues["z"] = DirectorNumberFormatting.Format(pose.Z);
+        }
+    }
 
     /// <summary>Second actor for two-shots and over-the-shoulder tracking.</summary>
     private void ImGuiReplaySecondaryPlayerSelect(DirectorImGuiForm form)
         => ImGuiReplayActorSelect(form, "secondaryActorKey", "secondaryEntityId", "replay-track-secondary", allowNone: true);
 
-    private void ImGuiReplayActorSelect(DirectorImGuiForm form, string keyField, string idField, string label, bool allowNone)
+    private void ImGuiReplayActorSelect(DirectorImGuiForm form, string keyField, string idField, string label, bool allowNone,
+        bool allowClosest = false)
     {
         IReadOnlyList<DirectorReplayActorPathSource> players = allowNone
             ? owner.ReplayActorPathSources.OrderByDescending(item => item.IsPlayer).ThenBy(PlayerLabel).ToList()
@@ -896,17 +915,29 @@ internal sealed partial class DirectorWorkspaceHud
         }
         string current = ReplayElementField(keyField);
         var options = new List<(string Value, string Name)>();
+        if (allowClosest)
+        {
+            options.Add((ClosestPlayerOption, Lang.Get("vsdirector:replay-track-closest-player")));
+            if (ReplayElementField("closestPlayer") == "true") current = ClosestPlayerOption;
+        }
         if (allowNone)
         {
             options.Add((string.Empty, Lang.Get("vsdirector:replay-track-secondary-none")));
         }
-        else if (!players.Any(player => player.ActorKey == current))
+        else if (current != ClosestPlayerOption && !players.Any(player => player.ActorKey == current))
         {
             options.Add((current, Lang.Get("vsdirector:replay-element-player-other")));
         }
         options.AddRange(players.Select(player => (player.ActorKey, PlayerLabel(player))));
         form.SearchSelect(ImGuiLabel(label), current, options, value =>
         {
+            if (allowClosest && value == ClosestPlayerOption)
+            {
+                ChooseReplayClosestPlayer();
+                ApplySelectedReplayElementKeyframe();
+                if (keyframeImGuiWindow is not null) ComposeKeyframeImGui(true);
+                return;
+            }
             if (allowNone && string.IsNullOrEmpty(value))
             {
                 replayElementFieldValues[keyField] = string.Empty;
@@ -922,7 +953,10 @@ internal sealed partial class DirectorWorkspaceHud
             }
             replayElementFieldValues[keyField] = chosen.ActorKey;
             replayElementFieldValues[idField] = chosen.EntityId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool wasClosest = allowClosest && ReplayElementField("closestPlayer") == "true";
+            if (allowClosest) replayElementFieldValues["closestPlayer"] = "false";
             if (!allowNone) ApplySelectedReplayElementKeyframe();
+            if (wasClosest && keyframeImGuiWindow is not null) ComposeKeyframeImGui(true);
         });
     }
 }

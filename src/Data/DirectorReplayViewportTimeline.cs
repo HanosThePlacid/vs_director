@@ -311,6 +311,9 @@ public sealed class DirectorReplayElementKeyframe
 
     public DirectorReplayTrackMode TrackMode { get; set; }
 
+    /// <summary>Tracking camera: watch the player closest to it instead of <see cref="EntityActorKey"/>.</summary>
+    public bool TrackClosestPlayer { get; set; }
+
     /// <summary>Second actor for two-shots (look-at blend) and over-the-shoulder anchors.</summary>
     public string SecondaryEntityActorKey { get; set; } = string.Empty;
 

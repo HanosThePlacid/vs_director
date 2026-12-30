@@ -29,6 +29,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
     private const int ChunksPerTick = 12;
     private const double StateRefreshSeconds = 30d;
     private const int MaxConcurrentSlices = 2;
+    private const double ClockSeconds = 2d;
 
     private static DirectorServerRecordingService? active;
     private static readonly ConcurrentQueue<BlockPos> changedBlocks = new();
@@ -54,6 +55,9 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
     private readonly Queue<(IServerPlayer Player, ServerReplaySlicePiece Piece)> outgoing = new();
     private DirectorServerCaptureRecorder? recorder;
     private double nextSample;
+    private double nextClock;
+    private DirectorServerWeatherReader? weather;
+    private bool weatherFailed;
     private double nextPrune;
     private int slicesRunning;
     private bool disposed;
@@ -384,6 +388,7 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
             while (changedBlocks.TryDequeue(out _)) { }
             clock.Restart();
             nextSample = 0;
+            nextClock = 0;
             sapi.Logger.Notification("VS Director: server recording started in {0}", folder);
             if (announce)
                 foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
@@ -462,6 +467,11 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
                 nextSample = Math.Max(nextSample + 1d / recorder.Manifest.SampleRate, now);
                 Sample(now);
             }
+            if (now >= nextClock)
+            {
+                nextClock = now + ClockSeconds;
+                CaptureClocks(now);
+            }
             recorder.Advance(now);
             if (now >= config.ServerRecordingMaxHours * 3600d && config.ServerRecordingMaxHours > 0)
             {
@@ -508,6 +518,53 @@ internal sealed partial class DirectorServerRecordingService : IDisposable
             recorder!.AddGone(new DirectorServerCaptureGone { EntityId = id, TimeSeconds = now });
             tracked.Remove(id);
             foreach (var key in animationStartCounts.Keys.Where(key => key.Entity == id).ToList()) animationStartCounts.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>World time, season and weather at every player, so a slice shows the sky they had.</summary>
+    private void CaptureClocks(double now)
+    {
+        IGameCalendar calendar = sapi.World.Calendar;
+        foreach (IServerPlayer player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+        {
+            if (player.ConnectionState != EnumClientState.Playing || player.Entity is not EntityPlayer entity) continue;
+            bool hasWeather = TryReadWeather(entity.Pos, out int type, out float intensity, out float lightning);
+            recorder!.AddClock(new DirectorServerCaptureClock
+            {
+                PlayerUid = player.PlayerUID,
+                HasWeather = hasWeather,
+                Sample = new DirectorReplayClockSample
+                {
+                    TimeSeconds = now,
+                    TotalHours = calendar.TotalHours,
+                    CalendarSpeedMul = calendar.CalendarSpeedMul,
+                    HoursPerDay = calendar.HoursPerDay,
+                    DaysPerMonth = calendar.DaysPerMonth,
+                    SeasonOverride = calendar.SeasonOverride,
+                    SeasonRel = calendar.GetSeasonRel(entity.Pos.AsBlockPos),
+                    PrecipitationType = type,
+                    PrecipitationIntensity = intensity,
+                    LightningRate = lightning
+                }
+            });
+        }
+    }
+
+    private bool TryReadWeather(EntityPos pos, out int type, out float intensity, out float lightning)
+    {
+        type = 0; intensity = 0f; lightning = 0f;
+        if (weatherFailed) return false;
+        try
+        {
+            weather ??= new DirectorServerWeatherReader(sapi);
+            return weather.TryRead(pos, out type, out intensity, out lightning);
+        }
+        catch (Exception exception)
+        {
+            // Recording goes on without weather.
+            weatherFailed = true;
+            sapi.Logger.Warning("VS Director: server recording cannot read the weather: {0}", exception.Message);
+            return false;
         }
     }
 

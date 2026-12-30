@@ -144,6 +144,11 @@ public static class DirectorReplayMath
                     SeasonOverride = item.SeasonOverride is float season && float.IsFinite(season)
                         ? Math.Clamp(season, 0f, 1f)
                         : null,
+                    HoursPerDay = Math.Clamp(NormalizeFinite(item.HoursPerDay), 0f, 100000f),
+                    DaysPerMonth = Math.Clamp(item.DaysPerMonth, 0, 100000),
+                    SeasonRel = item.SeasonRel is float seasonRel && float.IsFinite(seasonRel)
+                        ? Math.Clamp(seasonRel, 0f, 1f)
+                        : null,
                     PrecipitationType = Math.Clamp(item.PrecipitationType, 0, 16),
                     PrecipitationIntensity = Math.Clamp(NormalizeFinite(item.PrecipitationIntensity), 0f, 1f),
                     LightningRate = Math.Clamp(NormalizeFinite(item.LightningRate), 0f, 1f)
@@ -638,6 +643,9 @@ public static class DirectorReplayMath
             TotalHours = Lerp(left.TotalHours, right.TotalHours, amount),
             CalendarSpeedMul = (float)Lerp(left.CalendarSpeedMul, right.CalendarSpeedMul, amount),
             SeasonOverride = amount < 0.5d ? left.SeasonOverride : right.SeasonOverride,
+            HoursPerDay = left.HoursPerDay,
+            DaysPerMonth = left.DaysPerMonth,
+            SeasonRel = amount < 0.5d ? left.SeasonRel : right.SeasonRel,
             PrecipitationType = amount < 0.5d ? left.PrecipitationType : right.PrecipitationType,
             PrecipitationIntensity = (float)Lerp(left.PrecipitationIntensity, right.PrecipitationIntensity, amount),
             LightningRate = (float)Lerp(left.LightningRate, right.LightningRate, amount)

@@ -18,6 +18,22 @@ internal static class SmokeTests
         ("head motion interpolation, local camera axes, trimming, deterministic seek, mute, persistence and undo", RunSync(HeadMotionChecks.Run)),
         ("recording capture area follows player and camera", RunSync(ReplayCaptureAreaChecks.Run)),
         ("split recording parts merge lazily into one replay with shifted times and part markers", RunSync(ReplayGroupMergeChecks.Run)),
+        ("replay cameras go around terrain early and smoothly", RunSync(CameraTerrainChecks.RunPlanner)),
+        ("dead and missing players are not filmed like standing ones", RunSync(CameraTerrainChecks.RunSubjects)),
+        ("replay cameras see into pits and never sit in one", RunSync(CameraTerrainChecks.RunPit)),
+        ("camera collision glides out of blocks and back", RunSync(CameraTerrainChecks.RunNudge)),
+        ("camera paths through terrain are found and fixed", RunSync(CameraTerrainChecks.RunPaths)),
+        ("effects that a mod draws itself are kept with their time", RunSync(ReplayModEffectChecks.Run)),
+        ("old recordings get their explosions and gun smoke back", RunSync(ReplayModEffectChecks.RunRebuild)),
+        ("collapse messages and vehicle state survive saving and trimming", RunSync(ReplayModEffectChecks.RunState)),
+        ("players who first speak in a later part can be muted", RunSync(ReplayGroupMergeChecks.RunLaterSpeakers)),
+        ("replays leave out the viewing world's mist", RunSync(ReplayGroupMergeChecks.RunViewerFog)),
+        ("a dead player shows one body", RunSync(ReplayGroupMergeChecks.RunHiddenBody)),
+        ("an export shows 100 % only when done", RunSync(ReplayGroupMergeChecks.RunExportProgress)),
+        ("replay export settings are remembered", RunSync(ReplayGroupMergeChecks.RunExportMemory)),
+        ("tracking cameras can watch the closest player", RunSync(ReplayGroupMergeChecks.RunClosestPlayer)),
+        ("terrain saved after the start counts as recorded from the start", RunSync(ReplayGroupMergeChecks.RunEarlyTerrain)),
+        ("entities a server dropped and sent again play without holes", RunSync(ReplayGroupMergeChecks.RunContinuity)),
         ("surface-only terrain hides closed caves, buried ore and chests, keeps what the sky or a player can see", RunSync(SurfaceTerrainChecks.Run)),
         ("preset groups persist, collapse, mute and delete all children; visual elements restore baseline", RunSync(ReplayElementGroupChecks.Run)),
         ("replay style undo/redo restores visuals, camera and markers atomically; bounded progress history", RunSync(ReplayEditingProgressChecks.Run)),
@@ -3072,6 +3088,7 @@ internal static class SmokeTests
         {
             HideHudOnCamera = false,
             ShowSwitchNotifications = false,
+            ReviveGlow = false,
             ShowWorkflowEditors = true,
             ShowRemoteChunkPreload = false,
             ShowCameraSequences = true,
@@ -3207,6 +3224,8 @@ internal static class SmokeTests
         active.CopyFrom(loaded);
         Check.False(active.HideHudOnCamera);
         Check.False(active.ShowSwitchNotifications);
+        Check.False(active.ReviveGlow);
+        Check.True(new DirectorConfig().ReviveGlow);
         Check.False(new DirectorConfig().ReplayPauseWorld);
         Check.True(active.ShowWorkflowEditors);
         Check.True(active.ShowRemoteChunkPreload);
@@ -8656,7 +8675,7 @@ internal static class SmokeTests
             },
             ClockSamples = new List<DirectorReplayClockSample>
             {
-                new() { TimeSeconds = 0d, TotalHours = 100d, CalendarSpeedMul = 0.5f },
+                new() { TimeSeconds = 0d, TotalHours = 100d, CalendarSpeedMul = 0.5f, HoursPerDay = 48f, DaysPerMonth = 30, SeasonRel = 0.25f },
                 new() { TimeSeconds = 4d, TotalHours = 124d, CalendarSpeedMul = 1f, SeasonOverride = 0.75f }
             },
             Actors = new List<DirectorReplayActorTrack>
@@ -8705,6 +8724,8 @@ internal static class SmokeTests
         Check.Equal(10, Check.NotNull(DirectorReplayMath.FindActorState(normalized.Actors[0], 3.5d)).Data[0]);
         Check.True(DirectorReplayMath.TrySampleClock(normalized.ClockSamples, 2d, out DirectorReplayClockSample clock));
         Check.NearlyEqual(112d, clock.TotalHours);
+        Check.NearlyEqual(48d, clock.HoursPerDay);
+        Check.Equal(30, clock.DaysPerMonth);
         Check.NearlyEqual(0.75d, clock.CalendarSpeedMul);
         Check.NearlyEqual(0.75d, clock.SeasonOverride ?? -1f);
         Check.Equal(5d, normalized.DurationSeconds);

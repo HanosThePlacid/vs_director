@@ -28,8 +28,36 @@ public static class DirectorReplayVoiceTrackPolicy
         DirectorReplayViewportTimeline timeline,
         IEnumerable<DirectorReplayVoiceFrame>? voiceFrames)
     {
+        EnsureTracks(timeline, CollectSpeakers(voiceFrames));
+    }
+
+    /// <summary>
+    /// Adds the speakers of other voice rows, such as those of the later parts of a split
+    /// recording. A speaker without a row is always audible, so nobody could mute them.
+    /// </summary>
+    public static void EnsureTracks(
+        DirectorReplayViewportTimeline timeline,
+        IEnumerable<DirectorReplayElementTrack> voiceRows)
+    {
+        Dictionary<string, string> speakers = new(StringComparer.Ordinal);
+        foreach (DirectorReplayElementTrack row in voiceRows)
+        {
+            // Rows without recorded speech (audio files, volume rows) belong to their own timeline.
+            if (row.TrackType == DirectorReplayElementTrackType.VoiceAudio
+                && !string.IsNullOrWhiteSpace(row.SpeakerId)
+                && !row.SpeakerId.EndsWith(":volume", StringComparison.Ordinal))
+            {
+                speakers.TryAdd(row.SpeakerId, row.Name);
+            }
+        }
+        EnsureTracks(timeline, speakers);
+    }
+
+    private static void EnsureTracks(
+        DirectorReplayViewportTimeline timeline,
+        Dictionary<string, string> speakers)
+    {
         ArgumentNullException.ThrowIfNull(timeline);
-        Dictionary<string, string> speakers = CollectSpeakers(voiceFrames);
         if (speakers.Count == 0)
         {
             return;
@@ -137,9 +165,12 @@ public static class DirectorReplayVoiceTrackPolicy
     }
 
     private static void EnsureTracks(
-        ICollection<DirectorReplayElementTrack> tracks,
+        List<DirectorReplayElementTrack> tracks,
         IReadOnlyDictionary<string, string> speakers)
     {
+        // When every voice is muted, speakers found later are muted too.
+        bool enabled = !tracks.Any(item => item.TrackType == DirectorReplayElementTrackType.VoiceAudio)
+            || tracks.Any(item => item.TrackType == DirectorReplayElementTrackType.VoiceAudio && item.Enabled);
         foreach ((string speakerId, string speakerName) in speakers)
         {
             DirectorReplayElementTrack? track = tracks.FirstOrDefault(item =>
@@ -147,12 +178,13 @@ public static class DirectorReplayVoiceTrackPolicy
                 && string.Equals(item.SpeakerId, speakerId, StringComparison.Ordinal));
             if (track is null)
             {
-                tracks.Add(new DirectorReplayElementTrack
+                int last = tracks.FindLastIndex(item => item.TrackType == DirectorReplayElementTrackType.VoiceAudio);
+                tracks.Insert(last < 0 ? tracks.Count : last + 1, new DirectorReplayElementTrack
                 {
                     TrackType = DirectorReplayElementTrackType.VoiceAudio,
                     SpeakerId = speakerId,
                     Name = speakerName,
-                    Enabled = true
+                    Enabled = enabled
                 });
             }
             else if (string.IsNullOrWhiteSpace(track.Name)

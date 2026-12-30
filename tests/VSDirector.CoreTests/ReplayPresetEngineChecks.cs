@@ -264,7 +264,8 @@ internal static class ReplayPresetEngineChecks
         DirectorReplayElementTrack track = AddTrack(timeline, DirectorReplayElementTrackType.TrackEntity);
         AddElementKey(timeline, track, 5d, k => { k.TrackMode = DirectorReplayTrackMode.OverShoulder;
             k.SecondaryEntityActorKey = "player:b"; k.SecondaryEntityId = 42L; k.TargetBlend = 0.25d;
-            k.TrackFrameGroup = true; k.TrackAutoFrame = true; k.TrackFrameSize = 0.6d; k.TrackSmoothTimeSeconds = 0.5d; });
+            k.TrackFrameGroup = true; k.TrackAutoFrame = true; k.TrackFrameSize = 0.6d; k.TrackSmoothTimeSeconds = 0.5d;
+            k.TrackClosestPlayer = true; });
         DirectorReplayElementTrack follow = AddTrack(timeline, DirectorReplayElementTrackType.FollowEntity);
         AddElementKey(timeline, follow, 6d, k => { k.FollowEntityRole = DirectorReplayFollowEntityKeyframeRole.Start;
             k.FollowBlend = DirectorReplayElementInterpolation.EaseInOut; k.FollowWorldAligned = true; k.Roll = 12f; });
@@ -319,6 +320,7 @@ internal static class ReplayPresetEngineChecks
         Check.NearlyEqual(0.25d, shoulder.TargetBlend, 1e-6);
         Check.True(shoulder.TrackFrameGroup);
         Check.True(shoulder.TrackAutoFrame);
+        Check.True(shoulder.TrackClosestPlayer);
         Check.NearlyEqual(0.6d, shoulder.TrackFrameSize, 1e-6);
         Check.NearlyEqual(0.5d, shoulder.TrackSmoothTimeSeconds, 1e-6);
 

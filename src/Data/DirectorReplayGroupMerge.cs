@@ -60,6 +60,10 @@ public static class DirectorReplayGroupMerge
             ExcludedPreloadColumns = first.ExcludedPreloadColumns,
         };
 
+        // Players who first speak in a later part need a voice row as well.
+        DirectorReplayVoiceTrackPolicy.EnsureTracks(merged.ViewportTimeline,
+            parts.Skip(1).SelectMany(p => p.ViewportTimeline.Tracks));
+
         // World: the first part's snapshot is the baseline; chunks and block entities a later
         // part saw first are added as captured at that part's start (their earlier state was
         // never recorded). Block changes during every part come from the block events.
@@ -132,9 +136,18 @@ public static class DirectorReplayGroupMerge
                 entry.Sources.Add((i, actor));
             }
         }
+        // Every part numbers its replay entities from the start, so different actors of different
+        // parts can carry the same id; the second one could then not be created at all.
+        var usedIds = new HashSet<long>();
+        long nextId = tracks.Values.Select(t => t.Track.ReplayEntityId).Where(id => id < 0).DefaultIfEmpty(long.MinValue).Max() + 1;
         foreach (string key in order)
         {
             var (track, sources) = tracks[key];
+            if (!usedIds.Add(track.ReplayEntityId))
+            {
+                track.ReplayEntityId = nextId++;
+                usedIds.Add(track.ReplayEntityId);
+            }
             var partDocs = sources.Select(s => s.Source).ToArray();
             var partOffsets = sources.Select(s => offsets[s.Part]).ToArray();
             track.Samples = Concat(partDocs, partOffsets, a => a.Samples);
@@ -143,6 +156,7 @@ public static class DirectorReplayGroupMerge
                 foreach (var life in partDocs[s].Lifetimes) track.Lifetimes.Add(Shift(life, partOffsets[s]));
             merged.Actors.Add(track);
         }
+        DirectorReplayActorContinuity.BridgeAll(merged);
         return merged;
     }
 

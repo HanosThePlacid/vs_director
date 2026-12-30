@@ -14857,6 +14857,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         replayElementFieldValues["secondaryActorKey"] = keyframe.SecondaryEntityActorKey;
         replayElementFieldValues["secondaryEntityId"] = keyframe.SecondaryEntityId.ToString(CultureInfo.InvariantCulture);
         Number("targetBlend", keyframe.TargetBlend);
+        replayElementFieldValues["closestPlayer"] = keyframe.TrackClosestPlayer ? "true" : "false";
         replayElementFieldValues["frameGroup"] = keyframe.TrackFrameGroup ? "true" : "false";
         replayElementFieldValues["autoFrame"] = keyframe.TrackAutoFrame ? "true" : "false";
         Number("frameSize", keyframe.TrackFrameSize);
@@ -14995,6 +14996,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         keyframe.Yaw = yaw;
         keyframe.Pitch = pitch;
         keyframe.Roll = TryReplayElementFloat("roll", out float orbitRoll) ? orbitRoll : 0f;
+        keyframe.FollowAvoidTerrain = ReplayElementField("followAvoidTerrain") == "true";
         return true;
     }
 
@@ -15039,7 +15041,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             "shoulder" => DirectorReplayTrackMode.OverShoulder,
             _ => DirectorReplayTrackMode.Attached
         };
-        if (keyframe.TrackMode == DirectorReplayTrackMode.Tripod
+        keyframe.TrackClosestPlayer = ReplayElementField("closestPlayer") == "true";
+        if ((keyframe.TrackMode == DirectorReplayTrackMode.Tripod || keyframe.TrackClosestPlayer)
             && TryReplayElementDouble("x", out double tripodX)
             && TryReplayElementDouble("y", out double tripodY)
             && TryReplayElementDouble("z", out double tripodZ))
@@ -15051,6 +15054,7 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             CultureInfo.InvariantCulture, out long secondaryId) ? secondaryId : 0L;
         if (TryReplayElementDouble("targetBlend", out double blend)) keyframe.TargetBlend = Math.Clamp(blend, 0d, 1d);
         keyframe.TrackFrameGroup = ReplayElementField("frameGroup") == "true";
+        keyframe.FollowAvoidTerrain = ReplayElementField("followAvoidTerrain") == "true";
         keyframe.TrackAutoFrame = ReplayElementField("autoFrame") == "true";
         if (TryReplayElementDouble("frameSize", out double frameSize)) keyframe.TrackFrameSize = Math.Clamp(frameSize, 0.05d, 1d);
         if (TryReplayElementDouble("trackSmooth", out double smooth)) keyframe.TrackSmoothTimeSeconds = Math.Clamp(smooth, 0d, 10d);
@@ -16177,7 +16181,8 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
             FollowHeight = CameraFollowMath.DefaultHeight,
             FollowSmoothTimeSeconds = CameraFollowMath.DefaultSmoothTimeSeconds,
             FollowDelaySeconds = CameraFollowMath.DefaultDelaySeconds,
-            FollowFov = CameraFollowMath.DefaultFov
+            FollowFov = CameraFollowMath.DefaultFov,
+            FollowAvoidTerrain = true
         };
         DirectorReplayElementKeyframe second = first.DeepClone();
         second.Id = Guid.NewGuid();
@@ -16266,6 +16271,13 @@ internal sealed partial class DirectorWorkspaceHud : GuiDialog
         {
             keyframe.VisualSettings = DirectorReplayVisualElements.Evaluate(CurrentReplayViewportTimeline(), time);
             keyframe.InterpolationToNext = DirectorReplayElementInterpolation.Hold;
+        }
+        if (trackType is DirectorReplayElementTrackType.TrackEntity or DirectorReplayElementTrackType.CameraOrbit)
+        {
+            // A new key on an existing row keeps that row's choice.
+            keyframe.FollowAvoidTerrain = CurrentReplayViewportTimeline().ElementKeyframes
+                .Where(item => item.TrackId == track.Id && item.TimeSeconds <= time)
+                .MaxBy(item => item.TimeSeconds)?.FollowAvoidTerrain ?? true;
         }
         if (trackType == DirectorReplayElementTrackType.TrackEntity)
         {

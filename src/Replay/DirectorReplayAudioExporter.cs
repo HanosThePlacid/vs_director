@@ -263,7 +263,8 @@ internal static class DirectorReplayAudioExporter
         string ffmpegPath,
         int audioBitrateKbps,
         DateTimeOffset sourceUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<double>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(frames);
@@ -293,7 +294,8 @@ internal static class DirectorReplayAudioExporter
                 framesPerSecond,
                 wavePath,
                 cancellationToken,
-                busFilter: null);
+                busFilter: null,
+                progress);
             cancellationToken.ThrowIfCancellationRequested();
             DirectorFfmpegResult mux = DirectorFfmpegExporter.RemuxMp4Async(
                     ffmpegPath,
@@ -362,7 +364,8 @@ internal static class DirectorReplayAudioExporter
         int framesPerSecond,
         string outputPath,
         CancellationToken cancellationToken,
-        DirectorReplayAudioBus? busFilter)
+        DirectorReplayAudioBus? busFilter,
+        Action<double>? progress = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         using FileStream stream = new(
@@ -391,6 +394,7 @@ internal static class DirectorReplayAudioExporter
         for (int frameIndex = 0; frameIndex < frames.Count; frameIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            progress?.Invoke(frameIndex / (double)frames.Count);
             DirectorReplayAudioFrame frame = frames[frameIndex];
             if (frame.Muted)
             {

@@ -27,6 +27,7 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
     private const float MarkerRadius = 0.35f;
     private static readonly IReadOnlySet<int> EmptySelectedKeyframes = new HashSet<int>();
     private static readonly int PathColor = ColorUtil.ToRgba(255, 55, 210, 235);
+    private static readonly int ClipColor = ColorUtil.ToRgba(255, 255, 82, 82);
     private static readonly int MarkerColor = ColorUtil.ToRgba(255, 72, 218, 224);
     private static readonly int SelectedMarkerColor = ColorUtil.ToRgba(255, 250, 190, 45);
     private static readonly int SelectedPathColor = ColorUtil.ToRgba(255, 72, 224, 132);
@@ -44,6 +45,7 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
     private readonly Func<IReadOnlyList<DirectorReplayOrbitGuide>> replayOrbitGuidesProvider;
     private readonly Func<bool> editorVisibleProvider;
     private readonly Func<bool> captureActiveProvider;
+    private readonly System.Func<CameraPath, IReadOnlyList<DirectorCameraClip>> clipsProvider;
     private readonly List<PreviewMesh> meshes = new();
     private readonly MeshRef trackingBoundsMesh;
     private readonly MeshRef lookDirectionMesh;
@@ -61,7 +63,8 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
         Func<IReadOnlyList<CameraPath>> replayCameraPathsProvider,
         Func<IReadOnlyList<DirectorReplayOrbitGuide>> replayOrbitGuidesProvider,
         Func<bool>? editorVisibleProvider = null,
-        Func<bool>? captureActiveProvider = null)
+        Func<bool>? captureActiveProvider = null,
+        System.Func<CameraPath, IReadOnlyList<DirectorCameraClip>>? clipsProvider = null)
     {
         this.capi = capi;
         this.camerasProvider = camerasProvider;
@@ -70,6 +73,7 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
         this.replayOrbitGuidesProvider = replayOrbitGuidesProvider;
         this.editorVisibleProvider = editorVisibleProvider ?? (() => false);
         this.captureActiveProvider = captureActiveProvider ?? (() => false);
+        this.clipsProvider = clipsProvider ?? (_ => Array.Empty<DirectorCameraClip>());
         game = capi.World as ClientMain
             ?? throw new InvalidOperationException("VS Director path preview requires the desktop client.");
         trackingBoundsMesh = capi.Render.UploadMesh(BuildUnitBoundsMesh());
@@ -455,6 +459,7 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
         double originX = Math.Floor(first.X);
         double originY = Math.Floor(first.Y + dimension * 32768d);
         double originZ = Math.Floor(first.Z);
+        IReadOnlyList<DirectorCameraClip> clips = clipsProvider(path);
         int estimatedLines = Math.Max(
             12,
             (path.Keyframes.Count - 1) * SamplesPerSegment);
@@ -485,7 +490,9 @@ internal sealed class DirectorPathPreviewRenderer : IRenderer
                     continue;
                 }
 
-                AddLine(data, previous, current, originX, originY, originZ, PathColor);
+                double from = previous.TimeSeconds;
+                bool inTerrain = clips.Any(clip => clip.Start <= time && clip.End >= from);
+                AddLine(data, previous, current, originX, originY, originZ, inTerrain ? ClipColor : PathColor);
                 previous = current;
             }
         }

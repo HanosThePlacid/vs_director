@@ -792,7 +792,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
     public double ExportProgress
         => obsExport is ObsReplayExportSession obs
             ? Math.Clamp((PlaybackTimeSeconds - obs.StartSeconds)
-                / Math.Max(TimeEpsilon, obs.EndSeconds - obs.StartSeconds), 0d, 1d)
+                / Math.Max(TimeEpsilon, obs.EndSeconds - obs.StartSeconds), 0d,
+                obs.IsActive ? DirectorReplayExportProgress.BeforeDone : 1d)
             : HasIndependentVoiceExportStatus
                 ? IndependentVoiceExportStatus is "complete" ? 1d : 0d
                 : exporter.Progress;
@@ -1701,6 +1702,16 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return false;
     }
 
+    /// <summary>The bodies of recorded players, farthest first, so nearer names are drawn on top.</summary>
+    internal IReadOnlyList<EntityPlayer> ReplayPlayersFarToNear(Vec3d? camera)
+    {
+        IEnumerable<EntityPlayer> players = playback?.Bindings.Select(binding => binding.Entity).OfType<EntityPlayer>()
+            ?? Enumerable.Empty<EntityPlayer>();
+        return camera is null
+            ? players.ToArray()
+            : players.OrderByDescending(player => player.Pos.SquareDistanceTo(camera)).ToArray();
+    }
+
     internal bool ShouldRenderReplayEntity(long entityId)
     {
         if (IsReplacedByCreation(entityId)) return false;
@@ -2015,6 +2026,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
 
         float deltaSeconds = advanceSeconds ?? active.PendingParticleDeltaSeconds;
+        // Far actors are posed every 2nd or 4th frame; wheels and gun barrels turn by elapsed time.
+        deltaSeconds += binding.SkippedPoseSeconds;
+        binding.SkippedPoseSeconds = 0f;
         if (binding.Entity is EntityPlayer)
         {
             AdvanceReplayPlayerAnimationPose(animationManager, deltaSeconds);
@@ -2028,9 +2042,20 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 onlyActive: true,
                 advanceSeconds: deltaSeconds,
                 applyRecordedRenderMetadata: true);
+            binding.ModPose.Capture(animationManager);
         }
         binding.AnimationPoseDirty = false;
         return true;
+    }
+
+    /// <summary>Undoes what a mod's animation manager added to the pose on the last drawn frame.</summary>
+    internal void ResetReplayModPose(Entity entity)
+    {
+        if (playback?.BindingsByEntityId.TryGetValue(entity.EntityId, out ActorBinding? binding) == true
+            && ReferenceEquals(binding.Entity, entity))
+        {
+            binding.ModPose.Reset(entity.AnimManager);
+        }
     }
 
     private static void AdvanceReplayPlayerAnimationPose(
@@ -2251,6 +2276,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             recording = document;
         }
         CaptureAlreadyPlayingLoadedSounds();
+        RicochetReplayEffects.Current?.RecordActive();
         pendingEntityStateCaptures.Clear();
         pendingBlockEntityCapture = null;
         CaptureFrame(0d);
@@ -3894,6 +3920,13 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
     // Only real players: a player UID, or the vanilla player entity. Codes that merely
     // contain "player" are NPCs or corpses (aegisclient:npc-player, dead:playercorpse).
+    /// <summary>The recorded player nearest to a point at the prepared playback time.</summary>
+    internal DirectorReplayActorTrack? ClosestPlayer(double x, double y, double z, int dimension, string current, string exclude)
+        => playback is { } active
+            ? DirectorReplayClosestActor.Find(active.Document.Actors.Where(IsPlayerActor), PreparedPlaybackTimeSeconds,
+                x, y, z, dimension, current, exclude)
+            : null;
+
     private static bool IsPlayerActor(DirectorReplayActorTrack actor)
         => !string.IsNullOrWhiteSpace(actor.PlayerUid)
             || actor.ActorKey.StartsWith("player:", StringComparison.OrdinalIgnoreCase)
@@ -4725,6 +4758,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
                 active.WorldPlayback?.Dispose();
                 DisposeReplayWorldOwnedSounds(active);
+                EndActorLoops(active);
                 RestoreSuppressedLiveSpatialSounds(active);
                 game.timelapse = active.SavedTimelapseStep;
                 game.timelapsedCurrent = active.SavedTimelapseCurrent;
@@ -5878,6 +5912,64 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
     }
 
+    internal bool IsCapturingModEffects
+        => recording is { } active && !applyingReplayState && CaptureParticles && CanCaptureEvent(active);
+
+    /// <summary>Records an effect another mod draws with its own renderer.</summary>
+    internal void CaptureModEffect(DirectorReplayModEffect effect)
+    {
+        if (!IsCapturingModEffects || recording is not { } active)
+        {
+            return;
+        }
+        DirectorReplayParticleEvent particle = effect.ToEvent(recordingElapsedSeconds);
+        lock (particleCaptureSync)
+        {
+            if (ReferenceEquals(recording, active) && TryAddCapturedParticle(particle))
+            {
+                active.ParticleEvents.Add(particle);
+            }
+        }
+    }
+
+    /// <summary>What <see cref="RicochetReplayEffects"/> has to show; false when no replay is open.</summary>
+    internal bool TryGetModEffectView(out DirectorReplayDocument? document, out double timeSeconds, out bool show, out bool exporting)
+    {
+        Playback? active = playback;
+        document = active?.Document;
+        timeSeconds = Math.Max(0d, active?.AppliedTimeSeconds ?? 0d);
+        show = active?.Document.ViewportTimeline.Visuals.Particles.ShowParticles == true;
+        exporting = exporter.IsExporting || obsExport?.IsActive == true;
+        return active is not null;
+    }
+
+    /// <summary>The entity that plays a recorded entity in the open replay.</summary>
+    internal long? ReplayEntityIdOf(long recordedEntityId)
+        => playback?.Bindings.FirstOrDefault(binding => binding.Track.EntityId == recordedEntityId)?.Entity.EntityId;
+
+    /// <summary>The recorded entity that this entity plays in the open replay.</summary>
+    internal long? RecordedEntityIdOf(long replayEntityId)
+        => playback?.Bindings.FirstOrDefault(binding => binding.Entity.EntityId == replayEntityId)?.Track.EntityId;
+
+    /// <summary>Players and Ricochet entities of the open replay.</summary>
+    internal List<(Entity Entity, long RecordedId, bool Visible, bool Ghost)> ModEffectActors()
+        => playback is not { } active ? [] : active.Bindings
+            .Where(binding => binding.Entity is EntityPlayer || ReplayModEntityState.IsModEntity(binding.Entity))
+            .Select(binding => (binding.Entity, binding.Track.EntityId,
+                DirectorReplayMath.IsActorVisible(binding.Track, active.TimeSeconds), binding.IsGhost))
+            .ToList();
+
+    /// <summary>
+    /// The recording has the engine and gun loops of vehicles, so the ones the replay copies play
+    /// themselves are kept silent. They are not stopped: a live vehicle may own one of them.
+    /// </summary>
+    internal void SilenceActorLoops()
+    {
+        if (playback is not { } active) return;
+        foreach (ILoadedSound sound in active.ActorLoops)
+            if (!sound.IsDisposed && sound.Params.Volume > 0f) sound.SetVolume(0f);
+    }
+
     private bool TryAddCapturedParticle(DirectorReplayParticleEvent particle)
     {
         if (!capturedParticles.TryGetValue(
@@ -5945,12 +6037,19 @@ internal sealed partial class DirectorReplayManager : IDisposable
     internal bool ShouldAllowLoadedSoundStart(ILoadedSound sound)
     {
         Playback? active = playback;
-        if (active is null || active.PlaybackOwnedSounds.Contains(sound))
+        if (active is null || active.PlaybackOwnedSounds.Contains(sound) || active.ActorLoops.Contains(sound))
         {
             return true;
         }
 
         SoundParams parameters = sound.Params;
+        if (parameters is { ShouldLoop: true, RelativePosition: false, Position: null }
+            && parameters.SoundType is not (EnumSoundType.Music or EnumSoundType.MusicGlitchunaffected))
+        {
+            // A mod's entity plays its own loop and places it right after starting it (Ricochet gun
+            // barrels, engines). It has to pause and end with the replay.
+            active.ActorLoops.Add(sound);
+        }
         bool spatial = !parameters.RelativePosition && parameters.Position is not null;
         if (spatial
             && parameters.Position is { } position
@@ -5974,6 +6073,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
             return true;
         }
         if (active.ReplayWorldOwnedSounds.Contains(sound))
+        {
+            return false;
+        }
+        if (volume > 0f && active.ActorLoops.Contains(sound) && RicochetReplayEffects.Current?.HasRecordedLoops == true)
         {
             return false;
         }
@@ -6105,6 +6208,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
             return;
         }
 
+        if (sound.Params is { ShouldLoop: true, RelativePosition: false, Position: null })
+        {
+            // Placed right after it starts (engines, gun barrels): recorded once it has a place.
+            marker.ActorLoop = marker.AwaitsPosition = true;
+        }
+
         CaptureSound(
             sound.Params,
             marker,
@@ -6127,6 +6236,15 @@ internal sealed partial class DirectorReplayManager : IDisposable
         if (pitchOffset is float offset && float.IsFinite(offset))
         {
             marker.PitchOffset = offset;
+        }
+        if (marker.AwaitsPosition && action == DirectorReplaySoundAction.Update && sound.Params.Position is not null)
+        {
+            marker.AwaitsPosition = false;
+            if (sound.IsPlaying)
+            {
+                CaptureReplayLoadedSoundStart(sound);
+                return;
+            }
         }
         CaptureSound(
             sound.Params,
@@ -6444,11 +6562,16 @@ internal sealed partial class DirectorReplayManager : IDisposable
             if (action == DirectorReplaySoundAction.Update && captured.InstanceId != 0)
             {
                 if (lastCapturedSoundUpdate.TryGetValue(captured.InstanceId, out DirectorReplaySoundEvent? kept)
-                    && ReferenceEquals(lastCapturedSoundUpdateDocument, active)
-                    && captured.TimeSeconds - kept.TimeSeconds < 0.5d
-                    && !SoundUpdateDiffers(kept, captured))
+                    && ReferenceEquals(lastCapturedSoundUpdateDocument, active))
                 {
-                    return;
+                    double since = captured.TimeSeconds - kept.TimeSeconds;
+                    bool audible = captured.Volume > 0f, sameAudibility = audible == kept.Volume > 0f;
+                    // A vehicle has several engine layers, each changed on every frame.
+                    bool tooSoon = marker?.ActorLoop == true && sameAudibility && since < (audible ? 0.1d : 0.5d);
+                    if (tooSoon || (since < 0.5d && !SoundUpdateDiffers(kept, captured)))
+                    {
+                        return;
+                    }
                 }
                 if (!ReferenceEquals(lastCapturedSoundUpdateDocument, active))
                 {
@@ -6667,7 +6790,12 @@ internal sealed partial class DirectorReplayManager : IDisposable
             TimeSeconds = timeSeconds,
             TotalHours = visualTotalHours,
             CalendarSpeedMul = capi.World.Calendar.CalendarSpeedMul,
-            SeasonOverride = capi.World.Calendar.SeasonOverride
+            SeasonOverride = capi.World.Calendar.SeasonOverride,
+            HoursPerDay = capi.World.Calendar.HoursPerDay,
+            DaysPerMonth = capi.World.Calendar.DaysPerMonth,
+            SeasonRel = capi.World.Player?.Entity is { } recorder
+                ? capi.World.Calendar.GetSeasonRel(recorder.Pos.AsBlockPos)
+                : null
         };
         if (active.WeatherCaptureVersion > 0
             && DirectorReplayWeatherVisualPatch.TryReadLiveWeather(capi, out int precipitationType, out float intensity, out float lightning))
@@ -8036,7 +8164,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
         catch (Exception exception)
         {
-            capi.Logger.Debug("VS Director: replay ghost despawn callback failed: {0}", exception.Message);
+            // The mod may keep updating this entity: at least its barrels must not spin on.
+            ReplayModEntityState.StopSpinning(entity);
+            capi.Logger.Warning("VS Director: replay copy of {0} could not be removed cleanly: {1}", entity.Code, exception.Message);
         }
 
         try
@@ -8597,7 +8727,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 }
             }
             EndPlaybackStall(active);
-            if (resetTimedEvents || active.VisualClockDirty || Math.Abs(active.TimeSeconds - previousTime) > TimeEpsilon
+            if (resetTimedEvents || active.VisualClockDirty || LiveClockMoved || Math.Abs(active.TimeSeconds - previousTime) > TimeEpsilon
                 || VSDirector.Runtime.DirectorCreationRuntime.Current?.ActiveVisuals is not null
                 || active.Document.ViewportTimeline.Tracks.Any(t => t.TrackType == DirectorReplayElementTrackType.Weather))
             {
@@ -8666,7 +8796,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
                     binding.Track,
                     active.TimeSeconds);
                 bool visualAllowed = trackVisible
-                    && IsEntityAllowedByVisuals(binding.Track, binding.Entity);
+                    && IsEntityAllowedByVisuals(binding.Track, binding.Entity)
+                    && !IsReplacedByCorpse(active, binding);
                 if (!trackVisible)
                 {
                     if (binding.WasVisible
@@ -8785,6 +8916,8 @@ internal sealed partial class DirectorReplayManager : IDisposable
                     binding.FullStateRestorePending = false;
                 }
 
+                binding.ModState.Apply(binding.Entity, binding.Track, active.TimeSeconds, capi.Logger, binding.IsGhost, ReplayEntityIdOf);
+
                 // Visual hiding must not stop sampling the actor. TrackEntity
                 // evaluates this same instance after the replay frame, so a
                 // hidden target still needs its current position, body yaw,
@@ -8894,6 +9027,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
                     if (updateAnimations)
                     {
                         animationUpdates++;
+                    }
+                    else if (replayFrameDeltaSeconds > 0f)
+                    {
+                        binding.SkippedPoseSeconds = Math.Min(0.25f, binding.SkippedPoseSeconds + replayFrameDeltaSeconds);
                     }
                     long animationWorkStart = dedicatedActorScheduling && updateAnimations
                         ? Stopwatch.GetTimestamp()
@@ -9328,6 +9465,16 @@ internal sealed partial class DirectorReplayManager : IDisposable
         }
     }
 
+    /// <summary>The player's own body is hidden while the Dead mod's corpse lies there instead.</summary>
+    private static bool IsReplacedByCorpse(Playback active, ActorBinding binding)
+    {
+        (bool hidden, bool keepGear) = binding.HiddenBody.Update(binding.Track, active.Document.Actors, active.TimeSeconds);
+        binding.KeepGear = keepGear && binding.LastEquipmentItemData.Count > 0;
+        // Without a corpse to show (mod missing) the body has to stay.
+        return hidden && active.Bindings.Any(other => DirectorReplayHiddenBody.IsCorpse(other.Track)
+                && DirectorReplayMath.IsActorVisible(other.Track, active.TimeSeconds));
+    }
+
     private void ParkReplayEntity(Entity entity)
     {
         // Visibility is enforced by the replay renderer patches and by
@@ -9625,6 +9772,14 @@ internal sealed partial class DirectorReplayManager : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// The replay time is an offset from the live clock, which keeps running while the replay is
+    /// paused. True once it moved a game minute, so the sky stays where the replay stands.
+    /// </summary>
+    private bool LiveClockMoved => Math.Abs(capi.World.Calendar.TotalHours - appliedClockLiveHours) > 1d / 60d;
+
+    private double appliedClockLiveHours;
+
     private void ApplyClock(Playback active, double timelineTimeSeconds)
     {
         DirectorReplayAmbientParticlePatch.LiveAmbientDuringPlayback = active.Document.AmbientCaptureVersion > 0;
@@ -9645,6 +9800,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
             : null;
 
         double hoursPerDay = Math.Max(1d, capi.World.Calendar.HoursPerDay);
+        // The world being watched in may have other day and month lengths: keep the recorded date and hour.
+        clock.TotalHours = hoursPerDay * DirectorReplayCalendar.ViewerTotalDays(clock.TotalHours,
+            clock.HoursPerDay, clock.DaysPerMonth, hoursPerDay, capi.World.Calendar.DaysPerMonth);
         bool sampledTime = DirectorReplayElementTimeline.TrySample(
                 active.Document.ViewportTimeline,
                 DirectorReplayElementTrackType.TimeOfDay,
@@ -9668,6 +9826,14 @@ internal sealed partial class DirectorReplayManager : IDisposable
         capi.World.Calendar.SeasonOverride = environment.OverrideSeason
             ? environment.Season
             : clock.SeasonOverride;
+        if (!environment.OverrideSeason && clock.SeasonOverride is null && clock.SeasonRel is float recordedSeason
+            && capi.World.Player?.Entity is { } viewer
+            && DirectorReplayCalendar.SeasonDistance(capi.World.Calendar.GetSeasonRel(viewer.Pos.AsBlockPos), recordedSeason) > 0.2d)
+        {
+            // Watched in the other hemisphere: same month, opposite season. Show the recorded one.
+            capi.World.Calendar.SeasonOverride = recordedSeason;
+        }
+        appliedClockLiveHours = capi.World.Calendar.TotalHours;
         RefreshVisualCalendar();
     }
 
@@ -10071,7 +10237,35 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 sound.Start();
             }
         }
+        active.ActorLoops.RemoveWhere(static sound => sound.IsDisposed);
+        foreach (ILoadedSound sound in active.ActorLoops)
+        {
+            if (shouldPause && sound.IsPlaying) sound.Pause();
+            else if (!shouldPause && sound.IsPaused) sound.Start();
+        }
         active.VoiceStream?.SetPaused(shouldPause);
+    }
+
+    /// <summary>
+    /// Runs after the replay actors are gone: ends loops they left behind, and lets loops of live
+    /// entities that started during the replay go on.
+    /// </summary>
+    private void EndActorLoops(Playback active)
+    {
+        foreach (ILoadedSound sound in active.ActorLoops)
+        {
+            if (sound.IsDisposed) continue;
+            if (sound.Params.Position is { } position && game.LoadedEntities.Values.Any(entity =>
+                    !replayGhostIds.Contains(entity.EntityId) && entity is not EntityPlayer
+                    && Math.Abs(entity.Pos.X - position.X) <= 6d
+                    && Math.Abs(entity.Pos.Y - position.Y) <= 6d
+                    && Math.Abs(entity.Pos.Z - position.Z) <= 6d))
+            {
+                if (sound.IsPaused) sound.Start();
+            }
+            else DisposeReplaySound(sound);
+        }
+        active.ActorLoops.Clear();
     }
 
     private static bool ShouldSuppressLiveReality(Playback active)
@@ -10275,6 +10469,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
         DirectorReplayParticleEvent particle,
         DirectorReplayParticleVisuals visuals)
         => visuals.ShowParticles
+            && !DirectorReplayModEffect.IsEffect(particle)
             && !DirectorReplayWeatherVisualPatch.IsRecordedWeatherParticle(particle);
 
     private void RestoreReplayParticles(Playback active)
@@ -10717,7 +10912,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
 
         if (entity is EntityPlayer player)
         {
-            bool equipmentChanged = ApplyReplayEquipment(
+            bool equipmentChanged = !binding.KeepGear && ApplyReplayEquipment(
                 binding,
                 sample,
                 showEquipment: true);
@@ -10736,7 +10931,7 @@ internal sealed partial class DirectorReplayManager : IDisposable
             {
                 player.Controls.HandUse = NormalizeHandUse(sample.HandUse);
                 player.ServerControls.HandUse = NormalizeHandUse(sample.ServerHandUse);
-                ApplyReplayHandItems(binding, sample, showHeldItems: true);
+                if (!binding.KeepGear) ApplyReplayHandItems(binding, sample, showHeldItems: true);
             }
             else if (binding.IsGhost)
             {
@@ -12084,7 +12279,9 @@ internal sealed partial class DirectorReplayManager : IDisposable
                 var parts = new List<DirectorReplayDocument>(partPaths.Count);
                 foreach (string partPath in partPaths)
                 {
-                    parts.Add(await LoadReplayWithServerCompanionAsync(partPath, null, token).ConfigureAwait(false));
+                    var part = await LoadReplayWithServerCompanionAsync(partPath, null, token).ConfigureAwait(false);
+                    DirectorReplayActorContinuity.Apply(part);
+                    parts.Add(part);
                     token.ThrowIfCancellationRequested();
                 }
                 document = DirectorReplayGroupMerge.Merge(parts);
@@ -12094,7 +12291,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
             {
                 document = await LoadReplayWithServerCompanionAsync(loading.Info.Path,
                     new ReplayLoadProgress(loading), token).ConfigureAwait(false);
+                DirectorReplayActorContinuity.Apply(document);
             }
+            int earlyChunks = DirectorReplayEarlyTerrain.Apply(document);
+            capi.Logger.Debug("VS Director: {0} of {1} recorded chunks were saved after the start and are shown from the start; {2} stay later.",
+                earlyChunks, document.WorldSnapshot.Chunks.Count, document.WorldSnapshot.Chunks.Count(c => c.CapturedAtSeconds > 0));
             token.ThrowIfCancellationRequested();
             if (!loading.ProjectOwned) activeStore?.ApplyTimelineEdits(loading.Info.Path, document);
             // Put back damage and death sounds the recording client never heard.
@@ -12805,6 +13006,10 @@ internal sealed partial class DirectorReplayManager : IDisposable
         public HashSet<ILoadedSound> SuppressedLiveSoundStarts { get; } =
             new(ReferenceEqualityComparer.Instance);
 
+        /// <summary>Loops that replay actors' own mod code plays; not part of the recording.</summary>
+        public HashSet<ILoadedSound> ActorLoops { get; } =
+            new(ReferenceEqualityComparer.Instance);
+
         public HashSet<long> TimelinePausedReplaySounds { get; } = new();
 
         public HashSet<long> ActorAnchoredReplaySounds { get; } = new();
@@ -13051,6 +13256,16 @@ internal sealed partial class DirectorReplayManager : IDisposable
         // playback never consults this latch.
         public bool DedicatedAnimationPoseReady { get; set; } = true;
 
+        public float SkippedPoseSeconds { get; set; }
+
+        public ReplayModPose ModPose { get; } = new();
+
+        public ReplayModEntityState ModState { get; } = new();
+
+        public DirectorReplayHiddenBody HiddenBody { get; } = new();
+
+        public bool KeepGear { get; set; }
+
         public bool DedicatedAnimationWarmupPending { get; set; }
 
         public int DedicatedAnimationWarmupAttempts { get; set; }
@@ -13172,6 +13387,11 @@ internal sealed partial class DirectorReplayManager : IDisposable
         public DirectorReplayDocument? CaptureDocument { get; set; }
 
         public bool CapturedActive { get; set; }
+
+        /// <summary>A loop of a vehicle: its owner moves and tunes it on every frame.</summary>
+        public bool ActorLoop { get; set; }
+
+        public bool AwaitsPosition { get; set; }
 
         public float PitchOffset { get; set; }
     }

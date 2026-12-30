@@ -15,6 +15,7 @@ internal static partial class DirectorImGuiProbe
 {
     private static object? editManager;
     private static bool SkipReplayHudUi() => false;
+    private static bool ProbeGuideFov(ref float __result) { __result = 70; return false; }
     private static bool SaveReplayEditProbe(object __instance, ref string error, ref bool __result)
     {
         if (!ReferenceEquals(__instance, editManager)) return true;
@@ -184,6 +185,44 @@ internal static partial class DirectorImGuiProbe
             if (viewDocument.ViewportTimeline.Visuals.Environment.Weather != DirectorReplayWeatherMode.Storm) throw new Exception("Workspace shortcut stole text-editor undo");
             KeyFrame(false, false);
             Console.WriteLine("PASS actual View weather edit + Ctrl+Z / Ctrl+Shift+Z with View focus and backend modifier fallback; text undo retains ownership");
+            // Free camera: place a camera keyframe, fly on, place another one. The view must stay
+            // where the user flew, not return to where the timeline first took the camera.
+            var flying = new DirectorReplayDocument { DurationSeconds = 20, ViewportTimeline = DirectorReplayViewportTimeline.Normalize(new(), 20) };
+            Set(playback, "<Document>k__BackingField", flying);
+            Set(controller, "activeCamera", new CameraPreset { X = 1, Y = 2, Z = 3, Pitch = 180, Fov = 70 }); Set(controller, "preparedCameraPose", null);
+            Call(owner, "ResetReplayElementRuntime");
+            Set(playback, "<PreparedTimeSeconds>k__BackingField", 0d); Set(playback, "<PreparedCameraTimeSeconds>k__BackingField", 0d);
+            Call(owner, "UpdateReplayViewportTimeline"); // remembers the first view
+            void AddCameraKey(double time, double x)
+            {
+                var edited = flying.ViewportTimeline.DeepClone();
+                var row = edited.Tracks.FirstOrDefault(t => t.TrackType == DirectorReplayElementTrackType.Camera);
+                if (row is null) edited.Tracks.Add(row = new() { TrackType = DirectorReplayElementTrackType.Camera });
+                edited.Clips.Add(new() { SourceType = DirectorReplayViewportSourceType.StaticCamera, TrackId = row.Id, TimelineStartSeconds = time,
+                    DurationSeconds = 1, Enabled = true, CameraPose = new CameraPreset { X = x, Y = 2, Z = 3, Pitch = 180, Fov = 70 } });
+                object?[] add = [edited, null, false, null];
+                if (Call(owner, "TryReplaceReplayViewportTimeline", add) is not true) throw new Exception("Camera keyframe was not added");
+            }
+            double ViewX() => ((CameraPreset)AccessTools.Property(controller.GetType(), "CurrentPose").GetValue(controller)!).X;
+            AddCameraKey(0, 1);
+            Call(owner, "UpdateReplayViewportTimeline");
+            Set(controller, "canUseFreeCamera", (Func<bool>)(() => true));
+            // The guide's lens reads the game settings, which do not exist here.
+            harmony.Patch(AccessTools.Method(owner.GetType(), "ReplayCameraGuideFov"), prefix: new HarmonyMethod(typeof(DirectorImGuiProbe), nameof(ProbeGuideFov)));
+            var authority = AccessTools.Field(owner.GetType(), "replayViewportCameraAuthority").FieldType;
+            Set(controller, "freeCameraActive", true); Set(owner, "replayViewportCameraAuthority", Enum.Parse(authority, "ManualFree"));
+            foreach (double x in new[] { 50d, 90d })
+            {
+                Set(controller, "activeCamera", new CameraPreset { X = x, Y = 2, Z = 3, Pitch = 180, Fov = 70 }); Set(controller, "preparedCameraPose", null);
+                Call(owner, "UpdateReplayViewportTimeline");
+                AddCameraKey(x / 10, x);
+                if (ViewX() != x) throw new Exception($"Adding a camera keyframe moved the free camera from {x} to {ViewX()}");
+                Call(owner, "UpdateReplayViewportTimeline");
+                if (ViewX() != x) throw new Exception($"The frame after adding a camera keyframe moved the free camera from {x} to {ViewX()}");
+            }
+            if (Call(owner, "RestoreReplayEdit", false) is not true || ViewX() != 90) throw new Exception("Undo moved the free camera to " + ViewX());
+            Set(controller, "freeCameraActive", false); Set(owner, "replayViewportCameraAuthority", Enum.Parse(authority, "Timeline"));
+            Console.WriteLine("PASS adding camera keyframes and undo keep the free camera where the user flew it");
             // Removing the movement row of a combined style used to expose a
             // feedback loop: the remaining shake re-used last frame's result.
             var isolated = new DirectorReplayDocument { DurationSeconds = 20, ViewportTimeline = DirectorReplayViewportTimeline.Normalize(new(), 20) };

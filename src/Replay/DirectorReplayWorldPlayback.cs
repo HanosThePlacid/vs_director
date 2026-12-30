@@ -258,7 +258,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             {
                 var key = job.Key;
                 restoreJobs.Remove(key);
-                bool synthetic = parallelBackground.Remove(key);
+                parallelBackground.Remove(key);
                 if (job.Work!.IsFaulted || !Loaded(key))
                 {
                     if (job.Work.IsFaulted) capi.Logger.Warning("VS Director: chunk restore failed at {0}: {1}", key, job.Work.Exception?.GetBaseException().Message);
@@ -267,17 +267,6 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                 }
                 var result = job.Work.Result;
                 BlockKey At(int index) => new(key.X * 32 + index % 32, key.Y * 32 + index / 1024, key.Z * 32 + index / 32 % 32, key.Dimension);
-                if (!synthetic)
-                {
-                    // Server-sent chunk: remember the live blocks the replay covers, for leaving the replay.
-                    foreach (int index in result.Diffs)
-                        originalBlocks[At(index)] = new(job.LiveSolid[index], job.LiveFluid[index]);
-                    if (originalBlocks.Count > 0)
-                        for (int index = 0; index < ChunkBlockCount; index++)
-                            if (result.Solid[index] == job.LiveSolid[index] && result.Fluid[index] == job.LiveFluid[index]
-                                && originalBlocks.ContainsKey(At(index)))
-                                originalBlocks[At(index)] = new(job.LiveSolid[index], job.LiveFluid[index]);
-                }
                 foreach (int index in result.Diffs)
                     StageBlockPair(bulk, At(index).ToBlockPos(), result.Solid[index], result.Fluid[index]);
                 // Playback moved on while the worker ran: recorded positions follow the current time.
@@ -290,24 +279,20 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                         StageBlockPair(bulk, blockKey.ToBlockPos(), changes[at].SolidBlockId, changes[at].FluidBlockId);
                     }
                 applied.Add(job);
-                restoredSynthetic[key] = synthetic;
             }
             bulk.Commit();
             foreach (var job in applied)
             {
                 var key = job.Key;
-                RestoreChunkBlockEntities(key, restoredSynthetic[key]);
-                restoredSynthetic.Remove(key);
+                RestoreChunkBlockEntities(key);
                 historyRefreshSet.Remove(key);
             }
         }
         finally { applyingState(wasApplying); }
     }
 
-    private readonly Dictionary<ReplayChunkKey, bool> restoredSynthetic = new();
-
     // Block entities only where one is recorded or live, instead of checking all 32768 positions.
-    private void RestoreChunkBlockEntities(ReplayChunkKey key, bool synthetic)
+    private void RestoreChunkBlockEntities(ReplayChunkKey key)
     {
         var positions = new HashSet<BlockKey>();
         if (entitiesByChunk.TryGetValue(key, out var recorded))
@@ -322,7 +307,6 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             var position = blockKey.ToBlockPos();
             TryGetReplayBlockEntity(position, requestedTime, out var entity);
             bool restore = entity is not null || capi.World.BlockAccessor.GetBlockEntity(position) is not null;
-            if (!synthetic && (restore || touchedBlockEntities.Contains(blockKey))) PreserveLatestRealityBlockEntity(position, blockKey);
             if (!restore) continue;
             if (entity is not null) RecreateBlockEntity(entity); else RemoveBlockEntity(position);
         }
@@ -466,7 +450,9 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private int nextBlockEvent;
     private IEnumerator<DirectorReplayBlockEvent>? indexedSeek;
     private DirectorReplayBlockEvent? nextIndexedChange;
-    private bool UseIndexedSeek => document.Pages is not null && (document.HasHistoricalBaselines || document.WorldSnapshot.Chunks.All(c => c.CapturedAtSeconds == 0));
+    // Joined recording parts have no pages of their own, but their changes are ordered and indexed by position too.
+    private bool UseIndexedSeek => document.HasHistoricalBaselines
+        || (document.Pages is not null && document.WorldSnapshot.Chunks.All(c => c.CapturedAtSeconds == 0));
     private IEnumerator<DirectorReplayBlockEvent>? deferredChunks;
     private DirectorReplayBlockEvent? nextDeferredBlock;
     private DirectorReplayChunkSnapshot[] historicalChunks = [];
@@ -1302,7 +1288,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                 while (budget > 0 && HasBaselineTime(stopwatch) && baselineBlockIndex < originals.Length)
                 {
                     var key = originals[baselineBlockIndex++];
-                    if (originalBlocks.TryGetValue(key, out var original))
+                    if (originalBlocks.TryGetValue(key, out var original) && OriginalsAreCurrent(key))
                     {
                         bulk.SetBlock(original.SolidBlockId, key.ToBlockPos(), BlockLayersAccess.Solid);
                         bulk.SetBlock(original.FluidBlockId, key.ToBlockPos(), BlockLayersAccess.Fluid);
@@ -2030,6 +2016,41 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         }
     }
 
+    // The chunk object the saved originals of each chunk position were read from. The client
+    // swaps in a new object whenever the server sends a chunk, so the same object means the
+    // replay may already have written to it and its blocks are not the live world's any more.
+    private readonly Dictionary<ReplayChunkKey, IWorldChunk?> originalsChunk = new();
+
+    private static ReplayChunkKey ChunkOf(BlockKey key) => new(key.X >> 5, key.Y >> 5, key.Z >> 5, key.Dimension);
+
+    private IWorldChunk? LiveChunk(ReplayChunkKey key)
+        => game.WorldMap.GetChunk(key.X, key.Y + key.Dimension * GlobalConstants.DimensionSizeInChunks, key.Z);
+
+    /// <summary>Call before saving an original: forgets those read from a chunk the server has since replaced.</summary>
+    private void TrackOriginals(BlockKey key)
+    {
+        ReplayChunkKey chunkKey = ChunkOf(key);
+        IWorldChunk? live = LiveChunk(chunkKey);
+        if (originalsChunk.TryGetValue(chunkKey, out IWorldChunk? known))
+        {
+            if (ReferenceEquals(known, live)) return;
+            for (int index = 0; index < ChunkBlockCount; index++)
+            {
+                BlockKey stale = new(chunkKey.X * 32 + index % 32, chunkKey.Y * 32 + index / 1024,
+                    chunkKey.Z * 32 + index / 32 % 32, chunkKey.Dimension);
+                originalBlocks.Remove(stale);
+                originalBlockEntities.Remove(stale);
+                touchedBlockEntities.Remove(stale);
+            }
+        }
+        originalsChunk[chunkKey] = live;
+    }
+
+    private bool OriginalsAreCurrent(BlockKey key)
+        => LiveChunk(ChunkOf(key)) is { } live
+            && originalsChunk.TryGetValue(ChunkOf(key), out IWorldChunk? known)
+            && ReferenceEquals(known, live);
+
     private int StageBlockPair(
         IBulkBlockAccessor bulk,
         BlockPos position,
@@ -2046,6 +2067,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         }
 
         BlockKey key = BlockKey.From(position);
+        TrackOriginals(key);
         originalBlocks.TryAdd(key, new BlockPair(currentSolid, currentFluid));
         PreserveOriginalBlockEntity(position);
         int count = 0;
@@ -2158,13 +2180,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
                     }
                 }
                 if (!known) continue;
-                int liveSolid = capi.World.BlockAccessor.GetBlock(position, BlockLayersAccess.Solid).Id;
-                int liveFluid = capi.World.BlockAccessor.GetBlock(position, BlockLayersAccess.Fluid).Id;
-                if (!synthetic && (liveSolid != solid || liveFluid != fluid || originalBlocks.ContainsKey(key)))
-                    originalBlocks[key] = new(liveSolid, liveFluid);
                 TryGetReplayBlockEntity(position, requestedTime, out var entity);
                 bool restoreEntity = entity is not null || capi.World.BlockAccessor.GetBlockEntity(position) is not null;
-                if (!synthetic && (restoreEntity || touchedBlockEntities.Contains(key))) PreserveLatestRealityBlockEntity(position, key);
                 staged += StageBlockPair(bulk, position, solid, fluid);
                 if (restoreEntity)
                 {
@@ -2210,6 +2227,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
     private void PreserveOriginalBlockEntity(BlockPos position)
     {
         BlockKey key = BlockKey.From(position);
+        TrackOriginals(key);
         if (!touchedBlockEntities.Add(key))
         {
             return;
@@ -2566,6 +2584,7 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
         bool wasApplyingState = BeginApplyingState();
         try
         {
+            TrackOriginals(key);
             if ((kind & LiveRealityObservationKind.Block) != 0)
             {
                 originalBlocks[key] = new BlockPair(
@@ -2877,6 +2896,8 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
             int staged = 0;
             foreach ((BlockKey key, BlockPair original) in originalBlocks)
             {
+                // A chunk the server replaced since holds its real blocks already.
+                if (!OriginalsAreCurrent(key)) continue;
                 BlockPos position = key.ToBlockPos();
                 bulk.SetBlock(original.SolidBlockId, position, BlockLayersAccess.Solid);
                 bulk.SetBlock(original.FluidBlockId, position, BlockLayersAccess.Fluid);
@@ -2897,15 +2918,24 @@ internal sealed class DirectorReplayWorldPlayback : IDisposable
 
             foreach (BlockKey key in touchedBlockEntities)
             {
+                if (!OriginalsAreCurrent(key)) continue;
                 BlockPos position = key.ToBlockPos();
-                if (originalBlockEntities.TryGetValue(key, out DirectorReplayBlockEntitySnapshot? original))
+                try
                 {
-                    RecreateBlockEntity(original);
+                    if (originalBlockEntities.TryGetValue(key, out DirectorReplayBlockEntitySnapshot? original))
+                    {
+                        RecreateBlockEntity(original);
+                    }
+                    else if (capi.World.BlockAccessor.GetBlockEntity(position) is not null)
+                    {
+                        capi.World.BlockAccessor.RemoveBlockEntity(position);
+                        QueueChunkRedraw(position);
+                    }
                 }
-                else if (capi.World.BlockAccessor.GetBlockEntity(position) is not null)
+                catch (Exception exception)
                 {
-                    capi.World.BlockAccessor.RemoveBlockEntity(position);
-                    QueueChunkRedraw(position);
+                    // One failing block entity must not leave the rest of the replay behind.
+                    capi.Logger.Warning("VS Director: could not restore block entity at {0}: {1}", position, exception.Message);
                 }
             }
             FlushPendingChunkRedraws();

@@ -21,18 +21,29 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
     private string widthText = "1920", heightText = "1080", qualityText = "18", bitrateText = "0";
     private bool includeAudio = true;
     private bool uncapFrameRate = true;
+    private bool includePlayerNames = true;
     private string audioBitrateText = "192", settleText = "1", outputText = "", ffmpegText = "ffmpeg", fileNameText = "";
     private string validationText = "";
     private Task<string>? codecProbe;
     private CancellationTokenSource? probeCancellation;
     private int profile;
     private bool selectedProfile;
+    private readonly DirectorReplayExportMemory memory;
+    private DirectorReplayExportSettings? defaults;
+    private DirectorReplayExportSettings? seenSettings;
+    private (string Start, string End) seenRange;
 
     public DirectorReplayExportDialog(ICoreClientAPI capi, VSDirectorModSystem owner, DirectorWorkspaceHud workspace)
         : base(capi, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse, L("export"), "vsdirector-replay-export", false)
     {
         this.owner = owner;
         this.workspace = workspace;
+        try { memory = capi.LoadModConfig<DirectorReplayExportMemory>(DirectorReplayExportMemory.FileName) ?? new(); }
+        catch (Exception exception)
+        {
+            capi.Logger.Warning("VS Director: the last export settings could not be read: {0}", exception.Message);
+            memory = new();
+        }
     }
 
     internal bool OpenForCurrentScene()
@@ -42,14 +53,24 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         DirectorReplayViewportTimeline timeline = owner.ReplayViewportTimeline;
         startText = N(timeline.ExportStartSeconds ?? 0);
         endText = N(timeline.ExportEndSeconds ?? owner.ReplayDurationSeconds);
-        scaleText = "1";
-        fpsText = N(config.RecordingFrameRate);
-        widthText = N(config.OffscreenWidth); heightText = N(config.OffscreenHeight);
-        qualityText = N(config.FfmpegVideoCrf); bitrateText = N(config.OffscreenVideoBitrateKbps);
-        includeAudio = true;
-        audioBitrateText = N(config.FfmpegAudioBitrateKbps); settleText = N(config.ReplayExportWarmupFrames); uncapFrameRate = config.ReplayExportUncapFrameRate;
-        outputText = config.RecordingOutputDirectory; ffmpegText = config.FfmpegPath;
-        encoder = config.OffscreenEncoder; preset = config.FfmpegVideoPreset;
+        defaults = new DirectorReplayExportSettings
+        {
+            FramesPerSecond = config.RecordingFrameRate, Width = config.OffscreenWidth, Height = config.OffscreenHeight,
+            VideoQuality = config.FfmpegVideoCrf, VideoBitrateKbps = config.OffscreenVideoBitrateKbps,
+            AudioBitrateKbps = config.FfmpegAudioBitrateKbps, SettleFrames = config.ReplayExportWarmupFrames,
+            UncapFrameRate = config.ReplayExportUncapFrameRate, OutputDirectory = config.RecordingOutputDirectory,
+            FfmpegPath = config.FfmpegPath, Encoder = config.OffscreenEncoder, SoftwarePreset = config.FfmpegVideoPreset
+        };
+        DirectorReplayExportSettings use = memory.Resolve(defaults);
+        scaleText = N(use.TimeScale); fpsText = N(use.FramesPerSecond);
+        widthText = N(use.Width); heightText = N(use.Height);
+        qualityText = N(use.VideoQuality); bitrateText = N(use.VideoBitrateKbps);
+        includeAudio = use.IncludeAudio; audioBitrateText = N(use.AudioBitrateKbps);
+        settleText = N(use.SettleFrames); uncapFrameRate = use.UncapFrameRate;
+        includePlayerNames = use.IncludePlayerNames;
+        outputText = use.OutputDirectory; ffmpegText = use.FfmpegPath;
+        encoder = use.Encoder; preset = use.SoftwarePreset;
+        seenSettings = CurrentSettings(); seenRange = (startText, endText);
         validationText = "";
         Open();
         return Opened;
@@ -82,6 +103,8 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         Input(L("replay-export-ffmpeg-path"), "##ffmpeg", ref ffmpegText);
         ImGui.Checkbox(L("replay-export-audio"), ref includeAudio);
         DirectorOptionHelp.Marker(L("replay-export-audio"));
+        ImGui.Checkbox(L("replay-export-player-names"), ref includePlayerNames);
+        DirectorOptionHelp.Marker(L("replay-export-player-names"));
         ImGui.Checkbox(L("replay-export-uncap-fps"), ref uncapFrameRate);
         DirectorOptionHelp.Marker(L("replay-export-uncap-fps"));
         Input(L("replay-export-audio-bitrate"), "##audio-bitrate", ref audioBitrateText);
@@ -109,7 +132,51 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         }
         ImGui.EndDisabled();
         DrawProfiles(popup);
+        // Wait until a field is let go, so half-typed numbers are not saved.
+        if (!ImGui.IsAnyItemActive()) RememberChanges();
         return true;
+    }
+
+    private DirectorReplayExportSettings? CurrentSettings()
+        => TryBuildOptions(out DirectorReplayExportOptions options)
+            && double.TryParse(scaleText, NumberStyles.Float, CultureInfo.InvariantCulture, out double scale)
+            ? new DirectorReplayExportSettings
+            {
+                TimeScale = scale, FramesPerSecond = options.FramesPerSecond, Width = options.Width, Height = options.Height,
+                Encoder = options.Encoder, VideoQuality = options.VideoQuality, VideoBitrateKbps = options.VideoBitrateKbps,
+                SoftwarePreset = options.SoftwarePreset, IncludeAudio = options.IncludeAudio, AudioBitrateKbps = options.AudioBitrateKbps,
+                SettleFrames = options.SettleFrames, UncapFrameRate = options.UncapFrameRate,
+                IncludePlayerNames = options.IncludePlayerNames,
+                OutputDirectory = options.OutputDirectory, FfmpegPath = options.FfmpegPath
+            }
+            : null;
+
+    private void RememberChanges()
+    {
+        if (defaults is null) return; // never opened
+        if (CurrentSettings() is { } used && used != seenSettings)
+        {
+            seenSettings = used;
+            if (memory.Remember(used, defaults))
+            {
+                try { ClientApi.StoreModConfig(memory, DirectorReplayExportMemory.FileName); }
+                catch (Exception exception)
+                {
+                    ClientApi.Logger.Warning("VS Director: the export settings could not be saved: {0}", exception.Message);
+                }
+            }
+        }
+
+        // The range is part of the replay, so it is saved with that replay's timeline.
+        if (seenRange == (startText, endText) || !owner.IsReplayPlaying || owner.IsReplayExporting) return;
+        seenRange = (startText, endText);
+        if (double.TryParse(startText, NumberStyles.Float, CultureInfo.InvariantCulture, out double start)
+            && double.TryParse(endText, NumberStyles.Float, CultureInfo.InvariantCulture, out double end))
+        {
+            // The field shows three decimals, which can round just past the end.
+            double duration = owner.ReplayDurationSeconds;
+            workspace.TrySetReplayExportRange(start, end - duration is > 0d and < 0.001d ? duration : end);
+        }
     }
 
     private void CancelProbe()
@@ -125,6 +192,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
     protected override bool OnClose()
     {
         CancelProbe();
+        RememberChanges();
         return base.OnClose();
     }
 
@@ -137,6 +205,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
             return;
         }
         bool start = false;
+        ExportPreset? chosen = null;
         try
         {
             string? codec = codecProbe?.IsCompletedSuccessfully == true ? codecProbe.Result : null;
@@ -145,34 +214,40 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
             if (!selectedProfile) profile = recommended;
             string detected = codec ?? L(codecProbe?.IsCompleted == true ? "export-probe-unavailable" : "export-probe-running");
             ImGui.TextUnformatted(Lang.Get("vsdirector:export-device", Environment.ProcessorCount, detected));
+            ImGui.Separator();
+            ImGui.TextUnformatted(Lang.Get("vsdirector:export-own-settings", widthText, heightText, fpsText,
+                EncoderNames[(int)encoder], qualityText, preset));
+            if (ImGui.Button(L("export-use-current"))) start = true;
+            ImGui.Separator();
             string[] keys = ["export-profile-low", "export-profile-medium", "export-profile-high", "export-profile-fast"];
             for (int i = 0; i < keys.Length; i++)
             {
                 string label = codec != null && i == recommended ? Lang.Get("vsdirector:export-recommended", L(keys[i])) : L(keys[i]);
                 if (ImGui.RadioButton(label + "###export-profile-" + i, profile == i)) { profile = i; selectedProfile = true; }
             }
-            if (ImGui.Button(L("export-use-current"))) start = true;
-            ImGui.SameLine();
             if (ImGui.Button(L("export-use-profile")))
             {
                 int maxHeight = profile switch { 0 => 720, 2 => 2160, 3 => 540, _ => 1080 };
                 var game = ClientApi.World as Vintagestory.Client.NoObf.ClientMain;
                 int h = Math.Max(16, game?.Height ?? 1080), w = Math.Max(16, game?.Width ?? 1920);
                 double ratio = Math.Min(1d, maxHeight / (double)h);
-                heightText = N(Math.Clamp((int)(ratio * h) & ~1, 16, 8192));
-                widthText = N(Math.Clamp((int)(ratio * w) & ~1, 16, 8192));
-                fpsText = profile == 2 ? "60" : profile == 3 ? "24" : "30";
-                qualityText = profile switch { 0 => "24", 2 => "17", 3 => "28", _ => "20" };
-                bitrateText = "0";
-                preset = profile == 3 ? "ultrafast" : profile == 2 ? "medium" : "veryfast";
-                encoder = DirectorOffscreenEncoder.Auto;
+                // Used for this export only: the fields keep the user's own settings.
+                chosen = new ExportPreset(
+                    Math.Clamp((int)(ratio * w) & ~1, 16, 8192),
+                    Math.Clamp((int)(ratio * h) & ~1, 16, 8192),
+                    profile == 2 ? 60 : profile == 3 ? 24 : 30,
+                    profile switch { 0 => 24, 2 => 17, 3 => 28, _ => 20 },
+                    profile == 3 ? "ultrafast" : profile == 2 ? "medium" : "veryfast");
                 start = true;
             }
+            ImGui.SameLine();
             if (start || ImGui.Button(L("cancel"))) { CancelProbe(); ImGui.CloseCurrentPopup(); }
         }
         finally { ImGui.EndPopup(); }
-        if (start) StartExport();
+        if (start) StartExport(chosen);
     }
+
+    private sealed record ExportPreset(int Width, int Height, int FramesPerSecond, int Quality, string SoftwarePreset);
 
     private static void Input(string label, string id, ref string value, ImGuiInputTextFlags flags = ImGuiInputTextFlags.None)
     {
@@ -224,7 +299,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
         return true;
     }
 
-    private void StartExport()
+    private void StartExport(ExportPreset? chosen)
     {
         double scale = 1d;
         if (!TryBuildOptions(out DirectorReplayExportOptions options)
@@ -235,6 +310,13 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
             || !double.IsFinite(scale) || scale is < 0.05d or > 20d
             || !workspace.TrySetReplayExportRange(start, end))
         { validationText = L("replay-export-config-invalid"); return; }
+        if (chosen is not null)
+        {
+            options.Width = chosen.Width; options.Height = chosen.Height;
+            options.FramesPerSecond = chosen.FramesPerSecond; options.VideoQuality = chosen.Quality;
+            options.VideoBitrateKbps = 0; options.SoftwarePreset = chosen.SoftwarePreset;
+            options.Encoder = DirectorOffscreenEncoder.Auto;
+        }
         DirectorReplayViewportTimeline timeline = owner.ReplayViewportTimeline;
         start = timeline.ExportStartSeconds ?? start; end = timeline.ExportEndSeconds ?? end;
         DirectorReplayElementScene? scene = timeline.ActiveScene;
@@ -263,7 +345,7 @@ internal sealed class DirectorReplayExportDialog : DirectorImGuiDialog
             Backend = DirectorReplayExportBackend.Ffmpeg, FramesPerSecond = fps, Width = width, Height = height, Encoder = encoder,
             VideoQuality = quality, VideoBitrateKbps = bitrate, IncludeAudio = includeAudio, AudioBitrateKbps = audioBitrate,
             SoftwarePreset = preset, OutputDirectory = outputText.Trim(), FileName = fileNameText.Trim(), FfmpegPath = ffmpegText.Trim(),
-            SettleFrames = settle, UncapFrameRate = uncapFrameRate
+            SettleFrames = settle, UncapFrameRate = uncapFrameRate, IncludePlayerNames = includePlayerNames
         };
         return true;
     }

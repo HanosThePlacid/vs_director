@@ -42,6 +42,19 @@ internal static class DirectorWorkspaceViewportRuntime
 
     // A camera can hide the game's HUD before or after the workspace opens.
     // Keep the GUI pass running without changing that saved HUD preference.
+    /// <summary>
+    /// True while the HUD is hidden but Director still draws its interface (workspace,
+    /// its dialogs, VSImGui). Same test as <see cref="ShouldRenderInterface"/> without
+    /// touching interfaceHudHidden; used by the VSPT GUI-layer compat patch.
+    /// </summary>
+    internal static bool KeepsInterfaceDrawing(ClientMain game)
+        => !game.ShouldRender2DOverlays
+            && !DirectorOffscreenRenderRuntime.IsRendering
+            && (ReferenceEquals(state?.ClientApi.World, game)
+                || (game.Api as ICoreClientAPI)?.Gui?.OpenedGuis.Any(dialog =>
+                    dialog.DialogType == EnumDialogType.Dialog
+                    || dialog.GetType().FullName == "VSImGui.VSImGuiDialog") == true);
+
     internal static bool ShouldRenderInterface(ClientMain game)
     {
         bool offscreen = DirectorOffscreenRenderRuntime.IsRendering;

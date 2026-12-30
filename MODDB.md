@@ -1,10 +1,49 @@
-# VS Director Fork 1.5.9
+# VS Director Fork 1.5.10
 
 **VS Director Fork** is a community fork of [VS Director](https://mods.vintagestory.at/vsdirector) by HansJack (VSCN-Studio). Record your gameplay as a replay, then fly a camera through it, set up shots and export a video. All core features (replay recording, camera paths, timeline, follow cameras, video export) are the original author's work. This fork adds server-wide recording, voice capture, smart camera presets, and much smaller and faster replays.
 
 > Alpha: expect bugs. Please report fork bugs on this page's issue tracker, not to the original author.
 
 ---
+
+## What's new in 1.5.10
+
+### Ricochet battles look like the real thing
+Ricochet draws most of its effects itself, so earlier versions could not record them. Now recorded and replayed:
+- Gun and artillery **smoke**, explosions, flares, muzzle light, casings, bullet holes and shells in flight.
+- **Collapsing buildings**: pieces fall, break apart and throw bits, just as they did.
+- Gun recoil and spin-up, reloads, satchel charges, fire light, and engine, track and horn sounds.
+- Vehicle doors, lights, cranes, cargo and lean, plus railway track and train cars.
+- Fixed: floating tires, and field guns flickering in and out.
+
+**Old recordings** get their smoke and explosions rebuilt from the recorded sounds and sparks. Collapses, casings, recoil, reloads and engine sounds were never saved, so they need a new recording. Effects only your own screen shows (HUD, hit markers, camera shake) are not recorded, and server-side recordings do not contain these effects yet.
+
+### Cameras stay out of the terrain
+- Follow, over-shoulder and orbit cameras look ahead and go around walls and hills. **On by default for newly added elements**, because cameras kept ending up inside blocks. Untick "Keep camera out of terrain" on the element to turn it off. Elements you saved earlier keep their choice.
+- Hand-placed camera paths show the parts that go through terrain in **red**. **Fix clipping** in the row menu moves the path out; undo brings it back. Your paths are never changed on their own.
+- Tracking cameras can watch the **Closest player**. Tripod cameras only turn, they never move.
+- The auto director no longer films dead, downed or absent players.
+- Adding a keyframe no longer throws the free camera back to the first keyframe.
+- **Ctrl+R** is now also redo while a replay is open in the editor.
+
+### Export
+- **Player names** in exported videos. **On by default**, so videos now show names; untick "Player names" in the export window for the old look.
+- The export window remembers your settings, even if you did not export. "Export once with this preset" no longer overwrites them.
+- 100 % now means finished. Mixing the sound is part of the progress.
+- Fixed: voices still in the video after hiding every voice row, in recordings saved in parts.
+
+### Time, weather and players
+- Replays show the **date, season and time of day** of the recording. Only your own view changes, not the world or server.
+- Fixed: the viewing world's mist could hide the whole replay.
+- Fixed: two bodies after a death with the Dead mod.
+- Fixed: players or vehicles missing in recordings saved in parts.
+- New in Settings > Interface: **Revived players glow (cyan)**. On as in the normal game; turn it off to hide the glow on your screen.
+
+### Loading and fixes
+- Jumping back to the start of a replay no longer reloads terrain that never changed.
+- Fixed: some replay blocks could stay behind after closing a replay.
+- Fixed: a gun sound could loop forever after stopping a replay.
+- Experimental support for the VSPT path tracing mod (missing interface, double player model). Please report how it works for you.
 
 ## What's new in 1.5.9
 
@@ -212,7 +251,7 @@ Replays automatically get markers for each player's **first copper, first tin, f
 ## Install
 - **Client:** drop the zip into your Mods folder. VSImGui is built in, so no separate download is needed.
 - **Server (optional):** install it on the server only if you want server-wide recording. Players without the mod can still join.
-- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6 / 1.21.7** build of 1.5.9 is in the files list as **1.5.9-rc.1**.
+- Built for Vintage Story **1.22.x** (tested on 1.22.7). A **1.21.6 / 1.21.7** build of 1.5.10 is in the files list as **1.5.10-rc.1**.
 - **Do not install together with the original VS Director.** If both are loaded, the fork disables itself. Both share the same VSDirector data folders, so switching keeps your replays and projects.
 
 ---

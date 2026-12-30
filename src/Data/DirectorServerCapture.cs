@@ -193,6 +193,16 @@ public sealed class DirectorServerCaptureDiscovery
     public int Dimension { get; set; }
 }
 
+/// <summary>World time, season and weather where one player was.</summary>
+public sealed class DirectorServerCaptureClock
+{
+    public string PlayerUid { get; set; } = string.Empty;
+    /// <summary>False when the server's weather could not be read.</summary>
+    public bool HasWeather { get; set; }
+    /// <summary>TimeSeconds is recording time.</summary>
+    public DirectorReplayClockSample Sample { get; set; } = new();
+}
+
 public sealed class DirectorServerCaptureState
 {
     public double TimeSeconds { get; set; }
@@ -219,6 +229,7 @@ public sealed class DirectorServerCaptureSegmentData
     public List<DirectorServerCaptureParticle> Particles { get; } = [];
     public List<DirectorServerCaptureVoice> Voices { get; } = [];
     public List<DirectorServerCaptureDiscovery> Discoveries { get; } = [];
+    public List<DirectorServerCaptureClock> Clocks { get; } = [];
 }
 
 internal enum DirectorServerCaptureTag : byte
@@ -232,7 +243,8 @@ internal enum DirectorServerCaptureTag : byte
     Sound = 7,
     Particle = 8,
     Voice = 9,
-    Discovery = 10
+    Discovery = 10,
+    Clock = 11
 }
 
 /// <summary>Encodes one segment stream (actors or world) in memory.</summary>
@@ -405,6 +417,25 @@ public sealed class DirectorServerCaptureStreamWriter
         Records++;
     }
 
+    public void WriteClock(DirectorServerCaptureClock clock)
+    {
+        DirectorReplayClockSample sample = clock.Sample;
+        writer.Write((byte)DirectorServerCaptureTag.Clock);
+        WriteTime(sample.TimeSeconds);
+        WriteString(clock.PlayerUid);
+        writer.Write(clock.HasWeather);
+        writer.Write(sample.TotalHours);
+        writer.Write(sample.CalendarSpeedMul);
+        writer.Write(sample.HoursPerDay);
+        DirectorServerCaptureVarInt.WriteSigned(writer, sample.DaysPerMonth);
+        writer.Write(sample.SeasonOverride ?? float.NaN);
+        writer.Write(sample.SeasonRel ?? float.NaN);
+        writer.Write((byte)sample.PrecipitationType);
+        writer.Write(sample.PrecipitationIntensity);
+        writer.Write(sample.LightningRate);
+        Records++;
+    }
+
     public void WriteState(DirectorServerCaptureState state)
     {
         writer.Write((byte)DirectorServerCaptureTag.State);
@@ -571,6 +602,11 @@ public static class DirectorServerCaptureStreamReader
             ms += (long)DirectorServerCaptureVarInt.ReadUnsigned(reader);
             return ms / 1000d;
         }
+        float? ReadOptional()
+        {
+            float value = reader.ReadSingle();
+            return float.IsNaN(value) ? null : value;
+        }
         long ReadRef()
         {
             ulong index = DirectorServerCaptureVarInt.ReadUnsigned(reader);
@@ -702,6 +738,27 @@ public static class DirectorServerCaptureStreamReader
                         Y = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Z = DirectorServerCaptureVarInt.ReadSigned(reader) / 16d,
                         Dimension = (int)DirectorServerCaptureVarInt.ReadSigned(reader)
+                    });
+                    break;
+                case DirectorServerCaptureTag.Clock:
+                    double clockTime = ReadTime();
+                    into.Clocks.Add(new DirectorServerCaptureClock
+                    {
+                        PlayerUid = ReadString(),
+                        HasWeather = reader.ReadBoolean(),
+                        Sample = new DirectorReplayClockSample
+                        {
+                            TimeSeconds = clockTime,
+                            TotalHours = reader.ReadDouble(),
+                            CalendarSpeedMul = reader.ReadSingle(),
+                            HoursPerDay = reader.ReadSingle(),
+                            DaysPerMonth = (int)DirectorServerCaptureVarInt.ReadSigned(reader),
+                            SeasonOverride = ReadOptional(),
+                            SeasonRel = ReadOptional(),
+                            PrecipitationType = reader.ReadByte(),
+                            PrecipitationIntensity = reader.ReadSingle(),
+                            LightningRate = reader.ReadSingle()
+                        }
                     });
                     break;
                 case DirectorServerCaptureTag.Voice:
